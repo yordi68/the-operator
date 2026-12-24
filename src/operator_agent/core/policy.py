@@ -173,6 +173,8 @@ class ReleaseInput:
     verified_origin: dict[str, Any]
     now: datetime
     action_id: str = ""
+    template_version: str | None = None
+    template_kind: str | None = None
 
 
 @dataclass
@@ -243,9 +245,37 @@ def recheck_release(inp: ReleaseInput) -> ReleaseOutcome:
     if inp.action_type in {"first_contact", "follow_up", "reply", "quote", "status_update"}:
         if inp.template is None or inp.template.status != "approved":
             return ReleaseOutcome(False, "template_not_approved", "message template is not approved")
+        bound_version = inp.template_version if inp.template_version is not None else inp.payload.get("template_version")
+        if bound_version != inp.template.version:
+            return ReleaseOutcome(
+                False,
+                "template_version_mismatch",
+                f"action binds template version {bound_version!r} but active version is {inp.template.version!r}",
+            )
+        expected_kind = {
+            "first_contact": {"first_contact", "reply"},
+            "follow_up": {"follow_up", "reply"},
+            "reply": {"reply"},
+            "quote": {"quote"},
+            "status_update": {"status_update"},
+        }[inp.action_type]
+        bound_kind = inp.template_kind if inp.template_kind is not None else inp.payload.get("template_kind")
+        if bound_kind is not None and bound_kind != inp.template.kind:
+            return ReleaseOutcome(
+                False,
+                "template_kind_mismatch",
+                f"action binds template kind {bound_kind!r} but active kind is {inp.template.kind!r}",
+            )
+        if inp.template.kind not in expected_kind:
+            return ReleaseOutcome(
+                False,
+                "template_kind_mismatch",
+                f"template kind {inp.template.kind!r} is not valid for {inp.action_type}",
+            )
         claim_refs = list(inp.payload.get("claim_ids") or [])
         try:
             validate_free_text_claims(inp.payload.get("body", ""))
+            validate_free_text_claims(inp.payload.get("subject", ""))
             claim_block(inp.current_product, claim_refs)
         except ClaimBlocked as exc:
             return ReleaseOutcome(False, exc.reason, exc.detail)

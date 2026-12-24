@@ -1,6 +1,7 @@
 """Spend ledger: reserve before model calls and settle from recorded usage."""
 from __future__ import annotations
 
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -52,6 +53,7 @@ class SpendLedger:
         model: str,
         limits: SpendLimits | None = None,
         agent_daily_limit_usd: float | None = None,
+        run_id: str | None = None,
     ) -> str:
         limits = limits or self.limits
         amount = self.estimate_cost_usd(input_tokens, max_output_tokens)
@@ -87,6 +89,18 @@ class SpendLedger:
                 "VALUES(?,?,?,?,?,?,?)",
                 (reservation_id, agent_id, day, amount, iso(now), "held", model),
             )
+            try:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS spend_reservation_wall("
+                    "reservation_id TEXT PRIMARY KEY, wall_reserved_at REAL NOT NULL, run_id TEXT)"
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO spend_reservation_wall(reservation_id, wall_reserved_at, run_id) "
+                    "VALUES(?,?,?)",
+                    (reservation_id, time.time(), run_id),
+                )
+            except Exception:
+                pass
             return reservation_id
 
     def settle(
@@ -106,9 +120,12 @@ class SpendLedger:
             ).fetchone()
             if row is None:
                 raise SpendLimitExceeded("unknown_reservation", reservation_id)
-            if row["status"] != "held":
+            if row["status"] not in {"held", "released"}:
+                raise SpendLimitExceeded("reservation_not_held", f"reservation is {row['status']}")
+            if row["status"] == "released" and row["settlement_note"] != "stale_reservation_recovered":
                 raise SpendLimitExceeded("reservation_not_held", f"reservation is {row['status']}")
             actual = round(float(actual_usd), 6)
+            ledger_day = row["day"] or day
             conn.execute(
                 "UPDATE spend_reservations SET status='settled', actual_usd=?, input_tokens=?, output_tokens=?, "
                 "model=?, settlement_note='settled_from_usage' WHERE reservation_id=?",
@@ -117,7 +134,7 @@ class SpendLedger:
             conn.execute(
                 "INSERT INTO spend_ledger(reservation_id, agent_id, day, model, input_tokens, output_tokens, cost_usd, created_at) "
                 "VALUES(?,?,?,?,?,?,?,?)",
-                (reservation_id, row["agent_id"], day, model, input_tokens, output_tokens, actual, iso(now)),
+                (reservation_id, row["agent_id"], ledger_day, model, input_tokens, output_tokens, actual, iso(now)),
             )
             return actual
 

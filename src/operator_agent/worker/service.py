@@ -1,12 +1,14 @@
 """Operator runtime service: durable ingress, scoped agents, policy, outbox, recovery."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
 import sqlite3
 import threading
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -143,6 +145,8 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         auto_migrate: bool = True,
     ) -> None:
         self.db = db
+        self._pending_observations: list[dict[str, Any]] = []
+        self._observation_lock = threading.RLock()
         self.services = services
         self.clock = services.clock
         self.model = model
@@ -151,6 +155,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         self.routing = routing  # "direct" (routine replies to Engagement) or "lead"
         if auto_migrate:
             self.db.migrate()
+        self._ensure_schema_extensions()
         self.registry = registry or RegistryStore(db, self.clock)
         self.registry.seed_defaults()
         self.auth = auth or FakeAuthProvider(
@@ -177,10 +182,71 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         self.recover_calls = 0
 
     def close(self) -> None:
+        if hasattr(self, "telemetry"):
+            try:
+                self._drain_pending_observations()
+            except Exception:
+                pass
         try:
             self.telemetry.close()
         except Exception:
             pass
+
+    # ------------------------------------------------------------------ durable schema extensions
+    def _ensure_schema_extensions(self) -> None:
+        """Add Phase 3 tables/columns without changing the Phase 1 migration version."""
+        try:
+            with self.db.transaction() as conn:
+                cols = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(attempts)").fetchall()
+                }
+                if "control_version" not in cols:
+                    conn.execute(
+                        "ALTER TABLE attempts ADD COLUMN control_version INTEGER NOT NULL DEFAULT 0"
+                    )
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS redaction_jobs("
+                    "job_id TEXT PRIMARY KEY, command_id TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, "
+                    "scope_id TEXT NOT NULL, terms TEXT NOT NULL, work_ids TEXT NOT NULL, flow_ids TEXT NOT NULL, "
+                    "status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, "
+                    "result TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+                )
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS spend_reservation_wall("
+                    "reservation_id TEXT PRIMARY KEY, wall_reserved_at REAL NOT NULL, run_id TEXT)"
+                )
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------ deferred telemetry
+    def _queue_observation(self, **observation: Any) -> None:
+        with self._observation_lock:
+            self._pending_observations.append(observation)
+
+    def _drain_pending_observations(self) -> None:
+        if not hasattr(self, "telemetry"):
+            return
+        with self._observation_lock:
+            pending = self._pending_observations
+            self._pending_observations = []
+        for observation in pending:
+            try:
+                self.telemetry.record_observation(**observation)
+            except Exception:
+                pass
+
+    @contextmanager
+    def _write_tx(self):
+        """SQLite write transaction whose queued telemetry drains only after commit."""
+        committed = False
+        try:
+            with self.db.transaction() as conn:
+                yield conn
+            committed = True
+        finally:
+            if committed:
+                self._drain_pending_observations()
 
     # ------------------------------------------------------------------ ids/time
     @staticmethod
@@ -203,7 +269,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         return dict(row)
 
     def _ensure_control(self) -> None:
-        with self.db.transaction() as conn:
+        with self._write_tx() as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO control(id, stopped, control_version, updated_at, reason) VALUES(1, 0, 0, ?, NULL)",
                 (self._now_iso(),),
@@ -215,7 +281,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             return
         owner = self.registry.owner()
         now = self._now()
-        with self.db.transaction() as conn:
+        with self._write_tx() as conn:
             for goal in owner.goals:
                 conn.execute(
                     "INSERT INTO goals(goal_id, metric, target, window_start, window_end, counting_rule, created_at, active) "
@@ -340,7 +406,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         return trace_id
 
     def _trace_now(self, kind: TraceKind | str, **kwargs: Any) -> str:
-        with self.db.transaction() as conn:
+        with self._write_tx() as conn:
             return self._trace(conn, kind, **kwargs)
 
     # ------------------------------------------------------------------ lookups
@@ -376,7 +442,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         if row:
             return True
         contact = conn.execute("SELECT consent FROM contacts WHERE contact_id=?", (contact_id,)).fetchone()
-        return bool(contact and contact["consent"] == "opted_out")
+        return bool(contact and contact["consent"] in {"opted_out", "forgotten"})
 
     def _on_hold(self, conn, contact_id: str | None) -> bool:
         if not contact_id:
@@ -455,7 +521,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         opportunity = dict(opportunity or {})
         opp_id = opportunity.get("opportunity_id") or f"opp-{prospect_id}"
         now_iso = self._now_iso()
-        with self.db.transaction() as conn:
+        with self._write_tx() as conn:
             existing = conn.execute("SELECT 1 FROM prospects WHERE prospect_id=?", (prospect_id,)).fetchone()
             if existing:
                 conn.execute(
@@ -614,7 +680,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         inbound_event_id: str | None = None,
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        with self.db.transaction() as conn:
+        with self._write_tx() as conn:
             work_item_id, created = self._enqueue_work(
                 conn,
                 purpose=purpose,
@@ -642,7 +708,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         )
 
     def remember_fact(self, *, scope: str, scope_id: str, key: str, value: str, source: str) -> str:
-        with self.db.transaction() as conn:
+        with self._write_tx() as conn:
             return remember(
                 conn,
                 scope=scope,
@@ -660,7 +726,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             raise UnauthorizedError("invalid source token")
         now_iso = self._now_iso()
         flow_trace_id = self._flow_id_for_event(event)
-        with self.db.transaction() as conn:
+        with self._write_tx() as conn:
             dup = conn.execute(
                 "SELECT event_id, status, cause FROM inbox_events WHERE source=? AND external_event_id=?",
                 (event.source, event.external_event_id),
@@ -767,11 +833,25 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                         "action_id IN (SELECT action_id FROM outbox_actions WHERE contact_id=? AND status='blocked')",
                         (event.contact_id,),
                     )
-                    conn.execute(
-                        "UPDATE work_items SET status='done', failure_cause='superseded_by_opt_out', updated_at=? "
-                        "WHERE prospect_id=? AND purpose='follow_up' AND status IN ('queued','deferred')",
-                        (now_iso, prospect_id),
-                    )
+                    event_contact = event.contact_id
+                    for wis in conn.execute(
+                        "SELECT work_item_id, purpose, payload, inbound_event_id FROM work_items "
+                        "WHERE prospect_id=? AND status IN ('queued','deferred')",
+                        (prospect_id,),
+                    ).fetchall():
+                        payload = self._safe_json(wis["payload"])
+                        latest = payload.get("latest_event") or {}
+                        matches_contact = (
+                            payload.get("contact_id") == event_contact
+                            or latest.get("contact_id") == event_contact
+                            or wis["inbound_event_id"] == event.event_id
+                        )
+                        if wis["purpose"] == "follow_up" or matches_contact:
+                            conn.execute(
+                                "UPDATE work_items SET status='done', failure_cause='superseded_by_opt_out', "
+                                "updated_at=? WHERE work_item_id=?",
+                                (now_iso, wis["work_item_id"]),
+                            )
                     remember(
                         conn,
                         scope="contact",
@@ -852,6 +932,32 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                     "action_id IN (SELECT action_id FROM outbox_actions WHERE contact_id=? AND status='blocked')",
                     (event.contact_id,),
                 )
+                if prospect_id:
+                    hold_event_ids = {
+                        r["event_id"]
+                        for r in conn.execute(
+                            "SELECT event_id FROM inbox_events WHERE contact_id=?",
+                            (event.contact_id,),
+                        ).fetchall()
+                    }
+                    for wis in conn.execute(
+                        "SELECT work_item_id, purpose, payload, inbound_event_id FROM work_items "
+                        "WHERE prospect_id=? AND status IN ('queued','deferred')",
+                        (prospect_id,),
+                    ).fetchall():
+                        wi_payload = self._safe_json(wis["payload"])
+                        wi_event = wi_payload.get("latest_event") or {}
+                        if (
+                            wis["purpose"] == "follow_up"
+                            or wi_payload.get("contact_id") == event.contact_id
+                            or wi_event.get("contact_id") == event.contact_id
+                            or (wis["inbound_event_id"] and wis["inbound_event_id"] in hold_event_ids)
+                        ):
+                            conn.execute(
+                                "UPDATE work_items SET status='done', failure_cause='superseded_by_opt_out', "
+                                "updated_at=? WHERE work_item_id=?",
+                                (now_iso, wis["work_item_id"]),
+                            )
                 if event.text:
                     conn.execute(
                         "INSERT INTO messages(message_id, direction, contact_id, prospect_id, thread_id, receipt_id, "
@@ -977,6 +1083,25 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                     if opp_row:
                         self._update_opportunity(conn, opp_row["opportunity_id"], stage="call_booked", outcome="call_booked",
                                                  next_follow_up_at=None)
+                        conn.execute(
+                            "UPDATE work_items SET status='done', failure_cause='superseded_by_call_booked', "
+                            "updated_at=? WHERE prospect_id=? AND purpose='follow_up' "
+                            "AND status IN ('queued','deferred')",
+                            (now_iso, prospect_id),
+                        )
+                        conn.execute(
+                            "UPDATE outbox_actions SET status='held', held_reason='superseded_by_call_booked', "
+                            "updated_at=? WHERE prospect_id=? AND action_type='follow_up' "
+                            "AND status IN ('pending_approval','eligible','held')",
+                            (now_iso, prospect_id),
+                        )
+                        conn.execute(
+                            "UPDATE approvals SET status='stale', reason='superseded_by_call_booked' "
+                            "WHERE status IN ('pending','approved') AND action_id IN ("
+                            "SELECT action_id FROM outbox_actions WHERE prospect_id=? "
+                            "AND held_reason='superseded_by_call_booked')",
+                            (prospect_id,),
+                        )
             elif event.type in {InboundEventType.PILOT_STATUS_CHANGED}:
                 order_id = event.metadata.get("order_id")
                 if order_id:
@@ -1138,17 +1263,57 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             ),
         )
 
+    def _cached_command_result(self, conn, principal: Principal, command) -> dict[str, Any] | None:
+        existing = conn.execute(
+            "SELECT result, status, actor_id, type, payload FROM owner_commands WHERE command_id=?",
+            (command.command_id,),
+        ).fetchone()
+        if existing is None:
+            return None
+        if existing["actor_id"] != principal.actor_id or existing["type"] != (
+            command.type.value if hasattr(command.type, "value") else str(command.type)
+        ):
+            raise CommandRejected("command_id_conflict")
+        try:
+            stored_payload = json.loads(existing["payload"] or "{}")
+            requested_payload = json.loads(command.model_dump_json())
+        except Exception:
+            stored_payload, requested_payload = None, None
+        if stored_payload != requested_payload:
+            raise CommandRejected("command_id_conflict")
+        return json.loads(existing["result"] or "{}")
+
     def submit_owner_command(self, command, credential: str | None) -> dict[str, Any]:
         principal = self.auth.authenticate_command(credential)
-        existing = self.db.fetch_one("SELECT result, status FROM owner_commands WHERE command_id=?", (command.command_id,))
-        if existing:
-            return json.loads(existing["result"] or "{}")
         self._authorize(principal, command)
+        existing = self.db.fetch_one(
+            "SELECT result, status, actor_id, type, payload FROM owner_commands WHERE command_id=?",
+            (command.command_id,),
+        )
+        if existing is not None:
+            if existing["actor_id"] != principal.actor_id or existing["type"] != (
+                command.type.value if hasattr(command.type, "value") else str(command.type)
+            ):
+                raise CommandRejected("command_id_conflict")
+            try:
+                stored_payload = json.loads(existing["payload"] or "{}")
+                requested_payload = json.loads(command.model_dump_json())
+            except Exception:
+                stored_payload, requested_payload = None, None
+            if stored_payload != requested_payload:
+                raise CommandRejected("command_id_conflict")
+            result = json.loads(existing["result"] or "{}")
+            if isinstance(command, ForgetSubjectCommand) and result.get("scrub_status") != "complete":
+                return self._run_forget_scrub(command.command_id, result)
+            return result
         if isinstance(command, ForgetSubjectCommand):
             return self._handle_forget_command(principal, command)
         rejected_reason: str | None = None
         result: dict[str, Any] = {}
-        with self.db.transaction() as conn:
+        with self._write_tx() as conn:
+            race = self._cached_command_result(conn, principal, command)
+            if race is not None:
+                return race
             try:
                 result = self._apply_command(conn, principal, command)
             except CommandRejected as exc:
@@ -1234,8 +1399,17 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         payload = json.loads(action["payload"])
         if action["action_type"] in ("quote", "pilot_order"):
             product_id = payload.get("product_id") or (payload.get("order") or {}).get("product_id")
-            product_record = self.registry.get_record("product", product_id)
-            product = validate_entry("product", product_record.data)
+            try:
+                product_record = self.registry.get_record("product", product_id)
+                product = validate_entry("product", product_record.data)
+            except RegistryValidationError as exc:
+                raise CommandRejected("unknown_product") from exc
+            if product.status != "active":
+                conn.execute("UPDATE approvals SET status='stale', reason='product_not_active' WHERE approval_id=?",
+                             (cmd.approval_id,))
+                conn.execute("UPDATE outbox_actions SET status='held', held_reason='product_not_active', updated_at=? "
+                             "WHERE action_id=?", (now_iso, action["action_id"]))
+                raise CommandRejected("product_not_active")
             if product.pricing.price_revision_id != approval["registry_version"] or (
                 approval["price_credits"] is not None and approval["price_credits"] != product.pricing.list_price_credits
             ):
@@ -1311,12 +1485,17 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             raise CommandRejected("unknown_action")
         if action["status"] not in ("pending_approval", "held"):
             raise CommandRejected(f"action_not_editable:{action['status']}")
+        if action["held_reason"] in {"subject_forgotten", "contact_opted_out", "contact_on_hold"}:
+            raise CommandRejected(f"action_not_editable:{action['held_reason']}")
         payload = json.loads(action["payload"])
         template_id = payload.get("template_id")
         template = self.registry.template(template_id) if template_id else None
         if template is None:
             raise CommandRejected("unknown_template")
         product = self.registry.get_optional("product", payload.get("product_id"))
+        proposal_payload = (payload.get("proposal") or {}).get("payload") or {}
+        order_id_value = payload.get("order_id") or proposal_payload.get("order_id")
+        status_value = payload.get("status") or proposal_payload.get("status")
         try:
             rendered = render_message(
                 template=template,
@@ -1327,8 +1506,8 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 claim_refs=payload.get("claim_refs") or [],
                 price_credits=payload.get("price_credits"),
                 price_revision_id=payload.get("price_revision_id"),
-                order_id=payload.get("order_id"),
-                status=payload.get("status"),
+                order_id=order_id_value,
+                status=status_value,
                 subject_context=payload.get("subject_context"),
             )
         except ClaimBlocked as exc:
@@ -1339,6 +1518,8 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         payload["proposal"] = proposal
         payload["free_text"] = cmd.new_free_text
         payload["rendered"] = rendered
+        payload["template_version"] = template.version
+        payload["template_kind"] = template.kind
         payload["payload_revision"] = int(action["payload_revision"]) + 1
         new_hash = payload_hash(payload)
         revision = int(action["payload_revision"]) + 1
@@ -1412,6 +1593,8 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         ).fetchall()
         affected: list[dict[str, Any]] = []
         for row in rows:
+            if row["action_type"] in {"owner_notice", "pipeline_update"}:
+                continue
             payload = json.loads(row["payload"])
             product_id = payload.get("product_id") or (payload.get("order") or {}).get("product_id")
             agent_id = (payload.get("proposal") or {}).get("agent_id")
@@ -1419,7 +1602,9 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 continue
             if scope_type == "agent" and agent_id != target_id:
                 continue
-            if scope_type not in {"business", "product", "agent"}:
+            if scope_type == "template" and payload.get("template_id") != target_id:
+                continue
+            if scope_type not in {"business", "product", "agent", "template"}:
                 continue
             conn.execute(
                 "UPDATE outbox_actions SET status='held', held_reason=?, updated_at=? WHERE action_id=?",
@@ -1547,6 +1732,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         now = self._now()
         now_iso = iso(now)
         new_version = next_version(owner.version, "minor")
+        old_scope = next((r.scope for r in owner.rules if r.rule_id == cmd.rule_id), None)
         data = owner.model_dump(mode="json")
         data["version"] = new_version
         rules = data.setdefault("rules", [])
@@ -1574,12 +1760,14 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             "owner", data, status="active", effective_at=now, created_at=now,
             change_reason=cmd.rationale or f"rule {cmd.rule_id} updated", supersede=True, conn=conn,
         )
-        if cmd.scope.startswith("product:"):
-            scope_type, target = "product", cmd.scope.split(":", 1)[1]
-        elif cmd.scope.startswith("agent:"):
-            scope_type, target = "agent", cmd.scope.split(":", 1)[1]
-        else:
-            scope_type, target = "business", None
+        def _scope_target(scope_value: str):
+            if scope_value.startswith("product:"):
+                return "product", scope_value.split(":", 1)[1]
+            if scope_value.startswith("agent:"):
+                return "agent", scope_value.split(":", 1)[1]
+            return "business", None
+
+        scope_type, target = _scope_target(cmd.scope)
         affected = self._invalidate_actions_for_change(
             conn,
             scope_type=scope_type,
@@ -1588,6 +1776,21 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             reason="rule_version_changed",
             now_iso=now_iso,
         )
+        if old_scope and old_scope != cmd.scope:
+            old_type, old_target = _scope_target(old_scope)
+            old_affected = self._invalidate_actions_for_change(
+                conn,
+                scope_type=old_type,
+                target_id=old_target,
+                new_version=new_version,
+                reason="rule_version_changed",
+                now_iso=now_iso,
+            )
+            seen = {a["action_id"] for a in affected}
+            for item in old_affected:
+                if item["action_id"] not in seen:
+                    affected.append(item)
+                    seen.add(item["action_id"])
         self._trace(
             conn,
             TraceKind.REGISTRY_CHANGE,
@@ -1629,10 +1832,20 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             "instruction", data, status="active", effective_at=now, created_at=now,
             change_reason=f"template approved by {principal.actor_id}", supersede=True, conn=conn,
         )
+        affected = self._invalidate_actions_for_change(
+            conn,
+            scope_type="template",
+            target_id=cmd.template_id,
+            new_version=version,
+            reason="template_version_changed",
+            now_iso=now_iso,
+        )
         self._trace(conn, TraceKind.REGISTRY_CHANGE,
                     data={"event": "template_approved", "template_id": cmd.template_id, "version": version,
+                          "invalidated_actions": [a["action_id"] for a in affected],
                           "actor": principal.actor_id, "effective_at": now_iso})
-        return {"status": "applied", "template_id": cmd.template_id, "version": version, "effective_at": now_iso}
+        return {"status": "applied", "template_id": cmd.template_id, "version": version,
+                "invalidated_actions": [a["action_id"] for a in affected], "effective_at": now_iso}
 
     # ---- control
     def _cmd_stop(self, conn, principal: Principal, cmd: StopCommand) -> dict[str, Any]:
@@ -1693,6 +1906,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         return {"status": "applied", "goal_id": goal_id, "metric": cmd.metric, "target": cmd.target}
 
     def _cmd_replace_fact(self, conn, principal: Principal, cmd: ReplaceFactCommand) -> dict[str, Any]:
+        now_iso = self._now_iso()
         entry_id = remember(
             conn,
             scope=cmd.scope,
@@ -1700,15 +1914,55 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             key=cmd.key,
             value=cmd.value,
             source=f"owner_command:{cmd.command_id}",
-            observed_at=self._now_iso(),
+            observed_at=now_iso,
             source_type="owner_verified_replacement",
             meta={"note": cmd.source_note},
+        )
+        invalidated: list[str] = []
+        if cmd.scope == "prospect":
+            rows = conn.execute(
+                "SELECT action_id FROM outbox_actions WHERE prospect_id=? AND status IN ('pending_approval','eligible','held')",
+                (cmd.scope_id,),
+            ).fetchall()
+        elif cmd.scope == "contact":
+            rows = conn.execute(
+                "SELECT action_id FROM outbox_actions WHERE contact_id=? AND status IN ('pending_approval','eligible','held')",
+                (cmd.scope_id,),
+            ).fetchall()
+        elif cmd.scope == "work":
+            rows = conn.execute(
+                "SELECT action_id FROM outbox_actions WHERE work_item_id=? AND status IN ('pending_approval','eligible','held')",
+                (cmd.scope_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT action_id FROM outbox_actions WHERE status IN ('pending_approval','eligible','held') "
+                "AND action_type NOT IN ('owner_notice','pipeline_update')"
+            ).fetchall()
+        for row in rows:
+            conn.execute(
+                "UPDATE outbox_actions SET status='held', held_reason='fact_replaced', updated_at=? WHERE action_id=?",
+                (now_iso, row["action_id"]),
+            )
+            conn.execute(
+                "UPDATE approvals SET status='stale', reason='fact_replaced' WHERE action_id=? AND status IN ('pending','approved')",
+                (row["action_id"],),
+            )
+            invalidated.append(row["action_id"])
+        summary_filters = "scope=? AND scope_id=?"
+        summary_params: list[Any] = [cmd.scope, cmd.scope_id]
+        conn.execute(
+            "UPDATE memory_entries SET forgotten=1, tombstone=1, value='', key='forgotten', meta='{}' "
+            "WHERE forgotten=0 AND key='thread_summary' AND " + summary_filters,
+            summary_params,
         )
         self._trace(conn, TraceKind.MEMORY, data={"event": "fact_replaced", "scope": cmd.scope,
                                                   "scope_id": cmd.scope_id, "key": cmd.key,
                                                   "entry_id": entry_id, "source": f"owner_command:{cmd.command_id}",
+                                                  "invalidated_actions": invalidated,
                                                   "actor": principal.actor_id})
-        return {"status": "applied", "entry_id": entry_id, "scope": cmd.scope, "scope_id": cmd.scope_id, "key": cmd.key}
+        return {"status": "applied", "entry_id": entry_id, "scope": cmd.scope, "scope_id": cmd.scope_id,
+                "key": cmd.key, "invalidated_actions": invalidated}
 
     def _cmd_stakeholder_answer(self, conn, principal: Principal, cmd: StakeholderAnswerCommand) -> dict[str, Any]:
         owner = self.registry.owner()
@@ -1718,6 +1972,8 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 raise CommandRejected("not_a_registered_stakeholder")
             if cmd.topic not in registered.topics:
                 raise CommandRejected("topic_out_of_scope")
+            if cmd.scope != "business":
+                raise CommandRejected("scope_out_of_authority")
             if cmd.activate_as_rule and not principal.has("rules.operational"):
                 raise CommandRejected("scope_required:rules.operational")
         now = self._now()
@@ -1891,16 +2147,34 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             ).fetchone()
             if contact is None:
                 return []
-            return [
-                r["work_item_id"]
+            event_ids = {
+                r["event_id"]
                 for r in conn.execute(
-                    "SELECT work_item_id FROM work_items WHERE prospect_id=? ORDER BY rowid",
-                    (contact["prospect_id"],),
+                    "SELECT event_id FROM inbox_events WHERE contact_id=?", (scope_id,)
                 ).fetchall()
-            ]
+            }
+            matched: list[str] = []
+            for row in conn.execute(
+                "SELECT work_item_id, payload, inbound_event_id FROM work_items WHERE prospect_id=? ORDER BY rowid",
+                (contact["prospect_id"],),
+            ).fetchall():
+                try:
+                    payload = self._safe_json(row["payload"])
+                except Exception:
+                    payload = {}
+                event = payload.get("latest_event") or {}
+                if (
+                    payload.get("contact_id") == scope_id
+                    or event.get("contact_id") == scope_id
+                    or (row["inbound_event_id"] and row["inbound_event_id"] in event_ids)
+                ):
+                    matched.append(row["work_item_id"])
+            return matched
         return [
             r["work_item_id"]
-            for r in conn.execute("SELECT work_item_id FROM work_items ORDER BY rowid").fetchall()
+            for r in conn.execute(
+                "SELECT work_item_id FROM work_items WHERE prospect_id IS NULL ORDER BY rowid"
+            ).fetchall()
         ]
 
     def _forget_flow_trace_ids(
@@ -1908,22 +2182,133 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
     ) -> list[str]:
         ids: set[str] = set()
         work_set = set(work_ids)
-        for row in conn.execute("SELECT work_item_id, prospect_id, data FROM traces").fetchall():
-            if row["work_item_id"] not in work_set:
-                if scope == "prospect" and row["prospect_id"] != scope_id:
-                    continue
-                if scope not in {"prospect", "business"} and row["work_item_id"] not in work_set:
-                    continue
-                if scope == "contact":
-                    continue
+        prospective_rows = conn.execute(
+            "SELECT work_item_id, prospect_id, action_id, data FROM traces"
+        ).fetchall()
+        matched_flows: set[str] = set()
+        for row in prospective_rows:
+            in_work = row["work_item_id"] in work_set
+            include = False
+            if scope == "work":
+                include = in_work
+            elif scope == "prospect":
+                include = in_work or row["prospect_id"] == scope_id
+            elif scope == "contact":
+                include = in_work
+            else:
+                include = in_work or row["prospect_id"] is None
+            if not include:
+                continue
             data = self._safe_json(row["data"])
-            flow = data.get("flow_trace_id") or data.get("langfuse_trace_id")
-            if flow:
-                ids.add(str(flow))
+            for key in ("flow_trace_id", "langfuse_trace_id"):
+                value = data.get(key)
+                if value:
+                    matched_flows.add(str(value))
+                    ids.add(str(value))
+        # Include every trace record sharing a matched flow id (e.g. ingress,
+        # policy and receipt observations with no work_item_id).
+        if matched_flows:
+            for row in prospective_rows:
+                data = self._safe_json(row["data"])
+                for key in ("flow_trace_id", "langfuse_trace_id"):
+                    value = data.get(key)
+                    if value and str(value) in matched_flows:
+                        ids.add(str(value))
         return sorted(ids)
 
+    def _run_forget_scrub(
+        self, command_id: str, fallback_result: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        job = self.db.fetch_one(
+            "SELECT * FROM redaction_jobs WHERE command_id=?", (command_id,)
+        )
+        if job is None:
+            return dict(fallback_result or {})
+        result = self._safe_json(job["result"]) if job["result"] else dict(fallback_result or {})
+        if job["status"] == "complete":
+            return result
+        try:
+            terms = json.loads(base64.b64decode(job["terms"] or "").decode("utf-8"))
+        except Exception:
+            try:
+                terms = json.loads(job["terms"] or "[]")
+            except Exception:
+                terms = []
+        work_ids = json.loads(job["work_ids"] or "[]")
+        flow_ids = json.loads(job["flow_ids"] or "[]")
+        status = "complete"
+        error: str | None = None
+        try:
+            files_changed = scrub_files(self.scrub_roots, terms)
+            graph_scrub = self.agent_runtime.scrub_threads(work_ids, terms)
+            telemetry_redactions = self.telemetry.delete_traces(flow_ids) if flow_ids else 0
+            self.db.compact()
+            result["files_scrubbed"] = int(result.get("files_scrubbed") or 0) + files_changed
+            result["graph_threads_scrubbed"] = max(len(work_ids), 1 if graph_scrub and work_ids else 0)
+            result["graph_checkpoint_rows_removed"] = int(
+                result.get("graph_checkpoint_rows_removed") or 0
+            ) + graph_scrub
+            result["telemetry_traces_redacted"] = int(
+                result.get("telemetry_traces_redacted") or 0
+            ) + telemetry_redactions
+            result["scrub_status"] = "complete"
+            result.pop("scrub_error", None)
+        except Exception as exc:  # noqa: BLE001 - persisted job remains retryable
+            status = "pending"
+            error = f"{type(exc).__name__}:{str(exc)[:240]}"
+            result["scrub_status"] = "pending"
+            result["scrub_error"] = error
+        updated_iso = self._now_iso()
+        with self._write_tx() as conn:
+            conn.execute(
+                "UPDATE redaction_jobs SET status=?, attempts=attempts+1, last_error=?, result=?, "
+                "terms=?, updated_at=? WHERE command_id=?",
+                (
+                    status,
+                    error,
+                    json.dumps(result, sort_keys=True, default=str),
+                    "[]" if status == "complete" else (job["terms"] or ""),
+                    updated_iso,
+                    command_id,
+                ),
+            )
+            conn.execute(
+                "UPDATE owner_commands SET result=? WHERE command_id=?",
+                (json.dumps(result, sort_keys=True, default=str), command_id),
+            )
+            self._trace(
+                conn,
+                TraceKind.MEMORY,
+                data={
+                    "event": "retention_scrubbed",
+                    "command_id": command_id,
+                    "status": status,
+                    "scope": job["scope"],
+                    "scope_id": job["scope_id"],
+                    "files_scrubbed": result.get("files_scrubbed", 0),
+                    "graph_checkpoint_rows_removed": result.get("graph_checkpoint_rows_removed", 0),
+                    "telemetry_traces_redacted": result.get("telemetry_traces_redacted", 0),
+                    "scrub_error": error,
+                },
+            )
+        return result
+
     def _handle_forget_command(self, principal: Principal, cmd: ForgetSubjectCommand) -> dict[str, Any]:
-        with self.db.transaction() as conn:
+        with self._write_tx() as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS redaction_jobs("
+                "job_id TEXT PRIMARY KEY, command_id TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, "
+                "scope_id TEXT NOT NULL, terms TEXT NOT NULL, work_ids TEXT NOT NULL, flow_ids TEXT NOT NULL, "
+                "status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, "
+                "result TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+            )
+            existing_job = conn.execute(
+                "SELECT * FROM redaction_jobs WHERE command_id=?", (cmd.command_id,)
+            ).fetchone()
+            if existing_job is not None and existing_job["status"] == "complete":
+                result = self._safe_json(existing_job["result"])
+                self._record_command(conn, principal, cmd, "applied", result)
+                return result
             work_ids = self._forget_work_ids(conn, cmd.scope, cmd.scope_id)
             flow_ids = self._forget_flow_trace_ids(conn, cmd.scope, cmd.scope_id, work_ids)
             result, terms = forget_in_transaction(
@@ -1934,41 +2319,32 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 requested_by=principal.actor_id,
                 now_iso=self._now_iso(),
             )
-            result["graph_threads_scrubbed"] = len(work_ids)
+            work_ids = list(result.get("target_work_ids") or work_ids)
+            result["graph_threads_scrubbed"] = 0
+            result["scrub_status"] = "pending"
+            now_iso = self._now_iso()
+            conn.execute(
+                "INSERT OR REPLACE INTO redaction_jobs(job_id, command_id, scope, scope_id, terms, work_ids, "
+                "flow_ids, status, attempts, last_error, result, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,0,NULL,?,?,?)",
+                (
+                    self._id("redact"),
+                    cmd.command_id,
+                    cmd.scope,
+                    cmd.scope_id,
+                    base64.b64encode(json.dumps(terms).encode("utf-8")).decode("ascii"),
+                    json.dumps(work_ids),
+                    json.dumps(flow_ids),
+                    "pending",
+                    json.dumps(result, sort_keys=True, default=str),
+                    now_iso,
+                    now_iso,
+                ),
+            )
             self._trace(conn, TraceKind.MEMORY, data={"event": "subject_forgotten", **result})
             self._record_command(conn, principal, cmd, "applied", result)
-        files_changed = scrub_files(self.scrub_roots, terms)
-        graph_scrub = 0
-        try:
-            graph_scrub = self.agent_runtime.scrub_threads(work_ids)
-        except Exception:
-            graph_scrub = 0
-        telemetry_redactions = 0
-        if flow_ids:
-            try:
-                telemetry_redactions = self.telemetry.delete_traces(flow_ids)
-            except Exception:
-                telemetry_redactions = 0
-        try:
-            self.db.compact()
-        except Exception:
-            pass
-        result["files_scrubbed"] = files_changed
-        result["graph_checkpoint_rows_removed"] = graph_scrub
-        result["telemetry_traces_redacted"] = telemetry_redactions
-        self._trace_now(
-            TraceKind.MEMORY,
-            data={
-                "event": "retention_scrubbed",
-                "scope": cmd.scope,
-                "scope_id": cmd.scope_id,
-                "files_scrubbed": files_changed,
-                "graph_checkpoint_rows_removed": graph_scrub,
-                "telemetry_traces_redacted": telemetry_redactions,
-                "work_ids": work_ids[:50],
-            },
-        )
-        return result
+        return self._run_forget_scrub(cmd.command_id, result)
+
 
     # ---- candidate registration helper (used by eval runner/tests)
     def register_candidate(
@@ -1981,7 +2357,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         results: dict[str, Any] | None = None,
         data: dict[str, Any] | None = None,
     ) -> None:
-        with self.db.transaction() as conn:
+        with self._write_tx() as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO candidates(candidate_id, kind, version, data, status, created_at, "
                 "required_cases, results) VALUES(?,?,?,?,?,?,?,?)",
@@ -2006,9 +2382,41 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         )
 
     # ================================================================== WORK EXECUTION
-    def _save_checkpoint(self, work_item_id: str, state: dict[str, Any], *, thread_id: str | None = None) -> int:
+    def _save_checkpoint(
+        self,
+        work_item_id: str,
+        state: dict[str, Any],
+        *,
+        thread_id: str | None = None,
+        run: dict[str, Any] | None = None,
+    ) -> int:
         thread_id = thread_id or f"work:{work_item_id}"
-        with self.db.transaction() as conn:
+        with self._write_tx() as conn:
+            ctrl = self._control(conn)
+            if ctrl["stopped"]:
+                raise FencedRun("stopped")
+            if run is not None:
+                current_run = conn.execute(
+                    "SELECT status FROM runs WHERE run_id=?", (run["run_id"],)
+                ).fetchone()
+                lease_row = conn.execute(
+                    "SELECT status, expires_at FROM leases WHERE lease_id=?", (run["lease_id"],)
+                ).fetchone()
+                if (
+                    current_run is None
+                    or current_run["status"] != "running"
+                    or lease_row is None
+                    or lease_row["status"] != "active"
+                    or parse_iso(lease_row["expires_at"]) <= self._now()
+                ):
+                    raise FencedRun("stale_lease")
+                if int(ctrl["control_version"]) != int(run["control_version"]):
+                    raise FencedRun("control_version_changed")
+            if (
+                state.get("control_version") is not None
+                and int(ctrl["control_version"]) != int(state["control_version"])
+            ):
+                raise FencedRun("control_version_changed")
             row = conn.execute(
                 "SELECT COALESCE(MAX(step), 0) AS s FROM checkpoints WHERE thread_id=?", (thread_id,)
             ).fetchone()
@@ -2072,7 +2480,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
 
     def _quarantine_work(self, run: dict[str, Any], work: dict[str, Any], cause: str) -> dict[str, Any]:
         now_iso = self._now_iso()
-        with self.db.transaction() as conn:
+        with self._write_tx() as conn:
             letter_id = self._record_quarantine(
                 conn,
                 source_table="work_items",
@@ -2107,6 +2515,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             return self._process_next_impl()
         finally:
             try:
+                self._drain_pending_observations()
                 self.telemetry.flush()
             except Exception:
                 pass
@@ -2123,7 +2532,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         now = self._now()
         now_iso = iso(now)
         claimed = None
-        with self.db.transaction() as conn:
+        with self._write_tx() as conn:
             # Recover crashed runs before looking for claimable work.
             self._recover_expired_leases_in_tx(conn, now, now_iso)
             claimable_sql = (
@@ -2203,10 +2612,19 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             return self._quarantine_work(run_row, work, exc.cause)
         except WorkDeferred as exc:
             now_iso2 = self._now_iso()
-            with self.db.transaction() as conn:
+            failure_cause = exc.reason
+            if exc.reason.startswith("spend:"):
+                try:
+                    owner_version = self.registry.owner().version
+                    failure_cause = (
+                        f"{exc.reason}:owner={owner_version}:day={self._now().date().isoformat()}"
+                    )
+                except Exception:
+                    pass
+            with self._write_tx() as conn:
                 conn.execute(
                     "UPDATE work_items SET status=?, failure_cause=?, updated_at=? WHERE work_item_id=?",
-                    (WorkStatus.DEFERRED.value, exc.reason, now_iso2, work["work_item_id"]),
+                    (WorkStatus.DEFERRED.value, failure_cause, now_iso2, work["work_item_id"]),
                 )
                 conn.execute("UPDATE runs SET status='deferred', returned_at=? WHERE run_id=?", (now_iso2, run_row["run_id"]))
                 conn.execute("UPDATE leases SET status='released' WHERE lease_id=?", (run_row["lease_id"],))
@@ -2214,7 +2632,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                             data={"event": "work_deferred", "reason": exc.reason, "model_calls": 0})
             return {"status": "deferred", "work_item_id": work["work_item_id"], "reason": exc.reason}
         except FencedRun as exc:
-            with self.db.transaction() as conn:
+            with self._write_tx() as conn:
                 current = conn.execute("SELECT status FROM runs WHERE run_id=?", (run_row["run_id"],)).fetchone()
                 if current and current["status"] == "running":
                     conn.execute("UPDATE runs SET status='fenced', returned_at=? WHERE run_id=?",
@@ -2238,7 +2656,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
     def _finish_run(self, run_id: str, lease_id: str, work_item_id: str, status: str = "done") -> None:
         now = self._now()
         now_iso = iso(now)
-        with self.db.transaction() as conn:
+        with self._write_tx() as conn:
             run_row = conn.execute("SELECT status FROM runs WHERE run_id=?", (run_id,)).fetchone()
             lease_row = conn.execute(
                 "SELECT status, expires_at FROM leases WHERE lease_id=?", (lease_id,)
@@ -2386,6 +2804,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 "graph_checkpoint_id": runtime_session.get("checkpoint_id"),
                 "langfuse_trace_id": runtime_session.get("langfuse_trace_id"),
             },
+            run=run,
         )
         self._finish_run(run_id, run["lease_id"], work["work_item_id"])
         return {
@@ -2480,8 +2899,9 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 "graph_checkpoint_id": result.graph_checkpoint_id,
                 "langfuse_trace_id": result.langfuse_trace_id,
             },
+            run=run,
         )
-        with self.db.transaction() as conn:
+        with self._write_tx() as conn:
             conn.execute("UPDATE runs SET agent_id='lead' WHERE run_id=?", (run["run_id"],))
             conn.execute("UPDATE runs SET payload=? WHERE run_id=?", (
                 json.dumps({"delegation": delegation}, sort_keys=True), run["run_id"]))
@@ -2585,11 +3005,22 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         top_level: bool,
     ) -> RuntimeResult:
         reservation_id = self._reserve_spend(agent, ctx, work, run)
-        self._assert_run_lease(run)
-        ctrl = self._control()
-        if ctrl["stopped"]:
-            self.spend.release(reservation_id, "stopped_before_model_call")
-            raise FencedRun("stopped")
+        try:
+            self._assert_run_lease(run)
+            ctrl = self._control()
+            if ctrl["stopped"]:
+                self.spend.release(reservation_id, "stopped_before_model_call")
+                raise FencedRun("stopped")
+        except Exception:
+            self.spend.release(reservation_id, "fenced_before_model_call")
+            raise
+
+        def control_check() -> None:
+            self._assert_run_lease(run)
+            ctrl_now = self._control()
+            if ctrl_now["stopped"] or int(ctrl_now["control_version"]) != int(run["control_version"]):
+                raise FencedRun("control_version_changed")
+
         flow_trace_id = self._flow_trace_id_for_work(work["work_item_id"], work_payload)
         invocation = RuntimeInvocation(
             agent=agent,
@@ -2603,9 +3034,49 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             top_level=top_level,
             flow_trace_id=flow_trace_id,
             contact_id=self._contact_id_for_work(work, work_payload),
+            control_check=control_check,
         )
         try:
             result = self.agent_runtime.invoke(invocation)
+        except FencedRun as exc:
+            partial = list(getattr(exc, "partial_usage", None) or [])
+            if partial:
+                try:
+                    input_tokens = sum(int(row.get("input_tokens") or 0) for row in partial)
+                    output_tokens = sum(int(row.get("output_tokens") or 0) for row in partial)
+                    cost_usd = round(
+                        sum(float(row.get("cost_usd") or 0.0) for row in partial), 6
+                    )
+                    model = str(
+                        partial[-1].get("model")
+                        or agent.model.model
+                        or "scripted-operator-v1"
+                    )
+                    self.spend.settle(
+                        reservation_id,
+                        actual_usd=cost_usd,
+                        input_tokens=input_tokens,
+                        output_tokens=output_tokens,
+                        model=model,
+                    )
+                except Exception:
+                    self.spend.release(reservation_id, "fenced_settlement_failed")
+            else:
+                self.spend.release(reservation_id, "fenced_before_model_usage")
+            self._trace_now(
+                TraceKind.CONTROL,
+                work_item_id=work["work_item_id"],
+                prospect_id=work["prospect_id"],
+                agent_id=agent.agent_id,
+                data={
+                    "event": "model_fenced",
+                    "reason": exc.reason,
+                    "usage_rows_recording": len(partial),
+                    "framework": FRAMEWORK_NAME,
+                    "framework_entrypoint": FRAMEWORK_ENTRYPOINT,
+                },
+            )
+            raise
         except Exception as exc:
             self.spend.release(reservation_id, "model_call_failed")
             self._trace_now(
@@ -2689,7 +3160,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         event_data = dict(event)
         ts = event_data.pop("ts", None) or now_iso
         try:
-            with self.db.transaction() as conn:
+            with self._write_tx() as conn:
                 conn.execute(
                     "INSERT INTO tool_invocations(run_id, agent_id, tool_name, allowed, reason, scope, ts) "
                     "VALUES(?,?,?,?,?,?,?)",
@@ -2728,16 +3199,20 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
 
     def _reserve_spend(self, agent, ctx, work: dict[str, Any], run: dict[str, Any]) -> str:
         owner = self.registry.owner()
+        turns = max(1, int(agent.model.max_turns))
         try:
             reservation_id = self.spend.reserve(
                 agent_id=agent.agent_id,
-                input_tokens=ctx.measured_tokens + sum(
-                    len(json.dumps(schema)) // 4 + 1 for schema in ctx.tool_schemas
-                ),
-                max_output_tokens=agent.model.max_output_tokens,
+                input_tokens=(
+                    ctx.measured_tokens + sum(
+                        len(json.dumps(schema)) // 4 + 1 for schema in ctx.tool_schemas
+                    )
+                ) * turns,
+                max_output_tokens=agent.model.max_output_tokens * turns,
                 model=agent.model.model,
                 limits=owner.spend_limits,
                 agent_daily_limit_usd=agent.model.daily_cost_limit_usd,
+                run_id=run.get("run_id"),
             )
         except SpendLimitExceeded as exc:
             self._trace_now(
@@ -2873,7 +3348,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             return []
         self._record_context_trace(run, work, agent_id, task_kind, ctx)
         if ctx.trace.compacted and ctx.trace.compaction_summary:
-            with self.db.transaction() as conn:
+            with self._write_tx() as conn:
                 scope_id = work["prospect_id"] or work["work_item_id"]
                 remember(
                     conn,
@@ -3448,7 +3923,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         elif int(run["control_version"]) != int(control["control_version"]):
             reject_status, reject_reason = ProposalStatus.FENCED, "control_version_changed"
         if reject_status is not None:
-            with self.db.transaction() as conn:
+            with self._write_tx() as conn:
                 conn.execute(
                     "INSERT OR REPLACE INTO proposals(proposal_id, run_id, lease_id, work_item_id, prospect_id, "
                     "inbound_event_id, reply_purpose, kind, payload, status, rejected_reason, created_at, decided_at) "
@@ -3471,7 +3946,62 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                                   "run_lease_id": run["lease_id"], "external_effect": False})
             return {"status": "rejected", "reason": reject_reason, "proposal_id": proposal.proposal_id}
 
-        with self.db.transaction() as conn:
+        with self._write_tx() as conn:
+            lease_now = conn.execute(
+                "SELECT * FROM leases WHERE lease_id=?", (run["lease_id"],)
+            ).fetchone()
+            run_now = conn.execute(
+                "SELECT status FROM runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            control_now = self._control(conn)
+            reject_status = None
+            reject_reason = None
+            if (
+                lease_now is None
+                or lease_now["status"] != "active"
+                or parse_iso(lease_now["expires_at"]) <= now
+                or run_now is None
+                or run_now["status"] != "running"
+            ):
+                reject_status, reject_reason = ProposalStatus.REJECTED, "stale_lease"
+            elif proposal.lease_id and proposal.lease_id != run["lease_id"]:
+                reject_status, reject_reason = ProposalStatus.REJECTED, "stale_lease"
+            elif control_now["stopped"] or int(run["control_version"]) != int(control_now["control_version"]):
+                reject_status, reject_reason = ProposalStatus.FENCED, "control_version_changed"
+            if reject_status is not None:
+                conn.execute(
+                    "INSERT OR REPLACE INTO proposals(proposal_id, run_id, lease_id, work_item_id, prospect_id, "
+                    "inbound_event_id, reply_purpose, kind, payload, status, rejected_reason, created_at, decided_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        proposal.proposal_id, proposal.run_id, proposal.lease_id, proposal.work_item_id,
+                        proposal.prospect_id, proposal.inbound_event_id, proposal.reply_purpose,
+                        proposal.kind.value, proposal.model_dump_json(), reject_status.value, reject_reason,
+                        now_iso, now_iso,
+                    ),
+                )
+                if reject_reason == "stale_lease":
+                    conn.execute(
+                        "UPDATE runs SET status='fenced', returned_at=? WHERE run_id=? AND status='running'",
+                        (now_iso, run_id),
+                    )
+                self._trace(
+                    conn,
+                    TraceKind.PROPOSAL,
+                    work_item_id=proposal.work_item_id,
+                    prospect_id=proposal.prospect_id,
+                    agent_id=proposal.agent_id,
+                    data={
+                        "event": "proposal_rejected",
+                        "proposal_id": proposal.proposal_id,
+                        "kind": proposal.kind.value,
+                        "reason": reject_reason,
+                        "lease_version": lease_now["version"] if lease_now is not None else None,
+                        "run_lease_id": run["lease_id"],
+                        "external_effect": False,
+                    },
+                )
+                return {"status": "rejected", "reason": reject_reason, "proposal_id": proposal.proposal_id}
             conn.execute(
                 "INSERT OR REPLACE INTO proposals(proposal_id, run_id, lease_id, work_item_id, prospect_id, "
                 "inbound_event_id, reply_purpose, kind, payload, status, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
@@ -3709,6 +4239,24 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 conn, opp, stage, outcome=outcome, reason=reason,
                 source_op=f"proposal:{proposal.proposal_id}", now_iso=now_iso,
             )
+            # A terminal handoff cancels other queued outreach work for this prospect.
+            conn.execute(
+                "UPDATE work_items SET status='done', failure_cause=?, updated_at=? "
+                "WHERE prospect_id=? AND status IN ('queued','deferred') "
+                "AND purpose IN ('follow_up','first_contact','reply','reproposal','reprice')",
+                (f"superseded_by_handoff:{reason}", now_iso, prospect_id),
+            )
+            conn.execute(
+                "UPDATE outbox_actions SET status='held', held_reason=?, updated_at=? "
+                "WHERE prospect_id=? AND status IN ('pending_approval','eligible','held') "
+                "AND action_type NOT IN ('owner_notice','pipeline_update')",
+                (f"handoff:{reason}", now_iso, prospect_id),
+            )
+            conn.execute(
+                "UPDATE approvals SET status='stale', reason=? WHERE status IN ('pending','approved') "
+                "AND action_id IN (SELECT action_id FROM outbox_actions WHERE prospect_id=? AND held_reason=?)",
+                (f"handoff:{reason}", prospect_id, f"handoff:{reason}"),
+            )
         if outcome == "handed_to_owner":
             self._insert_owner_notice_action(
                 conn,
@@ -3802,8 +4350,17 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
 
     def _verified_origin(self, work: dict[str, Any], work_payload: dict[str, Any], proposal: Proposal) -> dict[str, Any]:
         claimed = proposal.claimed_origin or work_payload.get("claimed_origin") or "agent"
-        channel = work_payload.get("origin_channel")
-        if channel is None:
+        requested_channel = work_payload.get("origin_channel")
+        if requested_channel in {"scheduler", "agent_runtime"}:
+            # Scheduler-labelled work remains subject to manual-claim mismatch checks.
+            channel = requested_channel
+        elif requested_channel in {"owner_channel", "operator_api"}:
+            # Payload metadata cannot grant owner/operator authority.
+            channel = "untrusted_payload_origin"
+        elif requested_channel:
+            # Unknown/untrusted adapter labels fail closed in the policy gate.
+            channel = str(requested_channel)
+        else:
             scheduler_work = bool(work_payload.get("scheduled")) or work["purpose"] == "follow_up"
             channel = "scheduler" if scheduler_work else "agent_runtime"
         actor = "trigger-scheduler" if channel == "scheduler" else proposal.agent_id
@@ -3883,6 +4440,22 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 or contact_row["prospect_id"] != prospect_id
             ):
                 return {"status": "rejected", "reason": "recipient_out_of_scope"}
+            if kind == ProposalKind.STATUS_UPDATE:
+                status_payload = proposal.payload or {}
+                status_order_id = status_payload.get("order_id")
+                status_value = status_payload.get("status")
+                order_row = conn.execute(
+                    "SELECT * FROM delivery_orders WHERE order_id=? AND prospect_id=?",
+                    (status_order_id, prospect_id),
+                ).fetchone()
+                if (
+                    not status_order_id
+                    or not status_value
+                    or order_row is None
+                    or order_row["receipt_id"] is None
+                    or order_row["status"] != status_value
+                ):
+                    return {"status": "rejected", "reason": "status_update_not_receipt_backed"}
             if kind == ProposalKind.BOOKING:
                 action_type = "book_call"
                 template = None
@@ -4009,6 +4582,8 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 "company": prospect["company"],
                 "contact_name": contact_row["name"],
                 "template_id": template.template_id if template else None,
+                "template_version": template.version if template else None,
+                "template_kind": template.kind if template else None,
                 "claim_refs": list(proposal.claim_refs),
                 "free_text": proposal.free_text or "",
                 "price_credits": price_credits if kind == ProposalKind.QUOTE else None,
@@ -4229,7 +4804,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         )
         flow_trace_id = self._resolve_flow_trace_id(conn, work_item_id=work_item_id, action_id=action_id)
         if flow_trace_id:
-            self.telemetry.record_observation(
+            self._queue_observation(
                 trace_id=flow_trace_id,
                 name="policy_decision",
                 metadata={

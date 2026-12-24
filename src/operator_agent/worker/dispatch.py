@@ -99,6 +99,8 @@ class DispatchMixin:
             approval=approval,
             current_product=product,
             template=template,
+            template_version=payload.get("template_version"),
+            template_kind=payload.get("template_kind"),
             suppressed=suppressed,
             on_hold=on_hold,
             stopped=stopped,
@@ -129,6 +131,7 @@ class DispatchMixin:
             return self._dispatch_tick_impl()
         finally:
             try:
+                self._drain_pending_observations()
                 self.telemetry.flush()
             except Exception:
                 pass
@@ -165,7 +168,7 @@ class DispatchMixin:
     def _dispatch_action(self, action_id: str) -> str:
         now = self._now()
         now_iso = iso(now)
-        with self.db.transaction() as conn:
+        with self._write_tx() as conn:
             row = self._action_row(conn, action_id)
             if row is None or row["status"] != "eligible":
                 return "skipped"
@@ -226,6 +229,7 @@ class DispatchMixin:
                 self._trace(conn, TraceKind.DISPATCH_GATE, action_id=action_id, data={"decision": "deny", "reason": "unknown_action_type", "external_call": False})
                 return "held"
             attempt_id = self._id("att")
+            attempt_control_version = int(control["control_version"])
             order_data = payload.get("order") or {}
             order_id = order_data.get("order_id") if action["action_type"] == "pilot_order" else None
             provider_key = order_id if action["action_type"] == "pilot_order" else (action["operation_id"] or action_id)
@@ -235,10 +239,10 @@ class DispatchMixin:
             )
             conn.execute(
                 "INSERT INTO attempts(attempt_id, action_id, operation_id, adapter, provider_key, order_id, started_at, "
-                "status, request_fingerprint, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                "status, request_fingerprint, updated_at, control_version) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     attempt_id, action_id, action["operation_id"], adapter, provider_key, order_id, now_iso,
-                    "started", action["payload_hash"], now_iso,
+                    "started", action["payload_hash"], now_iso, attempt_control_version,
                 ),
             )
             self._trace(
@@ -249,28 +253,46 @@ class DispatchMixin:
                     "operation_id": action["operation_id"], "provider_key": provider_key,
                     "policy_tier": action["policy_tier"], "verified_origin": origin,
                     "claimed_origin": action["claimed_origin"],
+                    "control_version": attempt_control_version,
                 },
             )
 
-        # Stop check between durably recording the attempt and the external call.
-        if self.is_stopped():
-            with self.db.transaction() as conn:
+        # Stop/control-version check between durably recording the attempt and the external call.
+        current_control = self._control()
+        if current_control["stopped"] or int(current_control["control_version"]) != attempt_control_version:
+            stopped_now = bool(current_control["stopped"])
+            with self._write_tx() as conn:
                 conn.execute(
-                    "UPDATE attempts SET status='failed', error='stopped_before_call', resolved_at=?, updated_at=? WHERE attempt_id=?",
-                    (now_iso, now_iso, attempt_id),
+                    "UPDATE attempts SET status=?, error=?, resolved_at=?, updated_at=? WHERE attempt_id=?",
+                    (
+                        "failed" if stopped_now else "fenced",
+                        "stopped_before_call" if stopped_now else "control_version_changed",
+                        now_iso,
+                        now_iso,
+                        attempt_id,
+                    ),
                 )
                 conn.execute(
                     "UPDATE outbox_actions SET status='eligible', attempt_id=NULL, updated_at=? WHERE action_id=? AND status='attempted'",
                     (now_iso, action_id),
                 )
-                self._trace(conn, TraceKind.CONTROL, action_id=action_id, work_item_id=action["work_item_id"],
-                            data={"event": "dispatch_aborted_stopped", "attempt_id": attempt_id, "external_call": False})
-            return "stopped"
+                self._trace(
+                    conn,
+                    TraceKind.CONTROL,
+                    action_id=action_id,
+                    work_item_id=action["work_item_id"],
+                    data={
+                        "event": "dispatch_aborted_stopped" if stopped_now else "dispatch_fenced_control_version",
+                        "attempt_id": attempt_id,
+                        "external_call": False,
+                    },
+                )
+            return "stopped" if stopped_now else "blocked"
 
         try:
             result_data = self._invoke_adapter(action, payload, provider_key)
         except AmbiguousEffectError as exc:
-            with self.db.transaction() as conn:
+            with self._write_tx() as conn:
                 conn.execute(
                     "UPDATE attempts SET status='ambiguous', error=?, updated_at=? WHERE attempt_id=?",
                     (str(exc)[:200], now_iso, attempt_id),
@@ -287,7 +309,7 @@ class DispatchMixin:
                 )
             return "ambiguous"
         except (AdapterUnavailable, AdapterRejected) as exc:
-            with self.db.transaction() as conn:
+            with self._write_tx() as conn:
                 conn.execute(
                     "UPDATE attempts SET status='failed', error=?, resolved_at=?, updated_at=? WHERE attempt_id=?",
                     (str(exc)[:200], now_iso, now_iso, attempt_id),
@@ -313,7 +335,7 @@ class DispatchMixin:
                 )
             return "errors"
         except Exception as exc:  # noqa: BLE001 - malformed request or programming error recorded as held
-            with self.db.transaction() as conn:
+            with self._write_tx() as conn:
                 conn.execute(
                     "UPDATE attempts SET status='failed', error=?, resolved_at=?, updated_at=? WHERE attempt_id=?",
                     (f"{type(exc).__name__}: {str(exc)[:160]}", now_iso, now_iso, attempt_id),
@@ -329,6 +351,33 @@ class DispatchMixin:
                           "message": str(exc)[:200], "external_call": False},
                 )
             return "errors"
+
+        after_control = self._control()
+        if after_control["stopped"] or int(after_control["control_version"]) != attempt_control_version:
+            with self._write_tx() as conn:
+                conn.execute(
+                    "UPDATE attempts SET status='ambiguous', error='control_version_changed_after_accept', updated_at=? WHERE attempt_id=?",
+                    (now_iso, attempt_id),
+                )
+                conn.execute(
+                    "UPDATE outbox_actions SET status='ambiguous', held_reason='control_version_changed_after_accept', updated_at=? WHERE action_id=?",
+                    (now_iso, action_id),
+                )
+                self._trace(
+                    conn,
+                    TraceKind.DISPATCH,
+                    action_id=action_id,
+                    work_item_id=action["work_item_id"],
+                    prospect_id=action["prospect_id"],
+                    data={
+                        "decision": "ambiguous",
+                        "attempt_id": attempt_id,
+                        "reason": "control_version_changed_after_accept",
+                        "needs_reconciliation": True,
+                        "external_call": True,
+                    },
+                )
+            return "ambiguous"
 
         # Explicitly labeled crash fault: provider accepted but local receipt was not committed.
         if "crash_before_receipt_commit" in self.faults:
@@ -508,11 +557,13 @@ class DispatchMixin:
             action = dict(action_row)
             if action["status"] not in ("attempted", "ambiguous"):
                 continue
+            if self.is_stopped():
+                break
             now_iso = self._now_iso()
             try:
                 lookup, result_data = self._lookup_adapter(attempt, action)
             except (LookupUnavailable, LookupIndeterminate) as exc:
-                with self.db.transaction() as conn:
+                with self._write_tx() as conn:
                     conn.execute(
                         "UPDATE attempts SET status='ambiguous', error=?, updated_at=? WHERE attempt_id=?",
                         (f"lookup_indeterminate:{type(exc).__name__}", now_iso, attempt["attempt_id"]),
@@ -530,7 +581,7 @@ class DispatchMixin:
                 report["indeterminate"] += 1
                 continue
             except Exception as exc:  # noqa: BLE001 - capability unavailable
-                with self.db.transaction() as conn:
+                with self._write_tx() as conn:
                     conn.execute(
                         "UPDATE attempts SET status='ambiguous', error=?, updated_at=? WHERE attempt_id=?",
                         (f"lookup_unsupported:{type(exc).__name__}", now_iso, attempt["attempt_id"]),
@@ -548,7 +599,7 @@ class DispatchMixin:
                 report["indeterminate"] += 1
                 continue
             if lookup == "unsupported":
-                with self.db.transaction() as conn:
+                with self._write_tx() as conn:
                     conn.execute("UPDATE attempts SET status='ambiguous', updated_at=? WHERE attempt_id=?", (now_iso, attempt["attempt_id"]))
                     conn.execute(
                         "UPDATE outbox_actions SET status='held', held_reason='reconciliation_capability_unavailable', updated_at=? WHERE action_id=?",
@@ -559,8 +610,11 @@ class DispatchMixin:
                                       "result": "held_capability_unavailable"})
                 report["indeterminate"] += 1
                 continue
+            if self.is_stopped():
+                # Leave the attempt/action reconcilable until resume.
+                break
             if lookup == "absent":
-                with self.db.transaction() as conn:
+                with self._write_tx() as conn:
                     conn.execute(
                         "UPDATE attempts SET status='failed', error='confirmed_absent', resolved_at=?, updated_at=? WHERE attempt_id=?",
                         (now_iso, now_iso, attempt["attempt_id"]),
@@ -594,7 +648,7 @@ class DispatchMixin:
         source: str,
         reconciled: bool,
     ) -> str:
-        with self.db.transaction() as conn:
+        with self._write_tx() as conn:
             action_row = self._action_row(conn, action_id)
             if action_row is None:
                 raise ValueError("unknown_action_for_receipt")
@@ -603,6 +657,10 @@ class DispatchMixin:
             if attempt_id:
                 attempt_row = conn.execute("SELECT * FROM attempts WHERE attempt_id=?", (attempt_id,)).fetchone()
                 attempt = dict(attempt_row) if attempt_row else None
+            if source == "response" and attempt is not None:
+                ctrl = self._control(conn)
+                if ctrl["stopped"] or int(ctrl["control_version"]) != int(attempt.get("control_version") or 0):
+                    raise RuntimeError("control_version_changed_after_accept")
             now_iso = self._now_iso()
             existing = conn.execute(
                 "SELECT * FROM receipts WHERE operation_id=?", (action["operation_id"],)
@@ -626,7 +684,7 @@ class DispatchMixin:
                 )
                 flow_trace_id = self._resolve_flow_trace_id(conn, work_item_id=action["work_item_id"])
                 if flow_trace_id:
-                    self.telemetry.record_observation(
+                    self._queue_observation(
                         trace_id=flow_trace_id,
                         name="receipt",
                         metadata={
@@ -879,7 +937,7 @@ class DispatchMixin:
             )
             flow_trace_id = self._resolve_flow_trace_id(conn, work_item_id=action["work_item_id"])
             if flow_trace_id:
-                self.telemetry.record_observation(
+                self._queue_observation(
                     trace_id=flow_trace_id,
                     name="receipt",
                     metadata={

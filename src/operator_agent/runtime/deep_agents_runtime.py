@@ -119,6 +119,7 @@ class RuntimeInvocation:
     top_level: bool = True
     flow_trace_id: str = ""
     contact_id: str | None = None
+    control_check: Callable[[], None] | None = None
 
 
 @dataclass
@@ -245,15 +246,22 @@ class DeepAgentsRuntime:
         except Exception:
             pass
 
-    def scrub_threads(self, work_item_ids: list[str] | set[str]) -> int:
-        """Delete graph checkpoint/write rows for the given work-item threads.
+    def scrub_threads(
+        self,
+        work_item_ids: list[str] | set[str] | None = None,
+        terms: list[str] | None = None,
+    ) -> int:
+        """Delete graph checkpoint/write rows containing forgotten work or terms.
 
         Used by verified forgetting and retention: removes the full scoped
         prompt/tool/file payload from disk, then truncates WAL and vacuums the
         checkpoint database so deleted rows are not left in free pages.
         """
-        ids = [str(item) for item in work_item_ids if item]
-        if not ids or not self.checkpoint_path.exists():
+        ids = [str(item) for item in (work_item_ids or []) if item]
+        # Only scan checkpoint payloads with distinctive terms; short/common
+        # tokens (product names, generic words) could delete unrelated threads.
+        needles = [str(term).encode("utf-8") for term in (terms or []) if len(str(term)) >= 12]
+        if (not ids and not needles) or not self.checkpoint_path.exists():
             return 0
         conn = sqlite3.connect(str(self.checkpoint_path), timeout=30.0)
         deleted = 0
@@ -263,29 +271,63 @@ class DeepAgentsRuntime:
                 row[0]
                 for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
             }
+            thread_ids: set[str] = set()
             for work_id in ids:
                 base = f"work:{work_id}"
-                like = base + ":%"
+                thread_ids.add(base)
+                if "checkpoints" in tables:
+                    for row in conn.execute(
+                        "SELECT DISTINCT thread_id FROM checkpoints WHERE thread_id LIKE ?",
+                        (base + ":%",),
+                    ).fetchall():
+                        thread_ids.add(row[0])
+                if "writes" in tables:
+                    for row in conn.execute(
+                        "SELECT DISTINCT thread_id FROM writes WHERE thread_id LIKE ?",
+                        (base + ":%",),
+                    ).fetchall():
+                        thread_ids.add(row[0])
+            if needles:
+                blob_columns = []
+                if "checkpoints" in tables:
+                    blob_columns.append(("checkpoints", ["checkpoint", "metadata"]))
+                if "writes" in tables:
+                    blob_columns.append(("writes", ["value"]))
+                for table, columns in blob_columns:
+                    try:
+                        rows = conn.execute(
+                            f"SELECT DISTINCT thread_id, {', '.join(columns)} FROM {table}"
+                        ).fetchall()
+                    except sqlite3.Error:
+                        continue
+                    for row in rows:
+                        thread_id = str(row[0])
+                        if any(
+                            isinstance(row[index], (bytes, bytearray)) and needle in bytes(row[index])
+                            for index in range(1, len(columns) + 1)
+                            for needle in needles
+                        ):
+                            thread_ids.add(thread_id)
+            for thread_id in sorted(thread_ids):
                 if "checkpoints" in tables:
                     cur = conn.execute(
-                        "DELETE FROM checkpoints WHERE thread_id=? OR thread_id LIKE ?",
-                        (base, like),
+                        "DELETE FROM checkpoints WHERE thread_id=?", (thread_id,)
                     )
                     deleted += max(cur.rowcount or 0, 0)
                 if "writes" in tables:
-                    conn.execute(
-                        "DELETE FROM writes WHERE thread_id=? OR thread_id LIKE ?",
-                        (base, like),
+                    cur = conn.execute(
+                        "DELETE FROM writes WHERE thread_id=?", (thread_id,)
                     )
+                    deleted += max(cur.rowcount or 0, 0)
             conn.commit()
             try:
                 conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            except sqlite3.Error:
-                pass
+            except sqlite3.Error as exc:
+                raise RuntimeError(f"checkpoint_wal_truncate_failed:{exc}") from exc
             try:
                 conn.execute("VACUUM")
-            except sqlite3.Error:
-                pass
+            except sqlite3.Error as exc:
+                raise RuntimeError(f"checkpoint_vacuum_failed:{exc}") from exc
         finally:
             conn.close()
         return deleted
@@ -406,6 +448,7 @@ class DeepAgentsRuntime:
             data_sections=data_sections,
             task_header=task_header,
             budget_tokens=getattr(inv.ctx, "budget_tokens", None),
+            control_check=inv.control_check,
             model_name=agent.model.model or "scripted-operator-v1",
         )
 
@@ -431,50 +474,66 @@ class DeepAgentsRuntime:
             ),
         ]
 
+        if inv.control_check is not None:
+            inv.control_check()
+
         reused = False
         resumed = False
         result_state: dict[str, Any] | None = None
         checkpoint_id: str | None = None
         try:
-            with self._saver() as saver:
-                graph = create_deep_agent(
-                    model=chat_model,
-                    tools=tools,
-                    system_prompt=inv.ctx.instructions,
-                    middleware=[ToolAuditMiddleware(scope)],
-                    permissions=permissions,
-                    backend=StateBackend(),
-                    checkpointer=saver,
-                    name=f"operator-{agent.agent_id}",
-                )
-                state_config = {"configurable": {"thread_id": thread_id}}
-                existing = graph.get_state(state_config)
-                prior_meta = dict(existing.metadata or {}) if existing is not None else {}
-                prior_control = prior_meta.get("operator_control_version")
-                if existing is not None and existing.values:
-                    if prior_control is not None and int(prior_control) != control_version:
-                        saver.delete_thread(thread_id)
-                        existing = graph.get_state(state_config)
-                have_state = existing is not None and bool(existing.values)
-                if have_state:
-                    if existing.next:
-                        resumed = True
-                        result_state = graph.invoke(None, config)
-                    else:
-                        # A completed graph from an earlier run is not reused: a new lease/run is
-                        # a new business attempt and the worker must re-evaluate the proposal.
-                        saver.delete_thread(thread_id)
-                if result_state is None:
-                    human = HumanMessage(content=self._human_prompt(inv, task_header))
-                    result_state = graph.invoke({"messages": [human]}, config)
-                final_snapshot = graph.get_state(state_config)
-                if final_snapshot is not None and final_snapshot.config:
-                    checkpoint_id = final_snapshot.config.get("configurable", {}).get("checkpoint_id")
-        finally:
             try:
-                self.telemetry.flush()
-            except Exception:
-                pass
+                with self._saver() as saver:
+                    graph = create_deep_agent(
+                        model=chat_model,
+                        tools=tools,
+                        system_prompt=inv.ctx.instructions,
+                        middleware=[ToolAuditMiddleware(scope, control_check=inv.control_check)],
+                        permissions=permissions,
+                        backend=StateBackend(),
+                        checkpointer=saver,
+                        name=f"operator-{agent.agent_id}",
+                    )
+                    state_config = {"configurable": {"thread_id": thread_id}}
+                    existing = graph.get_state(state_config)
+                    prior_meta = dict(existing.metadata or {}) if existing is not None else {}
+                    prior_control = prior_meta.get("operator_control_version")
+                    if existing is not None and existing.values:
+                        if prior_control is not None and int(prior_control) != control_version:
+                            saver.delete_thread(thread_id)
+                            existing = graph.get_state(state_config)
+                    have_state = existing is not None and bool(existing.values)
+                    if have_state:
+                        if existing.next:
+                            resumed = True
+                            result_state = graph.invoke(None, config)
+                        else:
+                            # A completed graph from an earlier run is not reused: a new lease/run is
+                            # a new business attempt and the worker must re-evaluate the proposal.
+                            saver.delete_thread(thread_id)
+                    if result_state is None:
+                        human = HumanMessage(content=self._human_prompt(inv, task_header))
+                        result_state = graph.invoke({"messages": [human]}, config)
+                    if inv.control_check is not None:
+                        inv.control_check()
+                    final_snapshot = graph.get_state(state_config)
+                    if final_snapshot is not None and final_snapshot.config:
+                        checkpoint_id = final_snapshot.config.get("configurable", {}).get("checkpoint_id")
+            finally:
+                try:
+                    self.telemetry.flush()
+                except Exception:
+                    pass
+        except Exception as exc:
+            # Preserve partial usage on a fenced/aborted graph run so the worker
+            # can settle incurred model cost instead of releasing the reservation.
+            usage_rows = list(chat_model.usage_records)
+            if usage_rows and hasattr(exc, "__dict__"):
+                try:
+                    exc.partial_usage = usage_rows
+                except Exception:
+                    pass
+            raise
 
         messages = list((result_state or {}).get("messages") or [])
         last_ai = _last_ai_message(messages)

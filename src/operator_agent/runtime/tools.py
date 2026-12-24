@@ -401,9 +401,14 @@ class ToolScope:
 class ToolAuditMiddleware(AgentMiddleware):
     """Enforce scope and record scratch/undeclared tool attempts."""
 
-    def __init__(self, scope: ToolScope) -> None:
+    def __init__(self, scope: ToolScope, control_check: Callable[[], None] | None = None) -> None:
         super().__init__()
         self.scope = scope
+        self.control_check = control_check
+
+    def _check_control(self) -> None:
+        if self.control_check is not None:
+            self.control_check()
 
     # ------------------------------------------------------------------ helpers
     def _deny(self, name: str, tool_call_id: str, reason: str) -> ToolMessage:
@@ -415,6 +420,7 @@ class ToolAuditMiddleware(AgentMiddleware):
         )
 
     def _handle(self, request: Any, handler: Callable[[Any], Any]) -> Any:
+        self._check_control()
         tool_call = getattr(request, "tool_call", None) or {}
         name = str(tool_call.get("name") or "")
         args = tool_call.get("args") if isinstance(tool_call.get("args"), dict) else {}
@@ -433,8 +439,9 @@ class ToolAuditMiddleware(AgentMiddleware):
                 )
                 return self._deny(name, tool_call_id, reason or "out_of_scope_tool")
             try:
-                return handler(request)
+                result = handler(request)
             except Exception as exc:  # noqa: BLE001 - record failed tool and return error
+                self._check_control()
                 self.scope.record(
                     {
                         "tool_name": name,
@@ -445,6 +452,8 @@ class ToolAuditMiddleware(AgentMiddleware):
                     }
                 )
                 return self._deny(name, tool_call_id, f"tool_error:{type(exc).__name__}")
+            self._check_control()
+            return result
         if name not in SCRATCH_TOOL_NAMES:
             reason = "out_of_scope_tool"
             self.scope.record(
@@ -472,6 +481,7 @@ class ToolAuditMiddleware(AgentMiddleware):
         try:
             result = handler(request)
         except Exception as exc:  # noqa: BLE001
+            self._check_control()
             self.scope.record(
                 {
                     "tool_name": name,
@@ -482,6 +492,7 @@ class ToolAuditMiddleware(AgentMiddleware):
                 }
             )
             return self._deny(name, tool_call_id, f"tool_error:{type(exc).__name__}")
+        self._check_control()
         content = ""
         status = "success"
         if isinstance(result, ToolMessage):
@@ -537,7 +548,13 @@ class ToolAuditMiddleware(AgentMiddleware):
         return request
 
     def wrap_model_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
-        return handler(self._filter_request(request))
+        self._check_control()
+        result = handler(self._filter_request(request))
+        self._check_control()
+        return result
 
     async def awrap_model_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
-        return await handler(self._filter_request(request))
+        self._check_control()
+        result = await handler(self._filter_request(request))
+        self._check_control()
+        return result

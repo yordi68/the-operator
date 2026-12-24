@@ -196,10 +196,12 @@ class HeartbeatMixin:
     def _prospect_has_pending_approval(self, conn, prospect_id: str | None) -> bool:
         if not prospect_id:
             return False
+        now_iso = iso(self._now())
         row = conn.execute(
             "SELECT 1 FROM approvals a JOIN outbox_actions o ON o.action_id = a.action_id "
-            "WHERE a.status='pending' AND o.prospect_id=? LIMIT 1",
-            (prospect_id,),
+            "WHERE a.status='pending' AND o.prospect_id=? AND o.status='pending_approval' "
+            "AND (a.expires_at IS NULL OR a.expires_at > ?) LIMIT 1",
+            (prospect_id, now_iso),
         ).fetchone()
         return row is not None
 
@@ -278,9 +280,25 @@ class HeartbeatMixin:
             contact_id = self._opp_contact_id(conn, opp)
             if not contact_id:
                 continue
-            fields = json.loads(opp["fields"] or "{}")
+            try:
+                fields = json.loads(opp["fields"] or "{}")
+                follow_up_count = int(fields.get("follow_up_count", 0) or 0)
+            except Exception:
+                self._trace(
+                    conn,
+                    TraceKind.HEARTBEAT,
+                    prospect_id=opp["prospect_id"],
+                    data={
+                        "event": "scheduler_row_skipped",
+                        "table": "opportunities",
+                        "row_id": opp["opportunity_id"],
+                        "reason": "malformed_fields",
+                        "model_calls": 0,
+                    },
+                )
+                continue
             if (
-                int(fields.get("follow_up_count", 0)) >= int(self.settings.max_follow_ups)
+                follow_up_count >= int(self.settings.max_follow_ups)
                 or fields.get("cadence_exhausted")
                 or self._is_suppressed(conn, contact_id)
                 or self._on_hold(conn, contact_id)
@@ -342,9 +360,25 @@ class HeartbeatMixin:
             contact_id = self._opp_contact_id(conn, opp)
             if not contact_id:
                 continue
-            fields = json.loads(opp["fields"] or "{}")
+            try:
+                fields = json.loads(opp["fields"] or "{}")
+                follow_up_count = int(fields.get("follow_up_count", 0) or 0)
+            except Exception:
+                self._trace(
+                    conn,
+                    TraceKind.HEARTBEAT,
+                    prospect_id=opp["prospect_id"],
+                    data={
+                        "event": "scheduler_row_skipped",
+                        "table": "opportunities",
+                        "row_id": opp["opportunity_id"],
+                        "reason": "malformed_fields",
+                        "model_calls": 0,
+                    },
+                )
+                continue
             if (
-                int(fields.get("follow_up_count", 0)) >= int(self.settings.max_follow_ups)
+                follow_up_count >= int(self.settings.max_follow_ups)
                 or fields.get("cadence_exhausted")
                 or self._is_suppressed(conn, contact_id)
                 or self._on_hold(conn, contact_id)
@@ -402,6 +436,7 @@ class HeartbeatMixin:
             return
         try:
             start = parse_iso(goal["window_start"])
+            window_end = parse_iso(goal["window_end"]) if goal["window_end"] else None
         except Exception:
             return
         if start is None:
@@ -410,7 +445,10 @@ class HeartbeatMixin:
         period = 1
         while period <= 520:
             due_at = iso(start + interval * period)
-            if parse_iso(due_at) > now:
+            due_dt = parse_iso(due_at)
+            if due_dt > now:
+                break
+            if window_end is not None and due_dt > window_end:
                 break
             job_key = f"weekly_report:{goal['goal_id']}:{due_at}"
             if self._slot_state(conn, job_key, due_at, now_iso, "claimed") != "duplicate":
@@ -461,16 +499,40 @@ class HeartbeatMixin:
             except Exception:
                 continue
             job_key = f"delivery_status_check:{order['order_id']}:{due_at}"
+            existing = conn.execute(
+                "SELECT * FROM scheduler_slots WHERE job_key=?", (job_key,)
+            ).fetchone()
+            if existing is not None and existing["status"] == "checking":
+                try:
+                    created_at = parse_iso(existing["created_at"])
+                except Exception:
+                    created_at = None
+                stale = created_at is None or created_at <= now - timedelta(
+                    seconds=max(1, int(self.settings.lease_ttl_seconds))
+                )
+                if stale:
+                    conn.execute(
+                        "UPDATE scheduler_slots SET status='deferred' WHERE job_key=?", (job_key,)
+                    )
             if self._slot_state(conn, job_key, due_at, now_iso, "checking") == "duplicate":
                 continue
             claims.append({"order": dict(order), "job_key": job_key, "due_at": due_at})
         return claims
 
     def _process_delivery_status_claims(self, claims: list[dict[str, Any]], counts: dict[str, int]) -> None:
-        for claim in claims:
+        for index, claim in enumerate(claims):
             order = claim["order"]
             order_id = order["order_id"]
             job_key = claim["job_key"]
+            if self.is_stopped():
+                with self.db.transaction() as conn:
+                    for remaining in claims[index:]:
+                        conn.execute(
+                            "UPDATE scheduler_slots SET status='deferred' WHERE job_key=?",
+                            (remaining["job_key"],),
+                        )
+                counts["deferred_jobs"] = counts.get("deferred_jobs", 0) + (len(claims) - index)
+                break
             try:
                 status_result = self.services.delivery.order_status(order_id)
             except Exception as exc:  # noqa: BLE001 - outage leaves the slot retryable
@@ -496,16 +558,23 @@ class HeartbeatMixin:
             now_iso = self._now_iso()
             with self.db.transaction() as conn:
                 if self._control(conn)["stopped"]:
-                    conn.execute(
-                        "UPDATE scheduler_slots SET status='deferred' WHERE job_key=?", (job_key,)
-                    )
-                    counts["deferred_jobs"] = counts.get("deferred_jobs", 0) + 1
-                    continue
+                    deferred = claims[index:]
+                    for remaining in deferred:
+                        conn.execute(
+                            "UPDATE scheduler_slots SET status='deferred' WHERE job_key=?",
+                            (remaining["job_key"],),
+                        )
+                    counts["deferred_jobs"] = counts.get("deferred_jobs", 0) + len(deferred)
+                    break
                 conn.execute(
                     "UPDATE scheduler_slots SET status='checked' WHERE job_key=?", (job_key,)
                 )
                 counts["delivery_status_checks"] = counts.get("delivery_status_checks", 0) + 1
                 if status_result is None:
+                    conn.execute(
+                        "UPDATE delivery_orders SET updated_at=? WHERE order_id=?",
+                        (now_iso, order_id),
+                    )
                     self._trace(
                         conn,
                         TraceKind.HEARTBEAT,
@@ -545,8 +614,13 @@ class HeartbeatMixin:
                         "SELECT * FROM opportunities WHERE opportunity_id=?",
                         (order["opportunity_id"],),
                     ).fetchone()
-                if opp is not None:
-                    fields = json.loads(opp["fields"] or "{}")
+                if opp is not None and changed:
+                    try:
+                        fields = json.loads(opp["fields"] or "{}")
+                        if not isinstance(fields, dict):
+                            fields = {}
+                    except Exception:
+                        fields = {}
                     fields["last_order_status"] = new_status
                     self._update_opportunity(
                         conn, opp["opportunity_id"], fields=fields
@@ -634,21 +708,42 @@ class HeartbeatMixin:
             self._schedule_stale_opportunities(conn, now, now_iso, counts)
             self._schedule_weekly_reports(conn, now, now_iso, counts)
             deferred_rows = conn.execute(
-                "SELECT work_item_id FROM work_items WHERE status='deferred' ORDER BY updated_at, rowid"
+                "SELECT work_item_id, failure_cause FROM work_items WHERE status='deferred' "
+                "ORDER BY updated_at, rowid"
             ).fetchall()
-            if deferred_rows:
-                conn.execute(
-                    "UPDATE work_items SET status='queued', updated_at=? WHERE status='deferred'",
-                    (now_iso,),
-                )
-                counts["requeued_deferred"] = len(deferred_rows)
+            try:
+                owner_version = self.registry.owner().version
+            except Exception:
+                owner_version = None
+            day = self._now().date().isoformat()
+            requeue_rows = []
+            for row in deferred_rows:
+                cause = row["failure_cause"] or ""
+                if (
+                    cause.startswith("spend:")
+                    and owner_version
+                    and f":owner={owner_version}:" in cause
+                    and f":day={day}" in cause
+                ):
+                    # Still under the same owner spend limits: avoid a defer/requeue
+                    # churn loop until limits or the accounting day change.
+                    continue
+                requeue_rows.append(row)
+            if requeue_rows:
+                for row in requeue_rows:
+                    conn.execute(
+                        "UPDATE work_items SET status='queued', updated_at=? "
+                        "WHERE work_item_id=? AND status='deferred'",
+                        (now_iso, row["work_item_id"]),
+                    )
+                counts["requeued_deferred"] = len(requeue_rows)
                 self._trace(
                     conn,
                     TraceKind.HEARTBEAT,
                     data={
                         "event": "deferred_work_requeued",
-                        "work_item_ids": [row["work_item_id"] for row in deferred_rows[:50]],
-                        "count": len(deferred_rows),
+                        "work_item_ids": [row["work_item_id"] for row in requeue_rows[:50]],
+                        "count": len(requeue_rows),
                         "model_calls": 0,
                     },
                 )
@@ -658,26 +753,69 @@ class HeartbeatMixin:
         return counts
 
     def _release_stale_spend_reservations(self) -> int:
+        import time as _time
+
         now = self._now()
-        threshold = now - timedelta(seconds=int(self.settings.lease_ttl_seconds))
+        wall_now = _time.time()
+        ttl = max(1, int(self.settings.lease_ttl_seconds))
+        threshold = now - timedelta(seconds=ttl)
         released = 0
         with self.db.transaction() as conn:
             if self._control(conn)["stopped"]:
                 return 0
-            running = conn.execute(
-                "SELECT COUNT(*) AS c FROM runs WHERE status='running'"
-            ).fetchone()["c"]
-            if int(running or 0) > 0:
-                return 0
+            try:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS spend_reservation_wall("
+                    "reservation_id TEXT PRIMARY KEY, wall_reserved_at REAL NOT NULL, run_id TEXT)"
+                )
+                wall_rows = {
+                    row["reservation_id"]: dict(row)
+                    for row in conn.execute("SELECT * FROM spend_reservation_wall").fetchall()
+                }
+            except Exception:
+                wall_rows = {}
             rows = conn.execute(
                 "SELECT * FROM spend_reservations WHERE status='held' ORDER BY reserved_at, rowid"
             ).fetchall()
             for row in rows:
-                try:
-                    reserved_at = parse_iso(row["reserved_at"])
-                except Exception:
-                    continue
-                if reserved_at is None or reserved_at > threshold:
+                meta = wall_rows.get(row["reservation_id"])
+                stale = False
+                if meta is not None:
+                    run_id = meta.get("run_id")
+                    if run_id:
+                        run_row = conn.execute(
+                            "SELECT status FROM runs WHERE run_id=?", (run_id,)
+                        ).fetchone()
+                        if run_row is not None and run_row["status"] == "running":
+                            lease_row = conn.execute(
+                                "SELECT status, expires_at FROM leases WHERE run_id=?", (run_id,)
+                            ).fetchone()
+                            if (
+                                lease_row is not None
+                                and lease_row["status"] == "active"
+                                and parse_iso(lease_row["expires_at"]) > now
+                            ):
+                                continue
+                    try:
+                        reserved_at = parse_iso(row["reserved_at"])
+                    except Exception:
+                        reserved_at = None
+                    stale = (
+                        wall_now - float(meta.get("wall_reserved_at") or wall_now) >= ttl
+                        or (reserved_at is not None and reserved_at <= threshold)
+                    )
+                else:
+                    running = conn.execute(
+                        "SELECT COUNT(*) AS c FROM runs WHERE status='running'"
+                    ).fetchone()["c"]
+                    if int(running or 0) > 0:
+                        continue
+                    try:
+                        reserved_at = parse_iso(row["reserved_at"])
+                    except Exception:
+                        reserved_at = None
+                    stale = reserved_at is not None and reserved_at <= threshold
+                if not stale:
                     continue
                 cursor = conn.execute(
                     "UPDATE spend_reservations SET status='released', actual_usd=0.0, "
@@ -701,6 +839,24 @@ class HeartbeatMixin:
                     )
         return released
 
+    def _retry_pending_redaction_jobs(self) -> int:
+        try:
+            rows = self.db.fetch_all(
+                "SELECT command_id FROM redaction_jobs WHERE status='pending' "
+                "ORDER BY updated_at, rowid LIMIT 25"
+            )
+        except Exception:
+            return 0
+        completed = 0
+        for row in rows:
+            try:
+                result = self._run_forget_scrub(row["command_id"])
+                if result.get("scrub_status") == "complete":
+                    completed += 1
+            except Exception:
+                continue
+        return completed
+
     # ------------------------------------------------------------------ tick
     def heartbeat_tick(self) -> dict[str, Any]:
         """Heartbeat: expiry, lease recovery and due-job scheduling with zero model calls."""
@@ -717,6 +873,7 @@ class HeartbeatMixin:
         recovery = self.recover_expired_leases()
         scheduled = self._scheduler_tick()
         released = self._release_stale_spend_reservations()
+        retried_redactions = self._retry_pending_redaction_jobs()
         result: dict[str, Any] = {
             "expired_approvals": expired_approvals,
             "expired_leases": recovery["expired_leases"],
@@ -735,10 +892,13 @@ class HeartbeatMixin:
             "deferred_jobs",
             "requeued_deferred",
             "released_spend_reservations",
+            "redaction_jobs_retried",
         ):
             value = scheduled.get(key, 0)
             if key == "released_spend_reservations":
                 value = released
+            if key == "redaction_jobs_retried":
+                value = retried_redactions
             if value:
                 result[key] = value
         return result

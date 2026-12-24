@@ -147,6 +147,7 @@ class Telemetry:
         if client is None:
             return 0
         try:
+            self.flush()
             api = getattr(client, "api", None)
             trace_api = getattr(api, "trace", None) if api is not None else None
             if trace_api is None or not hasattr(trace_api, "delete_multiple"):

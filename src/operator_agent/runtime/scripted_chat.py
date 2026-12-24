@@ -88,6 +88,7 @@ class ScriptedChatModel(BaseChatModel):
     data_sections: list[dict[str, Any]] = Field(default_factory=list)
     task_header: str = ""
     budget_tokens: int | None = None
+    control_check: Any = None
     usage_records: list[dict[str, Any]] = Field(default_factory=list, exclude=True)
     observed_tools: list[list[str]] = Field(default_factory=list, exclude=True)
     call_count: int = 0
@@ -109,6 +110,8 @@ class ScriptedChatModel(BaseChatModel):
         run_manager: Any = None,
         **kwargs: Any,
     ) -> ChatResult:
+        if self.control_check is not None:
+            self.control_check()
         bound_tools = list(kwargs.get("tools") or [])
         tool_names = [getattr(tool, "name", str(tool)) for tool in bound_tools]
         self.observed_tools.append(tool_names)
@@ -210,4 +213,16 @@ class ScriptedChatModel(BaseChatModel):
                     "cost_usd": response.usage.cost_usd,
                 },
             )
+        # Fence before returning the model result to the graph so a stop that
+        # arrived while the model was running aborts before tool/checkpoint work.
+        if self.control_check is not None:
+            try:
+                self.control_check()
+            except Exception as exc:
+                if hasattr(exc, "__dict__"):
+                    try:
+                        exc.partial_usage = [dict(row) for row in self.usage_records]
+                    except Exception:
+                        pass
+                raise
         return ChatResult(generations=[ChatGeneration(message=message)])
