@@ -80,6 +80,7 @@ class ContextAssembler:
         variant: str | None,
         task: dict[str, Any],
         raw: dict[str, Any],
+        extra_tool_schemas: list[dict[str, Any]] | None = None,
     ) -> AssembledContext:
         recipe = agent.context_recipe
         sources = set(recipe.sources)
@@ -91,6 +92,12 @@ class ContextAssembler:
             {"name": t.name, "description": t.description, "tier": t.tier.value if hasattr(t.tier, "value") else str(t.tier)}
             for t in agent.tools
         ]
+        known_tool_names = {entry["name"] for entry in tool_schemas}
+        for extra in extra_tool_schemas or []:
+            name = extra.get("name") if isinstance(extra, dict) else None
+            if name and name not in known_tool_names:
+                tool_schemas.append(dict(extra))
+                known_tool_names.add(str(name))
         instruction_text = (
             f"{agent.instructions}\n\n"
             f"Task kind: {task_kind}. Respond with one structured JSON object matching the proposal schema. "

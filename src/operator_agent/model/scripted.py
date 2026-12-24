@@ -72,7 +72,8 @@ class ScriptedModel:
     # ------------------------------------------------------------------ invocation
     def invoke(self, task: ModelTask) -> ModelResponse:
         rendered = "\n".join(str(s.get("text", "")) for s in task.sections)
-        input_text = task.instructions + "\n" + json.dumps(task.tool_schemas) + "\n" + rendered
+        tool_text = json.dumps(task.tool_schemas, sort_keys=True, separators=(",", ":"), default=str)
+        input_text = task.instructions + "\n" + tool_text + "\n" + rendered
         input_tokens = estimate_tokens(input_text)
         programmed = self._pop_programmed(task)
         if isinstance(programmed, BaseException):

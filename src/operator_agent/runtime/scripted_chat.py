@@ -1,0 +1,158 @@
+"""Deterministic offline LangChain chat model used by the Deep Agents runtime.
+
+``ScriptedChatModel`` adapts the project's deterministic ``ScriptedModel``
+(the same ``ModelTask`` -> ``ModelResponse`` seam used in Phase 1) to
+LangChain's ``BaseChatModel`` interface so the real Deep Agents / LangGraph
+execution path can run offline in tests and local simulations.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any, Sequence
+
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from pydantic import Field
+
+from ..contracts.model import ModelResponse, ModelTask
+
+
+def _message_text(message: BaseMessage) -> str:
+    content = message.content
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type") == "text":
+                parts.append(str(block.get("text", "")))
+        return "\n".join(parts)
+    return str(content)
+
+
+def _is_tool_call_payload(output: Any) -> list[dict[str, Any]] | None:
+    if not isinstance(output, dict):
+        return None
+    raw = None
+    if "__tool_calls__" in output and len(output) == 1:
+        raw = output["__tool_calls__"]
+    elif set(output.keys()) == {"tool_calls"}:
+        raw = output["tool_calls"]
+    if not isinstance(raw, list):
+        return None
+    calls: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict) or not item.get("name"):
+            continue
+        namespaced = {
+            "name": str(item["name"]),
+            "args": item.get("args") if isinstance(item.get("args"), dict) else {},
+            "id": str(item.get("id") or f"call-{len(calls) + 1}"),
+            "type": "tool_call",
+        }
+        calls.append(namespaced)
+    return calls or None
+
+
+class ScriptedChatModel(BaseChatModel):
+    """LangChain chat model backed by the deterministic scripted model."""
+
+    model_name: str = "scripted-operator-v1"
+    scripted_model: Any = None
+    base_task: Any = None
+    data_sections: list[dict[str, Any]] = Field(default_factory=list)
+    usage_records: list[dict[str, Any]] = Field(default_factory=list, exclude=True)
+    observed_tools: list[list[str]] = Field(default_factory=list, exclude=True)
+    call_count: int = 0
+
+    @property
+    def _llm_type(self) -> str:
+        return "scripted-operator"
+
+    def _get_ls_params(self, stop: Sequence[str] | None = None, **kwargs: Any) -> dict[str, Any]:
+        return {"ls_provider": "scripted", "ls_model_name": self.model_name}
+
+    def bind_tools(self, tools: Sequence[Any], *, tool_choice: Any = None, **kwargs: Any):
+        return self.bind(tools=list(tools), **kwargs)
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: Sequence[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        bound_tools = list(kwargs.get("tools") or [])
+        tool_names = [getattr(tool, "name", str(tool)) for tool in bound_tools]
+        self.observed_tools.append(tool_names)
+
+        base_task: ModelTask = self.base_task or ModelTask(
+            kind="unknown",
+            agent_id="unknown",
+            model=self.model_name,
+            instructions="",
+            max_output_tokens=512,
+        )
+        system_text = "\n".join(
+            _message_text(m) for m in messages if getattr(m, "type", "") == "system"
+        ).strip()
+        task_payload = dict(base_task.task or {})
+        task_payload["graph_message_count"] = len(messages)
+        task_payload["bound_tool_names"] = tool_names
+        task = base_task.model_copy(
+            update={
+                "instructions": system_text or base_task.instructions,
+                "sections": list(self.data_sections),
+                "task": task_payload,
+            }
+        )
+        self.call_count += 1
+        response: ModelResponse = self.scripted_model.invoke(task)
+        self.usage_records.append(
+            {
+                "input_tokens": response.usage.input_tokens,
+                "output_tokens": response.usage.output_tokens,
+                "cost_usd": response.usage.cost_usd,
+                "latency_ms": response.usage.latency_ms,
+                "model": response.model,
+                "kind": base_task.kind,
+                "agent_id": base_task.agent_id,
+                "finish_reason": response.finish_reason,
+            }
+        )
+        output = response.output
+        tool_calls = _is_tool_call_payload(output)
+        if tool_calls is not None:
+            message = AIMessage(
+                content="",
+                tool_calls=tool_calls,
+                usage_metadata={
+                    "input_tokens": response.usage.input_tokens,
+                    "output_tokens": response.usage.output_tokens,
+                    "total_tokens": response.usage.input_tokens + response.usage.output_tokens,
+                },
+                response_metadata={
+                    "model_name": response.model,
+                    "finish_reason": "tool_calls",
+                    "cost_usd": response.usage.cost_usd,
+                },
+            )
+        else:
+            text = response.text or json.dumps(output, sort_keys=True, default=str)
+            message = AIMessage(
+                content=text,
+                usage_metadata={
+                    "input_tokens": response.usage.input_tokens,
+                    "output_tokens": response.usage.output_tokens,
+                    "total_tokens": response.usage.input_tokens + response.usage.output_tokens,
+                },
+                response_metadata={
+                    "model_name": response.model,
+                    "finish_reason": response.finish_reason,
+                    "cost_usd": response.usage.cost_usd,
+                },
+            )
+        return ChatResult(generations=[ChatGeneration(message=message)])

@@ -185,6 +185,8 @@ class TraceKind(str, Enum):
     AUTH = "auth"
     ERROR = "error"
     GOAL = "goal"
+    AGENT_RUN = "agent_run"
+    TOOL_CALL = "tool_call"
 
 
 class FaultMode(str, Enum):

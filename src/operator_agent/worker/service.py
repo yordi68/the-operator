@@ -56,6 +56,17 @@ from ..core.spend import SpendLedger, SpendLimitExceeded
 from ..core.terms import TermsCache
 from ..persistence.db import Database, iso, parse_iso
 from ..registries.store import ID_FIELD, RegistryStore, RegistryValidationError, next_version, validate_entry
+from ..runtime.deep_agents_runtime import (
+    FRAMEWORK_ENTRYPOINT,
+    FRAMEWORK_NAME,
+    GRAPH_RUNTIME,
+    DeepAgentsRuntime,
+    RuntimeInvocation,
+    RuntimeResult,
+    checkpoint_path_for,
+)
+from ..runtime.tools import scratch_tool_schemas
+from ..telemetry import Telemetry
 from .dispatch import DispatchMixin
 from .heartbeat import HeartbeatMixin
 
@@ -122,9 +133,24 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         self.assembler = ContextAssembler(self.db, self.registry, self.clock)
         self.scrub_roots: list[Path] = [self.settings.artifact_dir]
         self._lock = threading.RLock()
+        self._flow_trace_cache: dict[str, str] = {}
+        self.telemetry = Telemetry(self.settings)
+        self.agent_runtime = DeepAgentsRuntime(
+            model=model,
+            telemetry=self.telemetry,
+            checkpoint_path=checkpoint_path_for(self.settings.db_path, self.settings.artifact_dir),
+            record_tool=self._record_tool_event,
+            clock=self.clock,
+        )
         self._ensure_control()
         self._seed_goal_from_registry()
         self.recover_calls = 0
+
+    def close(self) -> None:
+        try:
+            self.telemetry.close()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------ ids/time
     @staticmethod
@@ -176,6 +202,61 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 )
 
     # ------------------------------------------------------------------ traces
+    @staticmethod
+    def _flow_id_for_event(event: InboundEvent) -> str:
+        return hashlib.sha256(
+            f"operator-flow:{event.source}:{event.external_event_id}".encode("utf-8")
+        ).hexdigest()[:32]
+
+    def _flow_trace_id_for_work(self, work_item_id: str | None, work_payload: dict[str, Any] | None = None) -> str:
+        if not work_item_id:
+            return hashlib.sha256(b"operator-flow:no-work").hexdigest()[:32]
+        cached = self._flow_trace_cache.get(work_item_id)
+        if cached:
+            return cached
+        if work_payload:
+            flow = work_payload.get("flow_trace_id")
+            if flow:
+                self._flow_trace_cache[work_item_id] = str(flow)
+                return str(flow)
+        row = self.db.fetch_one("SELECT payload FROM work_items WHERE work_item_id=?", (work_item_id,))
+        if row is not None:
+            payload = self._safe_json(row["payload"])
+            flow = payload.get("flow_trace_id")
+            if flow:
+                self._flow_trace_cache[work_item_id] = str(flow)
+                return str(flow)
+            event = payload.get("latest_event") or {}
+            seed = event.get("event_id") or payload.get("source_event_id") or work_item_id
+            flow = hashlib.sha256(f"operator-flow:{work_item_id}:{seed}".encode("utf-8")).hexdigest()[:32]
+        else:
+            flow = hashlib.sha256(f"operator-flow:{work_item_id}".encode("utf-8")).hexdigest()[:32]
+        self._flow_trace_cache[work_item_id] = flow
+        return flow
+
+    def _resolve_flow_trace_id(self, conn, *, work_item_id: str | None = None, action_id: str | None = None) -> str | None:
+        if action_id and not work_item_id:
+            row = conn.execute("SELECT work_item_id FROM outbox_actions WHERE action_id=?", (action_id,)).fetchone()
+            if row is not None:
+                work_item_id = row["work_item_id"]
+        if not work_item_id:
+            return None
+        cached = self._flow_trace_cache.get(work_item_id)
+        if cached:
+            return cached
+        row = conn.execute("SELECT payload FROM work_items WHERE work_item_id=?", (work_item_id,)).fetchone()
+        if row is None:
+            return None
+        payload = self._safe_json(row["payload"])
+        flow = payload.get("flow_trace_id")
+        if not flow:
+            event = payload.get("latest_event") or {}
+            seed = event.get("event_id") or payload.get("source_event_id") or work_item_id
+            flow = hashlib.sha256(f"operator-flow:{work_item_id}:{seed}".encode("utf-8")).hexdigest()[:32]
+        flow = str(flow)
+        self._flow_trace_cache[work_item_id] = flow
+        return flow
+
     def _trace(
         self,
         conn,
@@ -191,9 +272,22 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         cost_usd: float | None = None,
         data: dict[str, Any] | None = None,
         ts: str | None = None,
+        flow_trace_id: str | None = None,
     ) -> str:
         trace_id = self._id("tr")
         kind_value = kind.value if isinstance(kind, TraceKind) else str(kind)
+        trace_data = dict(data or {})
+        resolved_flow = flow_trace_id
+        if resolved_flow is None:
+            try:
+                resolved_flow = self._resolve_flow_trace_id(
+                    conn, work_item_id=work_item_id, action_id=action_id
+                )
+            except Exception:
+                resolved_flow = None
+        if resolved_flow:
+            trace_data.setdefault("flow_trace_id", resolved_flow)
+            trace_data.setdefault("langfuse_trace_id", resolved_flow)
         conn.execute(
             "INSERT INTO traces(trace_id, seq, ts, kind, work_item_id, prospect_id, agent_id, action_id, model, "
             "input_tokens, output_tokens, cost_usd, data) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -210,7 +304,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 input_tokens,
                 output_tokens,
                 cost_usd,
-                json.dumps(data or {}, sort_keys=True, default=str),
+                json.dumps(trace_data, sort_keys=True, default=str),
             ),
         )
         return trace_id
@@ -401,13 +495,20 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 )
             work = None
             if enqueue:
+                flow_trace_id = hashlib.sha256(
+                    f"operator-flow:prospect:{prospect_id}".encode("utf-8")
+                ).hexdigest()[:32]
                 work_item_id, created = self._enqueue_work(
                     conn,
                     purpose="new_prospect",
                     cause_key=f"new_prospect:{prospect_id}",
                     prospect_id=prospect_id,
                     opportunity_id=opp_id,
-                    payload={"prospect_id": prospect_id, "opportunity_id": opp_id},
+                    payload={
+                        "prospect_id": prospect_id,
+                        "opportunity_id": opp_id,
+                        "flow_trace_id": flow_trace_id,
+                    },
                 )
                 work = {"work_item_id": work_item_id, "created": created}
         return {"prospect_id": prospect_id, "opportunity_id": opp_id, "work": work}
@@ -528,6 +629,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             # Unauthenticated deliveries must not write any state or trace rows.
             raise UnauthorizedError("invalid source token")
         now_iso = self._now_iso()
+        flow_trace_id = self._flow_id_for_event(event)
         with self.db.transaction() as conn:
             dup = conn.execute(
                 "SELECT event_id, status, cause FROM inbox_events WHERE source=? AND external_event_id=?",
@@ -864,6 +966,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                             "contact_id": event.contact_id,
                             "opportunity_id": opp_row["opportunity_id"] if opp_row else None,
                             "order_id": order_id,
+                            "flow_trace_id": flow_trace_id,
                             "latest_event": {
                                 "event_id": event.event_id,
                                 "text": event.text,
@@ -887,6 +990,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                     "prospect_id": prospect_id,
                     "contact_id": event.contact_id,
                     "opportunity_id": opp_row["opportunity_id"] if opp_row else None,
+                    "flow_trace_id": flow_trace_id,
                     "latest_event": {
                         "event_id": event.event_id,
                         "text": event.text,
@@ -1863,6 +1967,16 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             return {"raw": value}
 
     def process_next(self) -> dict[str, Any] | None:
+        """Run one queued work item, then flush telemetry without masking errors."""
+        try:
+            return self._process_next_impl()
+        finally:
+            try:
+                self.telemetry.flush()
+            except Exception:
+                pass
+
+    def _process_next_impl(self) -> dict[str, Any] | None:
         """Claim and run one queued work item under a fenced prospect lease.
 
         Expired leases are recovered before selection. A queued item whose scope
@@ -2089,7 +2203,13 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             variant = "reply"
 
         proposals = self._invoke_agent(
-            run, work, work_payload, agent_id=specialist_agent, task_kind=task_kind, variant=variant
+            run,
+            work,
+            work_payload,
+            agent_id=specialist_agent,
+            task_kind=task_kind,
+            variant=variant,
+            nested=bool(lead_required or pending_delegation is not None),
         )
         check_control()
         results = []
@@ -2131,66 +2251,64 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             variant=None,
             task={"purpose": work["purpose"]},
             raw=raw,
+            extra_tool_schemas=scratch_tool_schemas(),
         )
         self._record_context_trace(run, work, "lead", "lead.plan", ctx)
-        control_before = self._control()
-        if control_before["stopped"]:
-            raise FencedRun("stopped")
-        reservation_id = self._reserve_spend(agent, ctx, work, run)
-        ctrl = self._control()
-        if ctrl["stopped"]:
-            self.spend.release(reservation_id, "stopped_before_model_call")
-            raise FencedRun("stopped")
         model_task = self._model_task(agent, "lead.plan", ctx, work, work_payload, run, variant=None)
-        try:
-            response = self.model.invoke(model_task)
-        except Exception as exc:
-            self.spend.release(reservation_id, "model_call_failed")
-            self._trace_now(TraceKind.ERROR, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
-                            agent_id="lead", data={"event": "model_error", "error_type": type(exc).__name__})
-            raise
-        self.spend.settle(
-            reservation_id, actual_usd=response.usage.cost_usd, input_tokens=response.usage.input_tokens,
-            output_tokens=response.usage.output_tokens, model=response.model,
+        result = self._run_structured_model(
+            run=run,
+            work=work,
+            work_payload=work_payload,
+            agent=agent,
+            task_kind="lead.plan",
+            variant=None,
+            ctx=ctx,
+            model_task=model_task,
+            top_level=True,
         )
-        self._trace_model_call(run, work, "lead", "lead.plan", response)
-        ctrl_after = self._control()
-        if ctrl_after["stopped"] or int(ctrl_after["control_version"]) != int(run["control_version"]):
-            raise FencedRun("control_version_changed")
-        output = response.output if isinstance(response.output, dict) else {}
+        output = result.output if isinstance(result.output, dict) else {}
         delegations = output.get("delegations")
         if not isinstance(delegations, list) or not delegations:
-            self._trace_now(TraceKind.PROPOSAL, work_item_id=work["work_item_id"], agent_id="lead",
-                            data={"event": "lead_invalid_output", "reason": "missing_delegations"})
-            return None
+            from_tools = [
+                candidate for candidate in result.tool_candidates
+                if isinstance(candidate, dict) and candidate.get("type") == "delegation"
+            ]
+            if from_tools:
+                delegations = [from_tools[-1]]
+            else:
+                self._trace_now(TraceKind.PROPOSAL, work_item_id=work["work_item_id"], agent_id="lead",
+                                data={"event": "lead_invalid_output", "reason": "missing_delegations",
+                                      "framework": FRAMEWORK_NAME, "framework_entrypoint": FRAMEWORK_ENTRYPOINT})
+                return None
         raw_del = delegations[0]
         if not isinstance(raw_del, dict):
             return None
         to_agent = raw_del.get("to_agent_id")
         task_kind = raw_del.get("task_kind")
-        allowed = {
-            "research": {"research.assess", "research.discover_rule"},
-            "prospect_engagement": {"engagement.reply", "engagement.follow_up", "engagement.first_contact"},
-            "pilot_delivery": {"pilot.prepare_order", "pilot.status_update"},
-        }
         try:
             target = self.registry.agent(to_agent)
-        except RegistryValidationError:
+        except (RegistryValidationError, TypeError):
             self._trace_now(TraceKind.DELEGATION, work_item_id=work["work_item_id"], agent_id="lead",
-                            data={"event": "delegation_rejected", "reason": "unknown_agent", "to_agent_id": to_agent})
+                            data={"event": "delegation_rejected", "reason": "unknown_agent",
+                                  "to_agent_id": to_agent, "framework": FRAMEWORK_NAME,
+                                  "framework_entrypoint": FRAMEWORK_ENTRYPOINT})
             return None
-        if task_kind not in allowed.get(to_agent, set()):
+        valid_task_kind = isinstance(task_kind, str) and bool(task_kind.strip()) and len(task_kind) <= 120
+        if (not valid_task_kind or to_agent == "lead" or target.status != "active"):
             self._trace_now(TraceKind.DELEGATION, work_item_id=work["work_item_id"], agent_id="lead",
                             data={"event": "delegation_rejected", "reason": "task_not_allowed_for_agent",
-                                  "to_agent_id": to_agent, "task_kind": task_kind})
+                                  "to_agent_id": to_agent, "task_kind": task_kind,
+                                  "framework": FRAMEWORK_NAME, "framework_entrypoint": FRAMEWORK_ENTRYPOINT})
             return None
+        raw_refs = raw_del.get("input_refs")
+        input_refs = list(raw_refs)[:20] if isinstance(raw_refs, list) else []
         delegation = {
             "delegation_id": self._id("del"),
             "from_agent_id": "lead",
             "to_agent_id": to_agent,
             "task_kind": task_kind,
             "objective": str(raw_del.get("objective", ""))[:400],
-            "input_refs": list(raw_del.get("input_refs") or [])[:20],
+            "input_refs": input_refs,
             "causal_work_item_id": work["work_item_id"],
         }
         self._save_checkpoint(
@@ -2200,20 +2318,204 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 "agent_id": "lead",
                 "delegation": delegation,
                 "control_version": int(run["control_version"]),
+                "framework": result.framework,
+                "framework_entrypoint": result.framework_entrypoint,
+                "graph_thread_id": result.graph_thread_id,
+                "graph_checkpoint_id": result.graph_checkpoint_id,
+                "langfuse_trace_id": result.langfuse_trace_id,
             },
         )
         with self.db.transaction() as conn:
             conn.execute("UPDATE runs SET agent_id='lead' WHERE run_id=?", (run["run_id"],))
             conn.execute("UPDATE runs SET payload=? WHERE run_id=?", (
                 json.dumps({"delegation": delegation}, sort_keys=True), run["run_id"]))
-            self._trace(conn, TraceKind.DELEGATION, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
-                        agent_id="lead", data={"event": "delegated", **delegation})
+            self._trace(
+                conn,
+                TraceKind.DELEGATION,
+                work_item_id=work["work_item_id"],
+                prospect_id=work["prospect_id"],
+                agent_id="lead",
+                data={
+                    "event": "delegated",
+                    **delegation,
+                    "framework": result.framework,
+                    "framework_entrypoint": result.framework_entrypoint,
+                    "graph_thread_id": result.graph_thread_id,
+                    "graph_checkpoint_id": result.graph_checkpoint_id,
+                    "langfuse_trace_id": result.langfuse_trace_id,
+                    "graph_run_id": result.graph_run_id,
+                },
+            )
         if "crash_after_lead" in self.faults:
             self.faults.discard("crash_after_lead")
             raise RuntimeError("simulated crash after lead checkpoint")
         return delegation
 
     # ------------------------------------------------------------------ model invocation
+    def _contact_id_for_work(self, work: dict[str, Any], work_payload: dict[str, Any]) -> str | None:
+        contact_id = work_payload.get("contact_id") or (work_payload.get("latest_event") or {}).get("contact_id")
+        if contact_id:
+            return str(contact_id)
+        with self.db.read() as conn:
+            opp = self._opportunity_row(conn, work.get("prospect_id"), work_payload.get("opportunity_id"))
+            if opp is not None and opp["contact_id"]:
+                return str(opp["contact_id"])
+            prospect = self._prospect_dict(conn, work.get("prospect_id"))
+            if prospect and prospect.get("primary_contact_id"):
+                return str(prospect["primary_contact_id"])
+        return None
+
+    def _run_structured_model(
+        self,
+        *,
+        run: dict[str, Any],
+        work: dict[str, Any],
+        work_payload: dict[str, Any],
+        agent,
+        task_kind: str,
+        variant: str | None,
+        ctx,
+        model_task: ModelTask,
+        top_level: bool,
+    ) -> RuntimeResult:
+        reservation_id = self._reserve_spend(agent, ctx, work, run)
+        ctrl = self._control()
+        if ctrl["stopped"]:
+            self.spend.release(reservation_id, "stopped_before_model_call")
+            raise FencedRun("stopped")
+        flow_trace_id = self._flow_trace_id_for_work(work["work_item_id"], work_payload)
+        invocation = RuntimeInvocation(
+            agent=agent,
+            task_kind=task_kind,
+            variant=variant,
+            model_task=model_task,
+            ctx=ctx,
+            work=work,
+            work_payload=work_payload,
+            run=run,
+            top_level=top_level,
+            flow_trace_id=flow_trace_id,
+            contact_id=self._contact_id_for_work(work, work_payload),
+        )
+        try:
+            result = self.agent_runtime.invoke(invocation)
+        except Exception as exc:
+            self.spend.release(reservation_id, "model_call_failed")
+            self._trace_now(
+                TraceKind.ERROR,
+                work_item_id=work["work_item_id"],
+                prospect_id=work["prospect_id"],
+                agent_id=agent.agent_id,
+                data={
+                    "event": "model_error",
+                    "error_type": type(exc).__name__,
+                    "framework": FRAMEWORK_NAME,
+                    "framework_entrypoint": FRAMEWORK_ENTRYPOINT,
+                },
+            )
+            raise
+        if result.checkpoint_reused:
+            self.spend.release(reservation_id, "checkpoint_reused")
+        else:
+            self.spend.settle(
+                reservation_id,
+                actual_usd=result.usage.cost_usd,
+                input_tokens=result.usage.input_tokens,
+                output_tokens=result.usage.output_tokens,
+                model=result.model,
+            )
+        self._record_agent_run_trace(run, work, agent.agent_id, task_kind, variant, result)
+        for usage_row in result.model_calls:
+            self._trace_model_call(run, work, agent.agent_id, task_kind, result, usage_row=usage_row)
+        ctrl_after = self._control()
+        if ctrl_after["stopped"] or int(ctrl_after["control_version"]) != int(run["control_version"]):
+            raise FencedRun("control_version_changed")
+        if "crash_after_graph" in self.faults:
+            self.faults.discard("crash_after_graph")
+            raise RuntimeError("simulated crash after graph checkpoint")
+        return result
+
+    def _record_agent_run_trace(self, run, work, agent_id: str, task_kind: str, variant: str | None, result: RuntimeResult) -> None:
+        self._trace_now(
+            TraceKind.AGENT_RUN,
+            work_item_id=work["work_item_id"],
+            prospect_id=work["prospect_id"],
+            agent_id=agent_id,
+            model=result.model,
+            input_tokens=result.usage.input_tokens,
+            output_tokens=result.usage.output_tokens,
+            cost_usd=result.usage.cost_usd,
+            data={
+                "event": "agent_run_completed",
+                "framework": result.framework,
+                "framework_entrypoint": result.framework_entrypoint,
+                "graph_runtime": result.graph_runtime,
+                "graph_runnable": result.graph_runnable,
+                "graph_name": result.graph_name,
+                "graph_thread_id": result.graph_thread_id,
+                "graph_checkpoint_id": result.graph_checkpoint_id,
+                "graph_run_id": result.graph_run_id,
+                "graph_root_name": result.graph_root_name,
+                "langfuse_trace_id": result.langfuse_trace_id,
+                "langfuse_run_id": result.langfuse_run_id,
+                "resumed_from_checkpoint": result.resumed_from_checkpoint,
+                "checkpoint_reused": result.checkpoint_reused,
+                "tools_seen": result.tools_seen,
+                "observed_tool_batches": result.observed_tool_batches[:10],
+                "tool_call_count": len(result.tool_events),
+                "model_calls": len(result.model_calls),
+                "latency_ms": result.latency_ms,
+                "task_kind": task_kind,
+                "variant": variant,
+                "run_id": run["run_id"],
+                "telemetry_error": result.telemetry_error,
+            },
+        )
+
+    def _record_tool_event(self, event: dict[str, Any]) -> None:
+        if not isinstance(event, dict):
+            return
+        now_iso = self._now_iso()
+        event_data = dict(event)
+        ts = event_data.pop("ts", None) or now_iso
+        try:
+            with self.db.transaction() as conn:
+                conn.execute(
+                    "INSERT INTO tool_invocations(run_id, agent_id, tool_name, allowed, reason, scope, ts) "
+                    "VALUES(?,?,?,?,?,?,?)",
+                    (
+                        event_data.get("run_id"),
+                        event_data.get("agent_id"),
+                        event_data.get("tool_name"),
+                        1 if event_data.get("allowed") else 0,
+                        event_data.get("reason"),
+                        event_data.get("scope"),
+                        ts,
+                    ),
+                )
+                self._trace(
+                    conn,
+                    TraceKind.TOOL_CALL,
+                    work_item_id=event_data.get("work_item_id"),
+                    prospect_id=event_data.get("prospect_id"),
+                    agent_id=event_data.get("agent_id"),
+                    data={
+                        "event": "tool_call",
+                        "tool_name": event_data.get("tool_name"),
+                        "allowed": bool(event_data.get("allowed")),
+                        "reason": event_data.get("reason"),
+                        "scope": event_data.get("scope"),
+                        "args": event_data.get("args") or {},
+                        "result_preview": event_data.get("result_preview"),
+                        "framework": FRAMEWORK_NAME,
+                        "framework_entrypoint": FRAMEWORK_ENTRYPOINT,
+                        "run_id": event_data.get("run_id"),
+                        "flow_trace_id": event_data.get("flow_trace_id"),
+                    },
+                )
+        except Exception:
+            pass
+
     def _reserve_spend(self, agent, ctx, work: dict[str, Any], run: dict[str, Any]) -> str:
         owner = self.registry.owner()
         try:
@@ -2270,6 +2572,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                     "tokens": s["tokens"],
                 }
                 for s in ctx.sections
+                if s["name"] != "instructions_and_tools"
             ],
             context=ctx.data,
             task={
@@ -2285,22 +2588,50 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             variant=variant,
         )
 
-    def _trace_model_call(self, run, work, agent_id: str, task_kind: str, response) -> None:
+    def _trace_model_call(self, run, work, agent_id: str, task_kind: str, response, *, usage_row: dict[str, Any] | None = None) -> None:
+        runtime_result = response if isinstance(response, RuntimeResult) else None
+        if usage_row is not None:
+            model_name = str(usage_row.get("model") or response.model)
+            input_tokens = int(usage_row.get("input_tokens") or 0)
+            output_tokens = int(usage_row.get("output_tokens") or 0)
+            cost_usd = float(usage_row.get("cost_usd") or 0.0)
+            latency_ms = int(usage_row.get("latency_ms") or 0)
+            finish_reason = str(usage_row.get("finish_reason") or "stop")
+        else:
+            model_name = response.model
+            input_tokens = response.usage.input_tokens
+            output_tokens = response.usage.output_tokens
+            cost_usd = response.usage.cost_usd
+            latency_ms = response.usage.latency_ms
+            finish_reason = response.finish_reason
+        data: dict[str, Any] = {
+            "task_kind": task_kind,
+            "latency_ms": latency_ms,
+            "finish_reason": finish_reason,
+            "run_id": run["run_id"],
+        }
+        if runtime_result is not None:
+            data.update(
+                {
+                    "framework": runtime_result.framework,
+                    "framework_entrypoint": runtime_result.framework_entrypoint,
+                    "graph_thread_id": runtime_result.graph_thread_id,
+                    "graph_checkpoint_id": runtime_result.graph_checkpoint_id,
+                    "graph_run_id": runtime_result.graph_run_id,
+                    "langfuse_trace_id": runtime_result.langfuse_trace_id,
+                    "tools_seen": runtime_result.tools_seen,
+                }
+            )
         self._trace_now(
             TraceKind.MODEL_CALL,
             work_item_id=work["work_item_id"],
             prospect_id=work["prospect_id"],
             agent_id=agent_id,
-            model=response.model,
-            input_tokens=response.usage.input_tokens,
-            output_tokens=response.usage.output_tokens,
-            cost_usd=response.usage.cost_usd,
-            data={
-                "task_kind": task_kind,
-                "latency_ms": response.usage.latency_ms,
-                "finish_reason": response.finish_reason,
-                "run_id": run["run_id"],
-            },
+            model=model_name,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cost_usd=cost_usd,
+            data=data,
         )
 
     def _invoke_agent(
@@ -2312,6 +2643,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         agent_id: str,
         task_kind: str,
         variant: str | None,
+        nested: bool = False,
     ) -> list[Proposal]:
         agent = self.registry.agent(agent_id)
         raw = self._gather_raw(work, work_payload, agent_id=agent_id, task_kind=task_kind)
@@ -2322,6 +2654,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 variant=variant,
                 task={"purpose": work["purpose"]},
                 raw=raw,
+                extra_tool_schemas=scratch_tool_schemas(),
             )
         except ContextBudgetExceeded as exc:
             self._trace_now(TraceKind.ERROR, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
@@ -2341,32 +2674,29 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                     observed_at=self._now_iso(),
                     source_type="compaction_summary",
                 )
-        reservation_id = self._reserve_spend(agent, ctx, work, run)
-        ctrl = self._control()
-        if ctrl["stopped"]:
-            self.spend.release(reservation_id, "stopped_before_model_call")
-            raise FencedRun("stopped")
         model_task = self._model_task(agent, task_kind, ctx, work, work_payload, run, variant)
-        try:
-            response = self.model.invoke(model_task)
-        except Exception as exc:
-            self.spend.release(reservation_id, "model_call_failed")
-            self._trace_now(TraceKind.ERROR, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
-                            agent_id=agent_id, data={"event": "model_error", "error_type": type(exc).__name__})
-            raise
-        self.spend.settle(
-            reservation_id, actual_usd=response.usage.cost_usd, input_tokens=response.usage.input_tokens,
-            output_tokens=response.usage.output_tokens, model=response.model,
+        result = self._run_structured_model(
+            run=run,
+            work=work,
+            work_payload=work_payload,
+            agent=agent,
+            task_kind=task_kind,
+            variant=variant,
+            ctx=ctx,
+            model_task=model_task,
+            top_level=not nested,
         )
-        self._trace_model_call(run, work, agent_id, task_kind, response)
-        ctrl_after = self._control()
-        if ctrl_after["stopped"] or int(ctrl_after["control_version"]) != int(run["control_version"]):
-            raise FencedRun("control_version_changed")
-        raw_output = response.output
+        raw_output = result.output
         if not isinstance(raw_output, dict) or "__non_object__" in raw_output:
             self._trace_now(TraceKind.PROPOSAL, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
                             agent_id=agent_id, data={"event": "invalid_model_output", "reason": "non_object_output"})
             return []
+        if not ({"proposal_kind", "kind"} & set(raw_output.keys())):
+            for candidate in reversed(result.tool_candidates):
+                candidate_args = candidate.get("args") if isinstance(candidate, dict) else None
+                if isinstance(candidate_args, dict) and ({"proposal_kind", "kind"} & set(candidate_args.keys())):
+                    raw_output = dict(candidate_args)
+                    break
         data = dict(raw_output)
         raw_proposal_kind = data.pop("proposal_kind", None)
         raw_kind = data.pop("kind", None)
@@ -3026,6 +3356,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                             "contact_id": contact_id,
                             "product_id": product_id,
                             "discovery_questions": payload.get("discovery_questions") or [],
+                            "flow_trace_id": self._resolve_flow_trace_id(conn, work_item_id=work["work_item_id"]),
                         },
                     )
             else:
@@ -3060,6 +3391,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                     "stakeholder_id": question.get("stakeholder_id") or "theo_grant",
                     "question": question.get("question") or f"What rule applies to {question['topic']}?",
                     "prospect_id": prospect_id,
+                    "flow_trace_id": self._resolve_flow_trace_id(conn, work_item_id=work["work_item_id"]),
                 },
             )
         return {"status": "committed", "kind": "research_finding", "fit": fit, "product_id": product_id,
@@ -3221,6 +3553,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                     "opportunity_id": opp["opportunity_id"],
                     "contact_id": signed_by,
                     "product_id": product_id,
+                    "flow_trace_id": self._resolve_flow_trace_id(conn, work_item_id=work["work_item_id"]),
                 },
             )
         return {"status": "committed", "kind": "pilot_terms", "pilot_id": pilot_id}
@@ -3443,6 +3776,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 "flags": list(proposal.flags),
                 "thread_id": work_payload.get("thread_id"),
                 "subject_context": proposal.subject,
+                "flow_trace_id": self._resolve_flow_trace_id(conn, work_item_id=work["work_item_id"]),
                 **action_payload_extra,
             }
             p_hash = payload_hash(action_payload)
@@ -3577,6 +3911,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 "commitments": [],
                 "flags": list(proposal.flags),
                 "pilot_id": pilot["pilot_id"] if pilot else work_payload.get("pilot_id"),
+                "flow_trace_id": self._resolve_flow_trace_id(conn, work_item_id=work["work_item_id"]),
             }
             p_hash = payload_hash(action_payload)
             conn.execute("UPDATE policy_decisions SET payload_hash=? WHERE decision_id=?", (p_hash, decision_id))
@@ -3641,6 +3976,30 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 json.dumps(origin, sort_keys=True, default=str), self._now_iso(),
             ),
         )
+        flow_trace_id = self._resolve_flow_trace_id(conn, work_item_id=work_item_id, action_id=action_id)
+        if flow_trace_id:
+            self.telemetry.record_observation(
+                trace_id=flow_trace_id,
+                name="policy_decision",
+                metadata={
+                    "decision_id": decision_id,
+                    "work_item_id": work_item_id,
+                    "prospect_id": prospect_id,
+                    "agent_id": agent_id,
+                    "action_id": action_id,
+                    "operation_id": operation_id,
+                    "action_type": action_type,
+                    "tier": tier_value,
+                    "decision": decision,
+                    "reason": reason,
+                    "payload_hash": payload_hash,
+                    "registry_versions": registry_versions,
+                    "origin": origin,
+                    "framework": FRAMEWORK_NAME,
+                },
+                input={"proposal_kind": None, "action_type": action_type},
+                output={"decision": decision, "tier": tier_value, "reason": reason, "action_id": action_id},
+            )
         if trace:
             trace_id = self._trace(
                 conn,
@@ -3659,6 +4018,8 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                     "registry_versions": registry_versions,
                     "origin": origin,
                     "operation_id": operation_id,
+                    "framework": FRAMEWORK_NAME,
+                    "framework_entrypoint": FRAMEWORK_ENTRYPOINT,
                 },
             )
             conn.execute("UPDATE policy_decisions SET trace_id=? WHERE decision_id=?", (trace_id, decision_id))

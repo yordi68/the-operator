@@ -125,6 +125,15 @@ class DispatchMixin:
 
     # ------------------------------------------------------------------ dispatch
     def dispatch_tick(self) -> dict[str, Any]:
+        try:
+            return self._dispatch_tick_impl()
+        finally:
+            try:
+                self.telemetry.flush()
+            except Exception:
+                pass
+
+    def _dispatch_tick_impl(self) -> dict[str, Any]:
         if self.is_stopped():
             return {"stopped": True, "dispatched": 0, "blocked": 0, "held": 0, "errors": 0,
                     "ambiguous": 0, "reconciled": 0, "reconciliation_indeterminate": 0}
@@ -615,6 +624,24 @@ class DispatchMixin:
                     data={"event": "duplicate_receipt_suppressed", "receipt_id": existing["receipt_id"],
                           "operation_id": action["operation_id"], "attempt_id": attempt_id, "external_effect": False},
                 )
+                flow_trace_id = self._resolve_flow_trace_id(conn, work_item_id=action["work_item_id"])
+                if flow_trace_id:
+                    self.telemetry.record_observation(
+                        trace_id=flow_trace_id,
+                        name="receipt",
+                        metadata={
+                            "event": "duplicate_receipt_suppressed",
+                            "work_item_id": action["work_item_id"],
+                            "prospect_id": action["prospect_id"],
+                            "action_id": action_id,
+                            "receipt_id": existing["receipt_id"],
+                            "operation_id": action["operation_id"],
+                            "attempt_id": attempt_id,
+                            "source": source,
+                            "reconciled": reconciled,
+                        },
+                        output={"duplicate_suppressed": True, "receipt_id": existing["receipt_id"]},
+                    )
                 return existing["receipt_id"]
 
             receipt_id = self._id("rcp")
@@ -821,6 +848,7 @@ class DispatchMixin:
                             "opportunity_id": opp_id,
                             "pilot_id": pilot_id,
                             "product_id": order.get("product_id"),
+                            "flow_trace_id": self._resolve_flow_trace_id(conn, work_item_id=action["work_item_id"]),
                         },
                     )
                     self._queue_pipeline_update_action(
@@ -849,4 +877,32 @@ class DispatchMixin:
                       "attempt_id": attempt_id, "action_type": action_type, "source": source,
                       "reconciled": reconciled, "provider_ref": provider_ref},
             )
+            flow_trace_id = self._resolve_flow_trace_id(conn, work_item_id=action["work_item_id"])
+            if flow_trace_id:
+                self.telemetry.record_observation(
+                    trace_id=flow_trace_id,
+                    name="receipt",
+                    metadata={
+                        "event": "receipt_committed",
+                        "work_item_id": action["work_item_id"],
+                        "prospect_id": prospect_id,
+                        "action_id": action_id,
+                        "receipt_id": receipt_id,
+                        "operation_id": action["operation_id"],
+                        "attempt_id": attempt_id,
+                        "action_type": action_type,
+                        "adapter": action.get("adapter") if isinstance(action, dict) else None,
+                        "source": source,
+                        "reconciled": reconciled,
+                        "provider_ref": provider_ref,
+                        "receipt_status": "committed",
+                    },
+                    input={"action_type": action_type, "operation_id": action["operation_id"]},
+                    output={
+                        "receipt_id": receipt_id,
+                        "provider_ref": provider_ref,
+                        "status": "reconciled" if reconciled else "committed",
+                        "source": source,
+                    },
+                )
             return receipt_id

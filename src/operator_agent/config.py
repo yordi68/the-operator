@@ -80,6 +80,11 @@ class Settings:
     max_follow_ups: int = 3
     follow_up_delay_hours: int = 72
     weekly_report_interval_days: int = 7
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: str | None = None
+    langfuse_base_url: str | None = None
+    langfuse_enabled: bool | None = None
+    langfuse_timeout: float | None = None
     extra: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -124,6 +129,22 @@ class Settings:
                 raise ConfigError(
                     f"Profile {profile!r} with approved model requires {spec['model_key_env']}"
                 )
+        langfuse_public_key = env.get("LANGFUSE_PUBLIC_KEY") or None
+        langfuse_secret_key = env.get("LANGFUSE_SECRET_KEY") or None
+        if langfuse_public_key:
+            kwargs["langfuse_public_key"] = langfuse_public_key
+        if langfuse_secret_key:
+            kwargs["langfuse_secret_key"] = langfuse_secret_key
+        langfuse_base_url = env.get("LANGFUSE_BASE_URL") or env.get("LANGFUSE_HOST") or None
+        if langfuse_base_url:
+            kwargs["langfuse_base_url"] = langfuse_base_url
+        if env.get("LANGFUSE_TRACING_ENABLED") is not None:
+            kwargs["langfuse_enabled"] = env["LANGFUSE_TRACING_ENABLED"].lower() != "false"
+        if env.get("LANGFUSE_TIMEOUT"):
+            try:
+                kwargs["langfuse_timeout"] = float(env["LANGFUSE_TIMEOUT"])
+            except ValueError:
+                pass
         kwargs["forge_base_url"] = env.get("FORGE_BASE_URL") or None
         kwargs["forge_api_key"] = env.get("FORGE_API_KEY") or None
         if not kwargs["sandbox_only"] and env.get("OPERATOR_ALLOW_LIVE") != "1":
