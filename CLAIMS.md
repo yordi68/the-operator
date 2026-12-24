@@ -6,11 +6,19 @@ Product claims below are projections of the active registry evidence entries. Sy
 
 | Product | Claim ID | Scope | Claim wording | Evidence file | Pinned commit | Verified |
 |---|---|---|---|---|---|---|
-| `acceptance-review` | `review-c1` | `pilot` | Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note. | `evidence/acceptance-review-scope.md` | `local-fixture` | true |
-| `acceptance-review` | `review-c2` | `pilot` | Review checks run on the fixture or criteria you supply; no production customer data is required. | `evidence/acceptance-review-no-prod-data.md` | `local-fixture` | true |
-| `forge` | `forge-c1` | `pilot` | Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria. | `evidence/forge-change-scope.md` | `local-fixture` | true |
-| `forge` | `forge-c2` | `pilot` | The pilot acceptance check runs on the synthetic fixture you supply, not your production data. | `evidence/forge-acceptance-check.md` | `local-fixture` | true |
-| `forge` | `forge-c3` | `pilot` | Each accepted change comes with a receipt and release note recording files changed and checks run. | `evidence/forge-receipts.md` | `local-fixture` | true |
+| `acceptance-review` | `review-c1` | `pilot` | Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note. | `evidence/acceptance-review-scope.md` | `owner-definition` | true |
+| `acceptance-review` | `review-c2` | `pilot` | Review checks run on the fixture or criteria you supply; no production customer data is required. | `evidence/acceptance-review-no-prod-data.md` | `owner-definition` | true |
+| `forge` | `forge-c1` | `pilot` | Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules. | `evidence/forge-change-scope.md` | `ce587deb24794380ece0c5af12597490be9d3b13` | true |
+| `forge` | `forge-c2` | `pilot` | Release-gate behavioral checks run on synthetic local probes or a practice-reset world, not on production data. | `evidence/forge-acceptance-check.md` | `ce587deb24794380ece0c5af12597490be9d3b13` | true |
+| `forge` | `forge-c3` | `pilot` | Each accepted change has a release record with version, commit SHA, order id and release note; release-gate check outcomes are recorded separately. | `evidence/forge-receipts.md` | `ce587deb24794380ece0c5af12597490be9d3b13` | true |
+
+## Known gaps
+
+- `acceptance-review` (`review-c1`, `review-c2`) is an owner-authored service definition, not demonstrated by any run. The delivery harness at `ce587deb24794380ece0c5af12597490be9d3b13` has no acceptance-review implementation, tests, fixture intake or run data; `pinned_commit` is `owner-definition`, not a commit. Its claims remain marked `VERIFIED (true)` in the registry, so the owner decides whether to mark them unverified or keep them as definitions.
+- `forge-c1` is **PARTLY** supported. The harness accepts one client request/order and gates a decision-module release against a discovered mold, but has no explicit backlog-item or client-stated acceptance-criteria input, no arbitrary application source generator, and the deterministic template is clinic-style only; Run 2 used the legacy deterministic Halden handler and legacy gate/examiner rows, not the newer generic runtime/codegen/behavioral gate.
+- `forge-c2` is **PARTLY** supported. Release-gate behavioral checks run on synthetic local probes or practice-reset state, not a client-supplied fixture field. They are deterministic, not an independent LLM examiner or full live-product/live-world proof; Harbor R1/R3 and unknown/non-appointment mold rules are uncovered; Run 2 recorded no behavioral_checks rows and no model_calls rows, and cost was not measured.
+- `forge-c3` is **PARTLY** supported. Accepted changes have release records, release notes and separately recorded check rows, but there is no per-change receipt and release notes do not record files changed or checks run. Run 2's 14 checks are legacy gate/examiner rows; release commit SHAs were not verified against remote product repositories by the exporter.
+- No measured live-model cost or quality is claimed. Evidence is pinned to harness commit `ce587deb24794380ece0c5af12597490be9d3b13`; Run 2 artifacts cover the archived workspace only and do not include the unseen Friday client run.
 
 ## System claims
 

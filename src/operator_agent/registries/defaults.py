@@ -2,8 +2,9 @@
 
 These are the initial repository registry files. Runtime changes create new
 versions through the authenticated owner command path; the files seed the
-active registry. All evidence files are local synthetic fixtures until the
-external Forge evidence and commit are verified.
+active registry. Forge evidence is pinned to the Week 2 harness commit;
+acceptance-review claims are owner-authored service definitions, not
+demonstrated by any run.
 """
 from __future__ import annotations
 
@@ -65,8 +66,9 @@ PRODUCTS_DEFAULT: list[dict[str, Any]] = [
         "owner_id": "ada_quinn",
         "name": "Forge delivery-harness pilot",
         "delivers": (
-            "One narrowly scoped, verified change to an agreed backlog item, with acceptance "
-            "criteria checked on a synthetic fixture and a written receipt."
+            "One delivery-harness pilot release per client request: an executable "
+            "decision-module build checked by the release gate against a discovered mold, "
+            "with a release record and separately recorded gate checks."
         ),
         "for_whom": "Small software teams with one backlog item that has clear acceptance criteria and a synthetic fixture.",
         "fit_signals": ["small software team", "one agreed backlog item", "acceptance criteria agreed", "synthetic fixture available"],
@@ -88,25 +90,25 @@ PRODUCTS_DEFAULT: list[dict[str, Any]] = [
         "claims": [
             {
                 "claim_id": "forge-c1",
-                "wording": "Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.",
+                "wording": "Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.",
                 "evidence_file": "evidence/forge-change-scope.md",
-                "pinned_commit": "local-fixture",
+                "pinned_commit": "ce587deb24794380ece0c5af12597490be9d3b13",
                 "scope": "pilot",
                 "verified": True,
             },
             {
                 "claim_id": "forge-c2",
-                "wording": "The pilot acceptance check runs on the synthetic fixture you supply, not your production data.",
+                "wording": "Release-gate behavioral checks run on synthetic local probes or a practice-reset world, not on production data.",
                 "evidence_file": "evidence/forge-acceptance-check.md",
-                "pinned_commit": "local-fixture",
+                "pinned_commit": "ce587deb24794380ece0c5af12597490be9d3b13",
                 "scope": "pilot",
                 "verified": True,
             },
             {
                 "claim_id": "forge-c3",
-                "wording": "Each accepted change comes with a receipt and release note recording files changed and checks run.",
+                "wording": "Each accepted change has a release record with version, commit SHA, order id and release note; release-gate check outcomes are recorded separately.",
                 "evidence_file": "evidence/forge-receipts.md",
-                "pinned_commit": "local-fixture",
+                "pinned_commit": "ce587deb24794380ece0c5af12597490be9d3b13",
                 "scope": "pilot",
                 "verified": True,
             },
@@ -122,10 +124,10 @@ PRODUCTS_DEFAULT: list[dict[str, Any]] = [
         },
         "capacity": {"concurrent_pilots": 2, "lead_time_days": 2},
         "objections": [
-            {"objection": "Who reviews the work?", "answer": "A named acceptance reviewer you supply checks the agreed criteria."},
-            {"objection": "Is this a full migration?", "answer": "No; the pilot is one agreed backlog item only."},
+            {"objection": "Who reviews the work?", "answer": "The harness release gate runs automated checks against the discovered mold; no human acceptance reviewer is implemented."},
+            {"objection": "Is this a full migration?", "answer": "No; the pilot builds one decision-module release for one client request/order."},
         ],
-        "lineage": "Initial registration from the Week 2 harness evidence snapshot; evidence remains synthetic/local until verified.",
+        "lineage": "Initial registration from the Week 2 harness evidence snapshot, now pinned to delivery-harness commit ce587deb24794380ece0c5af12597490be9d3b13; recorded Run 2 evidence used the legacy deterministic Halden handler and 14 legacy gate/examiner checks, with no measured live-model cost or quality.",
     },
     {
         "product_id": "acceptance-review",
@@ -159,7 +161,7 @@ PRODUCTS_DEFAULT: list[dict[str, Any]] = [
                 "claim_id": "review-c1",
                 "wording": "Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.",
                 "evidence_file": "evidence/acceptance-review-scope.md",
-                "pinned_commit": "local-fixture",
+                "pinned_commit": "owner-definition",
                 "scope": "pilot",
                 "verified": True,
             },
@@ -167,7 +169,7 @@ PRODUCTS_DEFAULT: list[dict[str, Any]] = [
                 "claim_id": "review-c2",
                 "wording": "Review checks run on the fixture or criteria you supply; no production customer data is required.",
                 "evidence_file": "evidence/acceptance-review-no-prod-data.md",
-                "pinned_commit": "local-fixture",
+                "pinned_commit": "owner-definition",
                 "scope": "pilot",
                 "verified": True,
             },
