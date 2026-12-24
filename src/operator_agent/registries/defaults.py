@@ -352,8 +352,6 @@ AGENTS_DEFAULT: list[dict[str, Any]] = [
         "model": {"model": "scripted-operator-v1", "max_output_tokens": 900, "max_turns": 3, "daily_cost_limit_usd": 0.25},
         "tools": [
             {"name": "read_prospect_thread", "description": "Read the in-scope contact thread and commitments.", "tier": "act"},
-            {"name": "read_offer_claims", "description": "Read active offer, claims, limits and current terms.", "tier": "act"},
-            {"name": "read_calendar_slots", "description": "Read available call slots.", "tier": "act"},
             {"name": "propose_message", "description": "Propose an evidence-backed message using an approved template.", "tier": "act"},
             {"name": "propose_quote", "description": "Propose a list-price quote pending owner approval.", "tier": "wait_for_approval"},
             {"name": "propose_booking", "description": "Propose and confirm a call booking.", "tier": "act_and_tell"},
@@ -362,9 +360,9 @@ AGENTS_DEFAULT: list[dict[str, Any]] = [
         "context_recipe": {
             "sources": ["contact", "prospect", "opportunity", "thread", "commitments", "terms", "offer_claims", "fit_finding", "calendar_slots"],
             "excluded": ["other_prospects", "owner_credentials", "sealed_fixtures", "other_contact_threads"],
-            "budget_tokens": 3000,
+            "budget_tokens": 3400,
             "max_recent_messages": 12,
-            "variants": {"first_contact": 3000, "follow_up": 3000, "reply": 6000},
+            "variants": {"first_contact": 3400, "follow_up": 3400, "reply": 6000},
         },
         "memory_scopes": {"reads": ["business", "prospect", "contact", "work"], "writes": ["prospect", "contact", "work"]},
         "triggers": ["new_prospect_researched", "reply", "follow_up"],

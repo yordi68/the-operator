@@ -346,7 +346,7 @@ def test_scratch_ls_edit_and_fail_closed_tool_scope(
     harness.model.program("engagement.reply", tool_call("ls", {"path": f"/work/{work_id}"}), count=1)
     harness.model.program("engagement.reply", tool_call("read_file", {"file_path": path}), count=1)
     harness.model.program("engagement.reply", tool_call("read_file", {"file_path": "/work/../etc/passwd"}), count=1)
-    harness.model.program("engagement.reply", tool_call("read_offer_claims", {"contact_id": "contact-other"}), count=1)
+    harness.model.program("engagement.reply", tool_call("read_prospect_thread", {"contact_id": "contact-other"}), count=1)
     harness.model.program("engagement.reply", _message_output(), count=1)
     run = service.run_until_idle()
     assert run["processed"] == 1
@@ -361,7 +361,7 @@ def test_scratch_ls_edit_and_fail_closed_tool_scope(
         ("ls", 1, "allowed"),
         ("read_file", 1, "allowed"),
         ("read_file", 0, "path_out_of_scope"),
-        ("read_offer_claims", 0, "cross_contact_scope"),
+        ("read_prospect_thread", 0, "cross_contact_scope"),
     ]
     read_trace = next(
         json.loads(row["data"])

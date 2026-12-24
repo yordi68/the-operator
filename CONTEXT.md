@@ -15,7 +15,7 @@ Generated from the active registry and weekly evidence exports. Every agent invo
 |---|---|---|---|---|---|
 | `lead` | `1.0.0` | goal, pipeline_aggregates, capacity, exceptions, work_brief, report_data | 4000 | business, work_summary / work | read_pipeline_metrics, read_work_brief, delegate_task |
 | `pilot_delivery` | `1.0.0` | signed_terms, owner_rules, product_terms, order_state, contact, prospect | 3000 | business, prospect, work / work | read_signed_terms, read_order_status, propose_order, propose_status_update |
-| `prospect_engagement` | `1.0.0` | contact, prospect, opportunity, thread, commitments, terms, offer_claims, fit_finding, calendar_slots | 3000 | business, prospect, contact, work / prospect, contact, work | read_prospect_thread, read_offer_claims, read_calendar_slots, propose_message, propose_quote, propose_booking, propose_handoff |
+| `prospect_engagement` | `1.0.0` | contact, prospect, opportunity, thread, commitments, terms, offer_claims, fit_finding, calendar_slots | 3400 | business, prospect, contact, work / prospect, contact, work | read_prospect_thread, propose_message, propose_quote, propose_booking, propose_handoff |
 | `research` | `1.0.0` | prospect_profile, contacts, product_offer, owner_rules, memory_facts | 4000 | business, prospect / prospect | read_prospect_profile, read_product_evidence, propose_research_finding, ask_stakeholder_question |
 
 ## Isolation, compaction and persistence

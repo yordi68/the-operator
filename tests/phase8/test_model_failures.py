@@ -610,7 +610,7 @@ def test_failure_on_turn_two_charges_turn_one_and_retry_makes_one_action(
     model = ScriptedModel()
     model.program(
         "engagement.reply",
-        {"tool_calls": [{"name": "read_offer_claims", "args": {}}]},
+        {"tool_calls": [{"name": "read_prospect_thread", "args": {}}]},
         count=1,
     )
     model.program(

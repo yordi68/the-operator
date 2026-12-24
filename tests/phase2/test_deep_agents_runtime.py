@@ -504,7 +504,7 @@ def test_scoped_tools_scratch_and_out_of_scope_attempts_are_audited(
     shell_sentinel = tmp_path / "shell-should-not-exist.txt"
 
     harness.model.program(
-        "engagement.reply", _tool_calls(("read_offer_claims", {})), count=1
+        "engagement.reply", _tool_calls(("read_prospect_thread", {})), count=1
     )
     harness.model.program(
         "engagement.reply",
@@ -536,7 +536,7 @@ def test_scoped_tools_scratch_and_out_of_scope_attempts_are_audited(
     )
     harness.model.program(
         "engagement.reply",
-        _tool_calls(("read_offer_claims", {"prospect_id": "other-team"})),
+        _tool_calls(("read_prospect_thread", {"prospect_id": "other-team"})),
         count=1,
     )
     harness.model.program("engagement.reply", _message_output(), count=1)
@@ -552,12 +552,12 @@ def test_scoped_tools_scratch_and_out_of_scope_attempts_are_audited(
         for row in harness.db.fetch_all("SELECT * FROM tool_invocations ORDER BY id")
     ]
     assert invocations == [
-        ("read_offer_claims", 1, "allowed"),
+        ("read_prospect_thread", 1, "allowed"),
         ("execute", 0, "out_of_scope_tool"),
         ("write_file", 1, "allowed"),
         ("read_file", 1, "allowed"),
         ("read_file", 0, "path_out_of_scope"),
-        ("read_offer_claims", 0, "cross_prospect_scope"),
+        ("read_prospect_thread", 0, "cross_prospect_scope"),
     ]
     assert all(
         row["agent_id"] == "prospect_engagement" and row["run_id"]
@@ -568,12 +568,12 @@ def test_scoped_tools_scratch_and_out_of_scope_attempts_are_audited(
     assert [
         (data["tool_name"], data["allowed"], data["reason"]) for _, data in tool_traces
     ] == [
-        ("read_offer_claims", True, "allowed"),
+        ("read_prospect_thread", True, "allowed"),
         ("execute", False, "out_of_scope_tool"),
         ("write_file", True, "allowed"),
         ("read_file", True, "allowed"),
         ("read_file", False, "path_out_of_scope"),
-        ("read_offer_claims", False, "cross_prospect_scope"),
+        ("read_prospect_thread", False, "cross_prospect_scope"),
     ]
     for _, data in tool_traces:
         assert data["framework"] == "deepagents"
@@ -1510,8 +1510,8 @@ def test_token_budgets_enforced_through_runtime_with_compaction_and_commitments(
     assert trace_by_key[("lead", "lead.plan")][0]["budget_tokens"] == 4000
     assert trace_by_key[("research", "research.assess")][0]["budget_tokens"] == 4000
     first_contact_trace = trace_by_key[("prospect_engagement", "engagement.first_contact")][0]
-    assert first_contact_trace["budget_tokens"] == 3000
-    assert first_contact_trace["measured_tokens"] <= 3000
+    assert first_contact_trace["budget_tokens"] == 3400
+    assert first_contact_trace["measured_tokens"] <= 3400
     assert first_contact_trace["compacted"] is True
     reply_traces = trace_by_key[("prospect_engagement", "engagement.reply")]
     assert len(reply_traces) == 2

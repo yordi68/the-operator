@@ -180,7 +180,7 @@ def test_assembler_enforces_token_budget_and_compacts_without_dropping_commitmen
         raw=copy.deepcopy(raw),
     )
 
-    assert first_contact.budget_tokens == role.context_recipe.budget_for("first_contact") == 3000
+    assert first_contact.budget_tokens == role.context_recipe.budget_for("first_contact") == 3400
     assert first_contact.measured_tokens <= first_contact.budget_tokens
     assert first_contact.trace.compacted is True
     assert "preserve commitment marker" in first_contact.rendered_text
@@ -323,8 +323,66 @@ def test_service_context_does_not_leak_other_prospects_or_other_contact_threads(
     )
     assert traces
     by_task = {json.loads(row["data"])["task_kind"]: json.loads(row["data"]) for row in traces}
-    assert by_task["engagement.first_contact"]["budget_tokens"] == 3000
+    assert by_task["engagement.first_contact"]["budget_tokens"] == 3400
     assert by_task["engagement.reply"]["budget_tokens"] == 6000
     for data in by_task.values():
         assert "prospect:team-b" in data["excluded_scopes"]
         assert data["measured_tokens"] <= data["budget_tokens"]
+
+
+def test_each_agent_gets_only_its_own_registered_playbooks_within_budget(tmp_path):
+    _, registry, clock = _registry(tmp_path)
+    assembler = ContextAssembler(None, registry, clock)
+    playbooks = {
+        "price-question": "Never quote a price, discount or payment term the owner has not approved",
+        "opt-out-handling": "Stop all outbound contact after an explicit opt-out",
+        "pilot-handoff": "A pilot order requires signed scope, current terms version",
+    }
+    task_kinds = {
+        "lead": "lead.plan",
+        "research": "research.assess",
+        "prospect_engagement": "engagement.reply",
+        "pilot_delivery": "pilot.prepare_order",
+    }
+    expected_skills = {
+        "lead": set(),
+        "research": set(),
+        "prospect_engagement": {"price-question", "opt-out-handling"},
+        "pilot_delivery": {"pilot-handoff"},
+    }
+    for agent_id, task_kind in task_kinds.items():
+        agent = registry.agent(agent_id)
+        assert set(agent.skills) == expected_skills[agent_id]
+        ctx = assembler.assemble(
+            agent=agent,
+            task_kind=task_kind,
+            variant=None,
+            task={},
+            raw={"business": {}, "work": {}},
+        )
+        for skill, marker in playbooks.items():
+            if skill in expected_skills[agent_id]:
+                assert f"Playbook {skill}:" in ctx.instructions
+                assert marker in ctx.instructions
+            else:
+                assert f"Playbook {skill}:" not in ctx.instructions
+                assert marker not in ctx.instructions
+        assert ctx.measured_tokens <= ctx.budget_tokens
+        assert ctx.measured_tokens == sum(section["tokens"] for section in ctx.sections)
+        assert ctx.instructions in ctx.sections[0]["text"]
+
+
+def test_missing_registered_playbook_fails_loudly(tmp_path):
+    _, registry, clock = _registry(tmp_path)
+    assembler = ContextAssembler(None, registry, clock)
+    agent = registry.agent("pilot_delivery").model_copy(
+        update={"skills": ["pilot-handoff", "not-a-real-playbook"]}
+    )
+    with pytest.raises(FileNotFoundError, match="not-a-real-playbook"):
+        assembler.assemble(
+            agent=agent,
+            task_kind="pilot.prepare_order",
+            variant=None,
+            task={},
+            raw={"business": {}, "work": {}},
+        )

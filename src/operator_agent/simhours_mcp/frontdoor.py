@@ -76,6 +76,7 @@ class SimHoursFrontDoor:
         )
         self._state_lock = threading.RLock()
         self._in_flight: dict[str, Future[Any]] = {}
+        self._executing: set[str] = set()
         self._world_transport: WorldMCPTransport | None = None
         self._raw_tools: list[dict[str, Any]] = []
         self._known_tools: dict[str, dict[str, Any]] = {}
@@ -507,33 +508,73 @@ class SimHoursFrontDoor:
         if not isinstance(payload, dict):
             payload = {} if payload is None else {"value": payload}
         now_iso = iso(self.service.clock.now())
+        existing = None
         with self.db.transaction() as conn:
             existing = conn.execute(
                 "SELECT * FROM simhours_delivered_events WHERE event_id=?", (event_id,)
             ).fetchone()
             if existing is not None:
-                if existing["first_answer"]:
-                    return json.loads(existing["first_answer"])
-                if existing["status"] == "done" and existing["response"]:
-                    return json.loads(existing["response"])
+                if existing["status"] == "done":
+                    if existing["first_answer"]:
+                        return json.loads(existing["first_answer"])
+                    if existing["response"]:
+                        return json.loads(existing["response"])
+                    return self._normalize_answer(
+                        event_id, "accepted", "event already completed"
+                    )
+                existing = dict(existing)
+            else:
+                conn.execute(
+                    "INSERT INTO simhours_delivered_events(event_id, kind, virtual_now, payload, "
+                    "status, created_at) VALUES(?,?,?,?, 'running', ?)",
+                    (
+                        event_id,
+                        kind,
+                        str(virtual_now) if virtual_now is not None else None,
+                        json.dumps(payload, sort_keys=True, default=str),
+                        now_iso,
+                    ),
+                )
+        if existing is not None:
+            # A stored row that is not done was left by a crash or a previous
+            # process. Resume from the stored event data so recovery is
+            # idempotent and uses the original payload.
+            stored_kind = str(existing.get("kind") or kind)
+            stored_virtual_now = existing.get("virtual_now")
+            try:
+                stored_payload = json.loads(existing.get("payload") or "{}")
+            except Exception:  # noqa: BLE001
+                stored_payload = {}
+            if not isinstance(stored_payload, dict):
+                stored_payload = {}
+            run_kind, run_virtual_now, run_payload = (
+                stored_kind,
+                stored_virtual_now,
+                stored_payload,
+            )
+            recovering = True
+            first_answer = existing.get("first_answer")
+        else:
+            run_kind, run_virtual_now, run_payload = kind, virtual_now, payload
+            recovering = False
+            first_answer = None
+        with self._state_lock:
+            active_future = self._in_flight.get(event_id)
+            in_flight = active_future is not None and not active_future.done()
+            if in_flight or event_id in self._executing:
+                if first_answer:
+                    return json.loads(first_answer)
                 return self._normalize_answer(
                     event_id, "accepted", "event already in progress"
                 )
-            conn.execute(
-                "INSERT INTO simhours_delivered_events(event_id, kind, virtual_now, payload, "
-                "status, created_at) VALUES(?,?,?,?, 'running', ?)",
-                (
-                    event_id,
-                    kind,
-                    str(virtual_now) if virtual_now is not None else None,
-                    json.dumps(payload, sort_keys=True, default=str),
-                    now_iso,
-                ),
+            future = self._executor.submit(
+                self._run_delivery,
+                event_id,
+                run_kind,
+                run_virtual_now,
+                run_payload,
+                recovering,
             )
-        future = self._executor.submit(
-            self._run_delivery, event_id, kind, virtual_now, payload
-        )
-        with self._state_lock:
             self._in_flight[event_id] = future
         future.add_done_callback(lambda f, eid=event_id: self._on_delivery_done(eid, f))
         try:
@@ -585,44 +626,124 @@ class SimHoursFrontDoor:
                 pass
 
     def _run_delivery(
-        self, event_id: str, kind: str, virtual_now: Any, payload: dict[str, Any]
+        self,
+        event_id: str,
+        kind: str,
+        virtual_now: Any,
+        payload: dict[str, Any],
+        recovering: bool = False,
     ) -> dict[str, Any]:
+        with self._state_lock:
+            self._executing.add(event_id)
         try:
-            self._advance_clock(virtual_now)
-            answer = self._handle_delivery(event_id, kind, virtual_now, payload)
-            answer = self._normalize_answer(
-                event_id,
-                str(answer.get("status") or "deferred"),
-                answer.get("summary"),
-                ack=answer.get("ack"),
-                usage=answer.get("usage"),
+            row = self.db.fetch_one(
+                "SELECT status, response, first_answer FROM simhours_delivered_events WHERE event_id=?",
+                (event_id,),
             )
-        except Exception as exc:  # noqa: BLE001 - record and stay idempotent
-            self._trace(
-                "deliver_error",
-                event_id=event_id,
-                kind=kind,
-                error_type=type(exc).__name__,
-            )
-            answer = self._normalize_answer(
-                event_id, "deferred", f"delivery error: {type(exc).__name__}"
-            )
-        try:
-            now_iso = iso(self.service.clock.now())
-            with self.db.transaction() as conn:
-                conn.execute(
-                    "UPDATE simhours_delivered_events SET status='done', response=?, "
-                    "first_answer=COALESCE(first_answer, ?), completed_at=? WHERE event_id=?",
-                    (
-                        json.dumps(answer, sort_keys=True),
-                        json.dumps(answer, sort_keys=True),
-                        now_iso,
-                        event_id,
-                    ),
+            if row is not None and row["status"] == "done":
+                if row["response"]:
+                    return json.loads(row["response"])
+                if row["first_answer"]:
+                    return json.loads(row["first_answer"])
+            try:
+                # Finish older interrupted deliveries before this one, so a
+                # recovered change can never overwrite a newer one.
+                recovered = (
+                    []
+                    if recovering
+                    else self._recover_unfinished_events(exclude_event_id=event_id)
                 )
+                self._advance_clock(virtual_now)
+                answer = self._handle_delivery(event_id, kind, virtual_now, payload)
+                answer = self._normalize_answer(
+                    event_id,
+                    str(answer.get("status") or "deferred"),
+                    answer.get("summary"),
+                    ack=answer.get("ack"),
+                    usage=answer.get("usage"),
+                )
+                if recovered and kind == "tick":
+                    answer["summary"] = f"{answer.get('summary', '')} recovered={len(recovered)}".strip()
+                if recovering:
+                    # Complete any queued work or eligible outbound action left
+                    # behind by the interrupted attempt. Re-running is idempotent.
+                    self.service.run_until_idle()
+            except Exception as exc:  # noqa: BLE001 - record and stay idempotent
+                self._trace(
+                    "deliver_error",
+                    event_id=event_id,
+                    kind=kind,
+                    error_type=type(exc).__name__,
+                )
+                answer = self._normalize_answer(
+                    event_id, "deferred", f"delivery error: {type(exc).__name__}"
+                )
+            try:
+                now_iso = iso(self.service.clock.now())
+                with self.db.transaction() as conn:
+                    conn.execute(
+                        "UPDATE simhours_delivered_events SET status='done', response=?, "
+                        "first_answer=COALESCE(first_answer, ?), completed_at=? "
+                        "WHERE event_id=? AND status != 'done'",
+                        (
+                            json.dumps(answer, sort_keys=True),
+                            json.dumps(answer, sort_keys=True),
+                            now_iso,
+                            event_id,
+                        ),
+                    )
+            except Exception:  # noqa: BLE001
+                pass
+            return answer
+        finally:
+            with self._state_lock:
+                self._executing.discard(event_id)
+
+    def _recover_unfinished_events(
+        self, *, exclude_event_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Complete stored deliveries left running by a crashed process."""
+        recovered: list[dict[str, Any]] = []
+        try:
+            rows = self.db.fetch_all(
+                "SELECT * FROM simhours_delivered_events WHERE status != 'done' "
+                "ORDER BY created_at, rowid"
+            )
         except Exception:  # noqa: BLE001
-            pass
-        return answer
+            return recovered
+        for row in rows:
+            row_event_id = str(row["event_id"])
+            if exclude_event_id and row_event_id == exclude_event_id:
+                continue
+            with self._state_lock:
+                if row_event_id in self._executing:
+                    continue
+                active = self._in_flight.get(row_event_id)
+                if active is not None and not active.done():
+                    continue
+            try:
+                payload = json.loads(row["payload"] or "{}")
+            except Exception:  # noqa: BLE001
+                payload = {}
+            if not isinstance(payload, dict):
+                payload = {}
+            try:
+                recovered.append(
+                    self._run_delivery(
+                        row_event_id,
+                        str(row["kind"]),
+                        row["virtual_now"],
+                        payload,
+                        recovering=True,
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001
+                self._trace(
+                    "delivery_recovery_error",
+                    event_id=row_event_id,
+                    error_type=type(exc).__name__,
+                )
+        return recovered
 
     def _handle_delivery(
         self, event_id: str, kind: str, virtual_now: Any, payload: dict[str, Any]
@@ -852,9 +973,16 @@ class SimHoursFrontDoor:
                 "summary": f"mail quarantined: {result.get('reason', 'unknown')}",
             }
         if ingest_status == "deduplicated":
+            # The event was already recorded; still drain any work left queued
+            # by an interrupted delivery so recovery completes exactly once.
+            processing = self.service.run_until_idle()
             return {
                 "status": "handled",
-                "summary": f"mail deduplicated for contact {contact_id}",
+                "summary": (
+                    f"mail deduplicated for contact {contact_id}; "
+                    f"processed={processing.get('processed', 0)} "
+                    f"dispatched={processing.get('dispatched', 0)}"
+                ),
             }
         processing = self.service.run_until_idle()
         return {

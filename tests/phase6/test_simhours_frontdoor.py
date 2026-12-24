@@ -912,3 +912,217 @@ def test_from_profile_parses_simhours_env_settings(tmp_path, monkeypatch):
     bad_env = dict(env, SIMHOURS_WORLD_TOOLS_JSON="not-json")
     with pytest.raises(ConfigError, match="SIMHOURS_WORLD_TOOLS_JSON"):
         Settings.from_profile("simhours-practice", bad_env)
+
+
+class _SimulatedCrash(BaseException):
+    """Stands in for a process dying before it can finish or acknowledge."""
+
+
+def _bind_restarted_world(restarted, world):
+    restarted.state.frontdoor._connect_world("run-1", world.url, world.token)
+
+
+def _insert_unfinished_delivery(app, constants, event_id, payload, *, first_answer=None):
+    with app.state.db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO simhours_delivered_events(event_id, kind, virtual_now, payload, "
+            "status, first_answer, created_at) VALUES(?,?,?,?, 'running', ?, ?)",
+            (
+                event_id,
+                "mail.received",
+                constants.start.isoformat(),
+                json.dumps(payload, sort_keys=True),
+                json.dumps(first_answer, sort_keys=True) if first_answer else None,
+                constants.start.isoformat(),
+            ),
+        )
+
+
+@pytest.mark.parametrize(
+    "crash_point",
+    [
+        "recorded_before_worker",
+        "after_ingest_before_processing",
+        "after_work_before_dispatch",
+        "after_processing_before_finish",
+        "handler_done_before_final_record",
+        "first_answer_recorded_but_unfinished",
+    ],
+)
+@pytest.mark.parametrize("recovery_trigger", ["redelivery", "tick"])
+def test_interrupted_delivery_is_completed_exactly_once(
+    tmp_path,
+    constants,
+    fake_world,
+    seed_prospect,
+    mcp_helpers,
+    monkeypatch,
+    crash_point,
+    recovery_trigger,
+):
+    world = fake_world(prospects=[])
+    clock = DeterministicClock(constants.start)
+    settings = _settings(tmp_path, constants)
+    app, _services = _world_app(settings, clock, world)
+    payload = _mail_payload(constants)
+    event_id = "evt-interrupted"
+
+    with TestClient(app) as client:
+        seed_prospect(app.state.service, enqueue=False)
+        assert _start_session(client, mcp_helpers, constants, world)["accepted"] is True
+        frontdoor = app.state.frontdoor
+        if crash_point == "recorded_before_worker":
+            _insert_unfinished_delivery(app, constants, event_id, payload)
+        elif crash_point == "first_answer_recorded_but_unfinished":
+            _insert_unfinished_delivery(
+                app,
+                constants,
+                event_id,
+                payload,
+                first_answer={
+                    "event_id": event_id,
+                    "status": "accepted",
+                    "summary": "work continues in background",
+                },
+            )
+        else:
+            monkeypatch.setattr(frontdoor, "_on_delivery_done", lambda *a, **k: None)
+            if crash_point == "after_ingest_before_processing":
+                original_ingest = app.state.service.ingest_event
+
+                def crash_ingest(*args, **kwargs):
+                    result = original_ingest(*args, **kwargs)
+                    raise _SimulatedCrash()
+
+                monkeypatch.setattr(app.state.service, "ingest_event", crash_ingest)
+            elif crash_point == "after_work_before_dispatch":
+                original_dispatch = app.state.service.dispatch_tick
+                dispatch_calls = {"count": 0}
+
+                def crash_dispatch(*args, **kwargs):
+                    dispatch_calls["count"] += 1
+                    if dispatch_calls["count"] == 1:
+                        return original_dispatch(*args, **kwargs)
+                    raise _SimulatedCrash()
+
+                monkeypatch.setattr(app.state.service, "dispatch_tick", crash_dispatch)
+            elif crash_point == "after_processing_before_finish":
+                original_run = app.state.service.run_until_idle
+
+                def crash_run(*args, **kwargs):
+                    result = original_run(*args, **kwargs)
+                    raise _SimulatedCrash()
+
+                monkeypatch.setattr(app.state.service, "run_until_idle", crash_run)
+            elif crash_point == "handler_done_before_final_record":
+                original_normalize = frontdoor._normalize_answer
+
+                def crash_normalize(*args, **kwargs):
+                    original_normalize(*args, **kwargs)
+                    raise _SimulatedCrash()
+
+                frontdoor._normalize_answer = crash_normalize
+            with pytest.raises(_SimulatedCrash):
+                frontdoor.deliver(
+                    event_id=event_id,
+                    kind="mail.received",
+                    virtual_now=constants.start.isoformat(),
+                    payload=payload,
+                )
+
+        interrupted = app.state.db.fetch_one(
+            "SELECT status FROM simhours_delivered_events WHERE event_id=?", (event_id,)
+        )
+        assert interrupted["status"] == "running"
+        sends_before_recovery = len(world.state.calls_for("send_mail"))
+        if crash_point in {"after_processing_before_finish", "handler_done_before_final_record"}:
+            assert sends_before_recovery == 1
+        else:
+            assert sends_before_recovery == 0
+
+    restarted, _restarted_services = _world_app(settings, clock, world)
+    with TestClient(restarted) as client:
+        _bind_restarted_world(restarted, world)
+        restarted_frontdoor = restarted.state.frontdoor
+        if recovery_trigger == "tick":
+            tick = _deliver(
+                client, mcp_helpers, "evt-tick-recovery", "tick", constants.start, {}
+            )
+            assert tick["status"] == "handled"
+            assert "recovered=1" in tick["summary"]
+            replayed = restarted_frontdoor.deliver(
+                event_id=event_id,
+                kind="mail.received",
+                virtual_now=constants.start.isoformat(),
+                payload=payload,
+            )
+            if crash_point == "first_answer_recorded_but_unfinished":
+                assert replayed["status"] == "accepted"
+            else:
+                assert replayed["status"] == "handled"
+        else:
+            recovered = restarted_frontdoor.deliver(
+                event_id=event_id,
+                kind="mail.received",
+                virtual_now=constants.start.isoformat(),
+                payload=payload,
+            )
+            assert recovered["status"] == "handled"
+
+        stored = restarted.state.db.fetch_one(
+            "SELECT * FROM simhours_delivered_events WHERE event_id=?", (event_id,)
+        )
+        assert stored["status"] == "done"
+        assert stored["response"]
+        assert stored["completed_at"]
+        assert stored["first_answer"]
+        assert len(world.state.calls_for("send_mail")) == 1
+        assert restarted.state.db.fetch_one(
+            "SELECT COUNT(*) AS c FROM work_items WHERE purpose='reply'"
+        )["c"] == 1
+        assert restarted.state.db.fetch_one("SELECT COUNT(*) AS c FROM outbox_actions")["c"] == 1
+        assert restarted.state.db.fetch_one("SELECT COUNT(*) AS c FROM receipts")["c"] == 1
+        assert restarted.state.db.fetch_one(
+            "SELECT COUNT(*) AS c FROM messages WHERE direction='outbound'"
+        )["c"] == 1
+
+        # Replaying the completed event never performs the work again.
+        replay = restarted_frontdoor.deliver(
+            event_id=event_id,
+            kind="mail.received",
+            virtual_now=constants.start.isoformat(),
+            payload=payload,
+        )
+        assert replay == json.loads(stored["first_answer"])
+        assert len(world.state.calls_for("send_mail")) == 1
+        assert restarted.state.db.fetch_one("SELECT COUNT(*) AS c FROM outbox_actions")["c"] == 1
+        assert restarted.state.db.fetch_one(
+            "SELECT COUNT(*) AS c FROM work_items WHERE purpose='reply'"
+        )["c"] == 1
+
+
+def test_older_interrupted_delivery_finishes_before_a_newer_event(
+    tmp_path, constants, fake_world, seed_prospect, mcp_helpers
+):
+    world = fake_world(prospects=[])
+    clock = DeterministicClock(constants.start)
+    app, _services = _world_app(_settings(tmp_path, constants), clock, world)
+
+    with TestClient(app) as client:
+        seed_prospect(app.state.service, enqueue=False)
+        assert _start_session(client, mcp_helpers, constants, world)["accepted"] is True
+        _insert_unfinished_delivery(app, constants, "evt-old", _mail_payload(constants))
+
+        # Any newer event, not only a tick, must finish the older one first.
+        app.state.frontdoor.deliver(
+            event_id="evt-new",
+            kind="something.else",
+            virtual_now=constants.start.isoformat(),
+            payload={},
+        )
+
+        old = app.state.db.fetch_one(
+            "SELECT status FROM simhours_delivered_events WHERE event_id='evt-old'"
+        )
+        assert old["status"] == "done"
+        assert len(world.state.calls_for("send_mail")) == 1
