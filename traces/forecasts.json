@@ -1,0 +1,27 @@
+{
+  "at": "2026-02-02T08:00:00+00:00",
+  "forecasts": [
+    {
+      "assumptions": "36 synthetic teams; mixed behaviors; list price for Forge 600 / Acceptance Review 150; owner approves list-price quotes and orders.",
+      "created_at": "2026-01-05T08:00:00+00:00",
+      "error": 2.0,
+      "evaluated_at": "2026-02-02T08:00:00+00:00",
+      "forecast_id": "fc-5b663f1138a9",
+      "outcome": 8.0,
+      "plan_ref": "initial-four-week-campaign",
+      "predicted": 6.0,
+      "subject": "qualified_calls_booked:days-1-28"
+    },
+    {
+      "assumptions": "Observed 8 qualified call(s) in first 14 days; owner updated R03 and adjusted plan for weeks 3-4; remaining call and silent-return teams still active.",
+      "created_at": "2026-01-19T08:00:00+00:00",
+      "error": -2.0,
+      "evaluated_at": "2026-02-02T08:00:00+00:00",
+      "forecast_id": "fc-4fa9f2bd6b54",
+      "outcome": 8.0,
+      "plan_ref": "weeks-3-4-owner-review",
+      "predicted": 10.0,
+      "subject": "qualified_calls_booked:days-1-28"
+    }
+  ]
+}

@@ -1,0 +1,327 @@
+{
+  "at": "2026-02-02T08:00:00+00:00",
+  "by_agent": {
+    "lead": {
+      "calls": 51,
+      "cost_usd": 0.26671,
+      "input_tokens": 152588,
+      "output_tokens": 6305
+    },
+    "pilot_delivery": {
+      "calls": 33,
+      "cost_usd": 0.171879,
+      "input_tokens": 96103,
+      "output_tokens": 4621
+    },
+    "prospect_engagement": {
+      "calls": 86,
+      "cost_usd": 0.565414,
+      "input_tokens": 332858,
+      "output_tokens": 11020
+    },
+    "research": {
+      "calls": 36,
+      "cost_usd": 0.188545,
+      "input_tokens": 104652,
+      "output_tokens": 5262
+    }
+  },
+  "by_day": {
+    "2026-01-05": {
+      "calls": 92,
+      "cost_usd": 0.466968,
+      "input_tokens": 266906,
+      "output_tokens": 11102
+    },
+    "2026-01-06": {
+      "calls": 23,
+      "cost_usd": 0.155662,
+      "input_tokens": 92264,
+      "output_tokens": 2877
+    },
+    "2026-01-07": {
+      "calls": 29,
+      "cost_usd": 0.190621,
+      "input_tokens": 112968,
+      "output_tokens": 3528
+    },
+    "2026-01-08": {
+      "calls": 18,
+      "cost_usd": 0.113192,
+      "input_tokens": 66809,
+      "output_tokens": 2163
+    },
+    "2026-01-10": {
+      "calls": 5,
+      "cost_usd": 0.025639,
+      "input_tokens": 14621,
+      "output_tokens": 618
+    },
+    "2026-01-11": {
+      "calls": 1,
+      "cost_usd": 0.005119,
+      "input_tokens": 2925,
+      "output_tokens": 122
+    },
+    "2026-01-12": {
+      "calls": 1,
+      "cost_usd": 0.009083,
+      "input_tokens": 3255,
+      "output_tokens": 700
+    },
+    "2026-01-15": {
+      "calls": 5,
+      "cost_usd": 0.025639,
+      "input_tokens": 14621,
+      "output_tokens": 618
+    },
+    "2026-01-16": {
+      "calls": 1,
+      "cost_usd": 0.005119,
+      "input_tokens": 2925,
+      "output_tokens": 122
+    },
+    "2026-01-19": {
+      "calls": 4,
+      "cost_usd": 0.034725,
+      "input_tokens": 18846,
+      "output_tokens": 1076
+    },
+    "2026-01-20": {
+      "calls": 9,
+      "cost_usd": 0.058931,
+      "input_tokens": 34784,
+      "output_tokens": 1126
+    },
+    "2026-01-21": {
+      "calls": 5,
+      "cost_usd": 0.029149,
+      "input_tokens": 16964,
+      "output_tokens": 617
+    },
+    "2026-01-26": {
+      "calls": 12,
+      "cost_usd": 0.064846,
+      "input_tokens": 35876,
+      "output_tokens": 1839
+    },
+    "2026-02-02": {
+      "calls": 1,
+      "cost_usd": 0.007855,
+      "input_tokens": 2437,
+      "output_tokens": 700
+    }
+  },
+  "by_day_agent": [
+    {
+      "agent_id": "lead",
+      "calls": 36,
+      "cost_usd": 0.171682,
+      "day": "2026-01-05",
+      "input_tokens": 103692,
+      "output_tokens": 2691
+    },
+    {
+      "agent_id": "prospect_engagement",
+      "calls": 20,
+      "cost_usd": 0.106741,
+      "day": "2026-01-05",
+      "input_tokens": 58562,
+      "output_tokens": 3149
+    },
+    {
+      "agent_id": "research",
+      "calls": 36,
+      "cost_usd": 0.188545,
+      "day": "2026-01-05",
+      "input_tokens": 104652,
+      "output_tokens": 5262
+    },
+    {
+      "agent_id": "prospect_engagement",
+      "calls": 23,
+      "cost_usd": 0.155662,
+      "day": "2026-01-06",
+      "input_tokens": 92264,
+      "output_tokens": 2877
+    },
+    {
+      "agent_id": "lead",
+      "calls": 5,
+      "cost_usd": 0.02555,
+      "day": "2026-01-07",
+      "input_tokens": 15561,
+      "output_tokens": 368
+    },
+    {
+      "agent_id": "pilot_delivery",
+      "calls": 10,
+      "cost_usd": 0.053231,
+      "day": "2026-01-07",
+      "input_tokens": 29159,
+      "output_tokens": 1582
+    },
+    {
+      "agent_id": "prospect_engagement",
+      "calls": 14,
+      "cost_usd": 0.11184,
+      "day": "2026-01-07",
+      "input_tokens": 68248,
+      "output_tokens": 1578
+    },
+    {
+      "agent_id": "lead",
+      "calls": 4,
+      "cost_usd": 0.021105,
+      "day": "2026-01-08",
+      "input_tokens": 12878,
+      "output_tokens": 298
+    },
+    {
+      "agent_id": "pilot_delivery",
+      "calls": 8,
+      "cost_usd": 0.042585,
+      "day": "2026-01-08",
+      "input_tokens": 23334,
+      "output_tokens": 1264
+    },
+    {
+      "agent_id": "prospect_engagement",
+      "calls": 6,
+      "cost_usd": 0.049502,
+      "day": "2026-01-08",
+      "input_tokens": 30597,
+      "output_tokens": 601
+    },
+    {
+      "agent_id": "prospect_engagement",
+      "calls": 5,
+      "cost_usd": 0.025639,
+      "day": "2026-01-10",
+      "input_tokens": 14621,
+      "output_tokens": 618
+    },
+    {
+      "agent_id": "prospect_engagement",
+      "calls": 1,
+      "cost_usd": 0.005119,
+      "day": "2026-01-11",
+      "input_tokens": 2925,
+      "output_tokens": 122
+    },
+    {
+      "agent_id": "lead",
+      "calls": 1,
+      "cost_usd": 0.009083,
+      "day": "2026-01-12",
+      "input_tokens": 3255,
+      "output_tokens": 700
+    },
+    {
+      "agent_id": "prospect_engagement",
+      "calls": 5,
+      "cost_usd": 0.025639,
+      "day": "2026-01-15",
+      "input_tokens": 14621,
+      "output_tokens": 618
+    },
+    {
+      "agent_id": "prospect_engagement",
+      "calls": 1,
+      "cost_usd": 0.005119,
+      "day": "2026-01-16",
+      "input_tokens": 2925,
+      "output_tokens": 122
+    },
+    {
+      "agent_id": "lead",
+      "calls": 1,
+      "cost_usd": 0.009217,
+      "day": "2026-01-19",
+      "input_tokens": 3345,
+      "output_tokens": 700
+    },
+    {
+      "agent_id": "prospect_engagement",
+      "calls": 3,
+      "cost_usd": 0.025508,
+      "day": "2026-01-19",
+      "input_tokens": 15501,
+      "output_tokens": 376
+    },
+    {
+      "agent_id": "lead",
+      "calls": 1,
+      "cost_usd": 0.00606,
+      "day": "2026-01-20",
+      "input_tokens": 3744,
+      "output_tokens": 74
+    },
+    {
+      "agent_id": "pilot_delivery",
+      "calls": 2,
+      "cost_usd": 0.010603,
+      "day": "2026-01-20",
+      "input_tokens": 5801,
+      "output_tokens": 317
+    },
+    {
+      "agent_id": "prospect_engagement",
+      "calls": 6,
+      "cost_usd": 0.042268,
+      "day": "2026-01-20",
+      "input_tokens": 25239,
+      "output_tokens": 735
+    },
+    {
+      "agent_id": "lead",
+      "calls": 1,
+      "cost_usd": 0.006182,
+      "day": "2026-01-21",
+      "input_tokens": 3825,
+      "output_tokens": 74
+    },
+    {
+      "agent_id": "pilot_delivery",
+      "calls": 2,
+      "cost_usd": 0.01059,
+      "day": "2026-01-21",
+      "input_tokens": 5784,
+      "output_tokens": 319
+    },
+    {
+      "agent_id": "prospect_engagement",
+      "calls": 2,
+      "cost_usd": 0.012377,
+      "day": "2026-01-21",
+      "input_tokens": 7355,
+      "output_tokens": 224
+    },
+    {
+      "agent_id": "lead",
+      "calls": 1,
+      "cost_usd": 0.009976,
+      "day": "2026-01-26",
+      "input_tokens": 3851,
+      "output_tokens": 700
+    },
+    {
+      "agent_id": "pilot_delivery",
+      "calls": 11,
+      "cost_usd": 0.05487,
+      "day": "2026-01-26",
+      "input_tokens": 32025,
+      "output_tokens": 1139
+    },
+    {
+      "agent_id": "lead",
+      "calls": 1,
+      "cost_usd": 0.007855,
+      "day": "2026-02-02",
+      "input_tokens": 2437,
+      "output_tokens": 700
+    }
+  ],
+  "label": "phase5-four-week-simulation",
+  "total_cost_usd": 1.192548
+}

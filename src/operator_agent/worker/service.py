@@ -882,15 +882,30 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                         ),
                     )
                 if opp_row:
-                    self._update_opportunity(
-                        conn, opp_row["opportunity_id"], stage="opted_out", outcome="opted_out",
-                        handoff_reason="explicit_opt_out", next_follow_up_at=None,
-                        fields={"opt_out_event_id": event.event_id},
-                    )
-                    self._queue_pipeline_update_action(
-                        conn, opp_row, "opted_out", outcome="opted_out", reason="explicit_opt_out",
-                        source_op=f"optout:{event.event_id}", now_iso=now_iso,
-                    )
+                    other_active_contact = conn.execute(
+                        "SELECT 1 FROM contacts WHERE prospect_id=? AND contact_id<>? "
+                        "AND consent NOT IN ('opted_out','forgotten') LIMIT 1",
+                        (prospect_id, event.contact_id),
+                    ).fetchone()
+                    if other_active_contact is None or opp_row["contact_id"] == event.contact_id:
+                        self._update_opportunity(
+                            conn, opp_row["opportunity_id"], stage="opted_out", outcome="opted_out",
+                            handoff_reason="explicit_opt_out", next_follow_up_at=None,
+                            fields={"opt_out_event_id": event.event_id},
+                        )
+                        self._queue_pipeline_update_action(
+                            conn, opp_row, "opted_out", outcome="opted_out", reason="explicit_opt_out",
+                            source_op=f"optout:{event.event_id}", now_iso=now_iso,
+                        )
+                    else:
+                        fields = json.loads(opp_row["fields"] or "{}")
+                        fields["contact_opt_outs"] = sorted(
+                            set(fields.get("contact_opt_outs") or []) | {event.contact_id}
+                        )
+                        self._update_opportunity(
+                            conn, opp_row["opportunity_id"],
+                            fields=fields,
+                        )
                 if "fault_drop_suppression_write" in self.faults:
                     suppression_id = None
                 self._trace(
@@ -3863,27 +3878,198 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             "open_work_items": int(conn.execute("SELECT COUNT(*) AS c FROM work_items WHERE status IN ('queued','processing','deferred')").fetchone()["c"]),
         }
 
+    def record_forecast(
+        self,
+        *,
+        subject: str,
+        predicted: float,
+        assumptions: str = "",
+        plan_ref: str | None = None,
+    ) -> dict[str, Any]:
+        """Record a forecast/assumption row before the activity it predicts."""
+        forecast_id = self._id("fc")
+        now_iso = self._now_iso()
+        predicted_value = round(float(predicted), 6)
+        with self._write_tx() as conn:
+            conn.execute(
+                "INSERT INTO forecasts(forecast_id, subject, predicted, assumptions, plan_ref, created_at) "
+                "VALUES(?,?,?,?,?,?)",
+                (forecast_id, subject, predicted_value, assumptions, plan_ref, now_iso),
+            )
+            self._trace(
+                conn,
+                TraceKind.GOAL,
+                data={
+                    "event": "forecast_recorded",
+                    "forecast_id": forecast_id,
+                    "subject": subject,
+                    "predicted": predicted_value,
+                    "assumptions": assumptions,
+                    "plan_ref": plan_ref,
+                },
+            )
+        return {
+            "status": "applied",
+            "forecast_id": forecast_id,
+            "subject": subject,
+            "predicted": predicted_value,
+            "assumptions": assumptions,
+            "plan_ref": plan_ref,
+            "created_at": now_iso,
+        }
+
+    def evaluate_forecast(self, forecast_id: str, outcome: float) -> dict[str, Any]:
+        """Attach an observed outcome and signed error to a recorded forecast."""
+        actual = round(float(outcome), 6)
+        now_iso = self._now_iso()
+        with self._write_tx() as conn:
+            row = conn.execute(
+                "SELECT * FROM forecasts WHERE forecast_id=?", (forecast_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("unknown_forecast")
+            error = round(actual - float(row["predicted"]), 6)
+            conn.execute(
+                "UPDATE forecasts SET outcome=?, error=?, evaluated_at=? WHERE forecast_id=?",
+                (actual, error, now_iso, forecast_id),
+            )
+            self._trace(
+                conn,
+                TraceKind.GOAL,
+                data={
+                    "event": "forecast_evaluated",
+                    "forecast_id": forecast_id,
+                    "subject": row["subject"],
+                    "predicted": float(row["predicted"]),
+                    "outcome": actual,
+                    "error": error,
+                    "plan_ref": row["plan_ref"],
+                },
+            )
+        return {
+            "status": "applied",
+            "forecast_id": forecast_id,
+            "predicted": float(row["predicted"]),
+            "outcome": actual,
+            "error": error,
+            "evaluated_at": now_iso,
+        }
+
     def _report_data(self, conn) -> dict[str, Any]:
-        goal_row = conn.execute("SELECT * FROM goals WHERE active=1 ORDER BY created_at DESC LIMIT 1").fetchone()
+        goal_row = conn.execute(
+            "SELECT * FROM goals WHERE active=1 ORDER BY created_at DESC, rowid DESC LIMIT 1"
+        ).fetchone()
         qualified = self._count_qualified_calls(conn)
         total = int(conn.execute("SELECT COUNT(*) AS c FROM prospects").fetchone()["c"])
         forecasts = [
             dict(r)
-            for r in conn.execute("SELECT * FROM forecasts ORDER BY created_at DESC LIMIT 5").fetchall()
+            for r in conn.execute(
+                "SELECT * FROM forecasts ORDER BY created_at DESC, rowid DESC LIMIT 10"
+            ).fetchall()
         ]
-        spend = conn.execute("SELECT COALESCE(SUM(cost_usd),0) AS c FROM spend_ledger").fetchone()["c"]
+        evaluated = [row for row in forecasts if row.get("error") is not None]
+        forecast_errors = [
+            abs(float(row["error"])) for row in evaluated if row.get("error") is not None
+        ]
+        handoffs = {
+            row["handoff_reason"] or "unspecified": int(row["c"])
+            for row in conn.execute(
+                "SELECT handoff_reason, COUNT(*) AS c FROM opportunities "
+                "WHERE stage IN ('declined','handed_to_owner','opted_out') "
+                "GROUP BY handoff_reason"
+            ).fetchall()
+        }
+        stages = {
+            row["stage"]: int(row["c"])
+            for row in conn.execute(
+                "SELECT stage, COUNT(*) AS c FROM opportunities GROUP BY stage"
+            ).fetchall()
+        }
+        opt_outs = int(
+            conn.execute(
+                "SELECT COUNT(*) AS c FROM contact_suppressions WHERE active=1"
+            ).fetchone()["c"]
+        )
+        plans = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM plans ORDER BY created_at DESC, rowid DESC LIMIT 5"
+            ).fetchall()
+        ]
+        spend = float(
+            conn.execute(
+                "SELECT COALESCE(SUM(cost_usd),0) AS c FROM spend_ledger"
+            ).fetchone()["c"]
+        )
+        spend_by_agent_day = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT day, agent_id, ROUND(COALESCE(SUM(cost_usd),0), 6) AS cost_usd, "
+                "COALESCE(SUM(input_tokens),0) AS input_tokens, "
+                "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                "COUNT(*) AS calls FROM spend_ledger "
+                "GROUP BY day, agent_id ORDER BY day, agent_id"
+            ).fetchall()
+        ]
+        goal_payload: dict[str, Any] | None = None
+        progress_ratio: float | None = None
+        if goal_row is not None:
+            now = self._now()
+            start = parse_iso(goal_row["window_start"]) if goal_row["window_start"] else None
+            end = parse_iso(goal_row["window_end"]) if goal_row["window_end"] else None
+            target = float(goal_row["target"] or 0)
+            progress_ratio = round(qualified / target, 6) if target else None
+            goal_payload = {
+                "goal_id": goal_row["goal_id"],
+                "metric": goal_row["metric"],
+                "target": target,
+                "window_start": goal_row["window_start"],
+                "window_end": goal_row["window_end"],
+                "counting_rule": goal_row["counting_rule"],
+                "qualified_calls": qualified,
+                "progress_ratio": progress_ratio,
+                "days_elapsed": (
+                    round((now - start).total_seconds() / 86400.0, 3)
+                    if start is not None
+                    else None
+                ),
+                "days_remaining": (
+                    round((end - now).total_seconds() / 86400.0, 3)
+                    if end is not None
+                    else None
+                ),
+            }
+        forecast_summary = {
+            "count": len(forecasts),
+            "evaluated_count": len(evaluated),
+            "mean_absolute_error": (
+                round(sum(forecast_errors) / len(forecast_errors), 6)
+                if forecast_errors
+                else None
+            ),
+            "latest": forecasts[0] if forecasts else None,
+        }
         return {
             "goal_metric": goal_row["metric"] if goal_row else None,
             "goal_target": goal_row["target"] if goal_row else None,
+            "goal": goal_payload,
             "qualified_calls": qualified,
             "total_prospects": total,
+            "stages": stages,
+            "handoffs_by_reason": handoffs,
+            "opt_out_count": opt_outs,
             "summary": (
                 f"{qualified} qualified call(s) booked against target "
                 f"{goal_row['target'] if goal_row else 0} across {total} prospects; "
-                f"model spend ${float(spend):.4f}."
+                f"{len(evaluated)} forecast(s) evaluated; "
+                f"model spend ${spend:.4f}."
             ),
             "forecasts": forecasts,
-            "spend_usd": float(spend),
+            "forecast_summary": forecast_summary,
+            "plans": plans,
+            "latest_plan": plans[0] if plans else None,
+            "spend_usd": spend,
+            "spend_by_agent_day": spend_by_agent_day,
         }
 
     # ------------------------------------------------------------------ proposal commit

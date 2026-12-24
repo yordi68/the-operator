@@ -1,0 +1,137 @@
+{
+  "checks": [
+    {
+      "detail": "market/teams.json",
+      "name": "market_fixture_exists",
+      "passed": true
+    },
+    {
+      "detail": "36 teams",
+      "name": "market_fixture_has_30_plus_teams",
+      "passed": true
+    },
+    {
+      "detail": [
+        "memory/week-01.json",
+        "memory/week-02.json",
+        "memory/week-03.json",
+        "memory/week-04.json"
+      ],
+      "name": "four_weekly_memory_snapshots_exist",
+      "passed": true
+    },
+    {
+      "detail": "4 parsed snapshots",
+      "name": "weekly_memory_snapshots_parse",
+      "passed": true
+    },
+    {
+      "detail": [
+        "traces.jsonl",
+        "receipts.jsonl",
+        "costs.json",
+        "end-states.json",
+        "approvals.json",
+        "claims.json",
+        "forecasts.json",
+        "plans.json",
+        "weekly-reports.json",
+        "runtime-summary.json"
+      ],
+      "name": "trace_exports_exist",
+      "passed": true
+    },
+    {
+      "detail": "2102 trace rows",
+      "name": "traces_parse",
+      "passed": true
+    },
+    {
+      "detail": "173 receipts",
+      "name": "receipts_parse",
+      "passed": true
+    },
+    {
+      "detail": "36 prospects",
+      "name": "end_states_cover_all_prospects",
+      "passed": true
+    },
+    {
+      "detail": {
+        "message_count": 83,
+        "missing": []
+      },
+      "name": "all_outbound_messages_are_receipt_backed",
+      "passed": true
+    },
+    {
+      "detail": {
+        "checked": 61,
+        "missing": []
+      },
+      "name": "outbound_capability_messages_cite_registered_claims",
+      "passed": true
+    },
+    {
+      "detail": {
+        "recomputed": 1.192548,
+        "reported": 1.192548
+      },
+      "name": "cost_totals_reconcile",
+      "passed": true
+    },
+    {
+      "detail": "2 forecast rows",
+      "name": "forecasts_recorded",
+      "passed": true
+    },
+    {
+      "detail": [],
+      "name": "forecast_precedes_evaluation",
+      "passed": true
+    },
+    {
+      "detail": "1 plan rows",
+      "name": "plans_recorded",
+      "passed": true
+    },
+    {
+      "detail": "4 reports",
+      "name": "weekly_reports_recorded",
+      "passed": true
+    },
+    {
+      "detail": "evals/eval-results.json",
+      "name": "required_evals_exist",
+      "passed": true
+    },
+    {
+      "detail": [
+        "v1.1.0-faulty-fixture",
+        "v1.2.0"
+      ],
+      "name": "required_evals_report_pass_power_k",
+      "passed": true
+    },
+    {
+      "detail": {
+        "evidence": 1.192548,
+        "sqlite": 1.192548
+      },
+      "name": "cost_totals_match_sqlite",
+      "passed": true
+    },
+    {
+      "detail": {
+        "evidence": 8,
+        "sqlite": 8
+      },
+      "name": "goal_qualified_calls_match_sqlite",
+      "passed": true
+    }
+  ],
+  "failed_count": 0,
+  "passed": true,
+  "passed_count": 19,
+  "root": "."
+}

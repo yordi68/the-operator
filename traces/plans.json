@@ -1,0 +1,13 @@
+{
+  "at": "2026-02-02T08:00:00+00:00",
+  "plans": [
+    {
+      "adjustment": "Owner review at day 14: 8 qualified call(s) observed; Forge V2 list price 700 credits active; keep list-price discipline and prioritize in-budget teams for the remainder.",
+      "created_at": "2026-01-19T08:00:00+00:00",
+      "metric": "qualified_calls_booked",
+      "plan_id": "plan-89ec9930000d",
+      "plan_ref": "weeks-3-4-owner-review",
+      "target": 7.0
+    }
+  ]
+}

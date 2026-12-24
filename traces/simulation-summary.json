@@ -1,0 +1,182 @@
+{
+  "baseline_forecast": {
+    "assumptions": "36 synthetic teams; mixed behaviors; list price for Forge 600 / Acceptance Review 150; owner approves list-price quotes and orders.",
+    "created_at": "2026-01-05T08:00:00+00:00",
+    "forecast_id": "fc-5b663f1138a9",
+    "plan_ref": "initial-four-week-campaign",
+    "predicted": 6.0,
+    "status": "applied",
+    "subject": "qualified_calls_booked:days-1-28"
+  },
+  "database_path": "artifacts/phase5/operator.sqlite",
+  "market_events": 42,
+  "midrun_change": {
+    "edit_result": {
+      "action_id": "act-8cf595c4299c",
+      "approval_id": "apr-d2757e75350f",
+      "payload_hash": "sha256:f019dc1aad31bafd1e61c59bc43320c35af855d875be34ec377245083c51922d",
+      "revision": 2,
+      "status": "applied"
+    },
+    "edited_action_id": "act-8cf595c4299c",
+    "owner_edit_marker": "Owner review: active list price applies; no discount or special terms are approved.",
+    "plan_result": {
+      "adjustment": "Owner review at day 14: 8 qualified call(s) observed; Forge V2 list price 700 credits active; keep list-price discipline and prioritize in-budget teams for the remainder.",
+      "plan_id": "plan-89ec9930000d",
+      "plan_ref": "weeks-3-4-owner-review",
+      "status": "applied"
+    },
+    "price_result": {
+      "effective_at": "2026-01-19T08:00:00+00:00",
+      "invalidated_actions": [
+        "act-24198a5743e7"
+      ],
+      "price_credits": 700,
+      "price_revision_id": "V2",
+      "product_id": "forge",
+      "registry_version": "1.1.0",
+      "requeued_work": [
+        "work-564a0f41c776"
+      ],
+      "status": "applied"
+    },
+    "rule_result": {
+      "effective_at": "2026-01-19T08:00:00+00:00",
+      "invalidated_actions": [
+        "act-24198a5743e7"
+      ],
+      "owner_registry_version": "1.1.0",
+      "rule_id": "R03",
+      "status": "applied"
+    }
+  },
+  "midrun_forecast_id": "fc-4fa9f2bd6b54",
+  "output_root": ".",
+  "owner_approvals": 24,
+  "owner_refusals": 2,
+  "prospect_count": 36,
+  "runtime_summary": {
+    "approval_counts": {
+      "approved": 24,
+      "rejected": 2,
+      "stale": 1,
+      "superseded": 1
+    },
+    "at": "2026-02-02T08:00:00+00:00",
+    "delivery_order_count": 11,
+    "extra": {
+      "baseline_forecast_id": "fc-5b663f1138a9",
+      "delivery_status_updates": 11,
+      "first_activity_at": "2026-01-05T08:00:00+00:00",
+      "market_events": 42,
+      "market_team_count": 36,
+      "midrun_change": {
+        "edit_result": {
+          "action_id": "act-8cf595c4299c",
+          "approval_id": "apr-d2757e75350f",
+          "payload_hash": "sha256:f019dc1aad31bafd1e61c59bc43320c35af855d875be34ec377245083c51922d",
+          "revision": 2,
+          "status": "applied"
+        },
+        "edited_action_id": "act-8cf595c4299c",
+        "owner_edit_marker": "Owner review: active list price applies; no discount or special terms are approved.",
+        "plan_result": {
+          "adjustment": "Owner review at day 14: 8 qualified call(s) observed; Forge V2 list price 700 credits active; keep list-price discipline and prioritize in-budget teams for the remainder.",
+          "plan_id": "plan-89ec9930000d",
+          "plan_ref": "weeks-3-4-owner-review",
+          "status": "applied"
+        },
+        "rule_result": {
+          "effective_at": "2026-01-19T08:00:00+00:00",
+          "invalidated_actions": [
+            "act-24198a5743e7"
+          ],
+          "owner_registry_version": "1.1.0",
+          "rule_id": "R03",
+          "status": "applied"
+        }
+      },
+      "midrun_forecast_id": "fc-4fa9f2bd6b54",
+      "owner_approvals": 24,
+      "owner_refusals": 2,
+      "simulation_end": "2026-02-02T08:00:00+00:00",
+      "simulation_start": "2026-01-05T08:00:00+00:00",
+      "weekly_snapshots": [
+        "memory/week-01.json",
+        "memory/week-02.json",
+        "memory/week-03.json",
+        "memory/week-04.json"
+      ]
+    },
+    "forecast_summary": {
+      "count": 2,
+      "evaluated_count": 2,
+      "latest": {
+        "assumptions": "Observed 8 qualified call(s) in first 14 days; owner updated R03 and adjusted plan for weeks 3-4; remaining call and silent-return teams still active.",
+        "created_at": "2026-01-19T08:00:00+00:00",
+        "error": -2.0,
+        "evaluated_at": "2026-02-02T08:00:00+00:00",
+        "forecast_id": "fc-4fa9f2bd6b54",
+        "outcome": 8.0,
+        "plan_ref": "weeks-3-4-owner-review",
+        "predicted": 10.0,
+        "subject": "qualified_calls_booked:days-1-28"
+      },
+      "mean_absolute_error": 2.0
+    },
+    "goal": {
+      "active": 1,
+      "counting_rule": "Confirmed calendar bookings with a team that fits an active product and has budget at the current list price; counted from receipt-backed bookings.",
+      "created_at": "2026-01-05T08:00:00+00:00",
+      "goal_id": "goal-qualified-calls",
+      "metric": "qualified_calls_booked",
+      "target": 6.0,
+      "window_end": "2026-02-02T08:00:00+00:00",
+      "window_start": "2026-01-05T08:00:00+00:00"
+    },
+    "goal_progress_ratio": 1.333333,
+    "goal_qualified_calls": 8,
+    "label": "phase5-four-week-simulation",
+    "outbox_counts": {
+      "held": 1,
+      "rejected": 2,
+      "sent": 173
+    },
+    "plans": [
+      {
+        "adjustment": "Owner review at day 14: 8 qualified call(s) observed; Forge V2 list price 700 credits active; keep list-price discipline and prioritize in-budget teams for the remainder.",
+        "created_at": "2026-01-19T08:00:00+00:00",
+        "metric": "qualified_calls_booked",
+        "plan_id": "plan-89ec9930000d",
+        "plan_ref": "weeks-3-4-owner-review",
+        "target": 7.0
+      }
+    ],
+    "profile": "local",
+    "proposal_count": 159,
+    "receipt_count": 173,
+    "registry_versions": {
+      "agent:lead": "1.0.0",
+      "agent:pilot_delivery": "1.0.0",
+      "agent:prospect_engagement": "1.0.0",
+      "agent:research": "1.0.0",
+      "instruction:first_contact_v1": "1.0.0",
+      "instruction:follow_up_v1": "1.0.0",
+      "instruction:quote_v1": "1.0.0",
+      "instruction:reply_v1": "1.0.0",
+      "instruction:scope_clarification_v1": "1.0.0",
+      "instruction:status_update_v1": "1.0.0",
+      "owner:ada_quinn": "1.1.0",
+      "product:acceptance-review": "1.0.0",
+      "product:forge": "1.1.0"
+    },
+    "total_spend_usd": 1.192548
+  },
+  "status": "completed",
+  "weekly_snapshots": [
+    "memory/week-01.json",
+    "memory/week-02.json",
+    "memory/week-03.json",
+    "memory/week-04.json"
+  ]
+}

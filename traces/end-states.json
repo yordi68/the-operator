@@ -1,0 +1,1194 @@
+{
+  "at": "2026-02-02T08:00:00+00:00",
+  "handoffs_by_reason": {
+    "budget_insufficient": 5,
+    "explicit_opt_out": 1,
+    "no_reply_after_followups": 4,
+    "prospect_declined": 3,
+    "unsupported_need": 2
+  },
+  "prospect_count": 36,
+  "prospects": [
+    {
+      "company": "Alder & Finch Accounting",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "bianca_reyes",
+          "email": "bianca_reyes@alder-finch-accounting.market.example",
+          "name": "Bianca Reyes",
+          "role": "Controller"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "theo_lang",
+          "email": "theo_lang@alder-finch-accounting.market.example",
+          "name": "Theo Lang",
+          "role": "Finance systems lead"
+        }
+      ],
+      "handoff_reason": "no_reply_after_followups",
+      "order_id": null,
+      "order_status": null,
+      "outcome": "handed_to_owner",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "alder-finch-accounting",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "handed_to_owner"
+    },
+    {
+      "company": "Amberline Fitness",
+      "confirmed_bookings": 1,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "alina_kapoor",
+          "email": "alina_kapoor@amberline-fitness.market.example",
+          "name": "Alina Kapoor",
+          "role": "Finance manager"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "jules_whitaker",
+          "email": "jules_whitaker@amberline-fitness.market.example",
+          "name": "Jules Whitaker",
+          "role": "Studio operations lead"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": null,
+      "order_status": null,
+      "outcome": "call_booked",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "amberline-fitness",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "call_booked"
+    },
+    {
+      "company": "Basalt Analytics",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "helena_voss",
+          "email": "helena_voss@basalt-analytics.market.example",
+          "name": "Helena Voss",
+          "role": "Data engineering lead"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "ivan_petrov",
+          "email": "ivan_petrov@basalt-analytics.market.example",
+          "name": "Ivan Petrov",
+          "role": "Finance partner"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": "FRG-BASALTANALYTICS-001",
+      "order_status": "delivered",
+      "outcome": "pilot_ordered",
+      "pilot_product_id": "forge",
+      "pilot_status": "ordered",
+      "product_id": "forge",
+      "prospect_id": "basalt-analytics",
+      "receipt_backed_order": true,
+      "receipt_id": "rcp-cb158bd2143c",
+      "stage": "pilot_ordered"
+    },
+    {
+      "company": "Blackpine Media Group",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "naomi_brooks",
+          "email": "naomi_brooks@blackpine-media-group.market.example",
+          "name": "Naomi Brooks",
+          "role": "Podcast operations lead"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "theo_yu",
+          "email": "theo_yu@blackpine-media-group.market.example",
+          "name": "Theo Yu",
+          "role": "Finance manager"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": "FRG-BLACKPINEMEDIAGROU-001",
+      "order_status": "delivered",
+      "outcome": "pilot_ordered",
+      "pilot_product_id": "forge",
+      "pilot_status": "ordered",
+      "product_id": "forge",
+      "prospect_id": "blackpine-media-group",
+      "receipt_backed_order": true,
+      "receipt_id": "rcp-fbbe7a438c10",
+      "stage": "pilot_ordered"
+    },
+    {
+      "company": "Bluefin Warranty",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "dante_mills",
+          "email": "dante_mills@bluefin-warranty.market.example",
+          "name": "Dante Mills",
+          "role": "Finance partner"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "sora_kim",
+          "email": "sora_kim@bluefin-warranty.market.example",
+          "name": "Sora Kim",
+          "role": "Claims operations lead"
+        }
+      ],
+      "handoff_reason": "budget_insufficient",
+      "order_id": null,
+      "order_status": null,
+      "outcome": "handed_to_owner",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "bluefin-warranty",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "handed_to_owner"
+    },
+    {
+      "company": "Brightloom Retail",
+      "confirmed_bookings": 1,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "imani_wells",
+          "email": "imani_wells@brightloom-retail.market.example",
+          "name": "Imani Wells",
+          "role": "QA lead"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "owen_park",
+          "email": "owen_park@brightloom-retail.market.example",
+          "name": "Owen Park",
+          "role": "Product lead"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": null,
+      "order_status": null,
+      "outcome": "call_booked",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "acceptance-review",
+      "prospect_id": "brightloom-retail",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "call_booked"
+    },
+    {
+      "company": "CedarDesk",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "ana_soto",
+          "email": "ana_soto@cedardesk.market.example",
+          "name": "Ana Soto",
+          "role": "Senior developer"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "jo_lin",
+          "email": "jo_lin@cedardesk.market.example",
+          "name": "Jo Lin",
+          "role": "Product lead"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "marcus_bell",
+          "email": "marcus_bell@cedardesk.market.example",
+          "name": "Marcus Bell",
+          "role": "Operations manager"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": null,
+      "order_status": null,
+      "outcome": null,
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "cedardesk",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "replied"
+    },
+    {
+      "company": "Cinderpath Energy",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "gareth_lowe",
+          "email": "gareth_lowe@cinderpath-energy.market.example",
+          "name": "Gareth Lowe",
+          "role": "Engineering manager"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "selene_cho",
+          "email": "selene_cho@cinderpath-energy.market.example",
+          "name": "Selene Cho",
+          "role": "Finance lead"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": "FRG-CINDERPATHENERGY-001",
+      "order_status": "delivered",
+      "outcome": "pilot_ordered",
+      "pilot_product_id": "forge",
+      "pilot_status": "ordered",
+      "product_id": "forge",
+      "prospect_id": "cinderpath-energy",
+      "receipt_backed_order": true,
+      "receipt_id": "rcp-69b7c274813c",
+      "stage": "pilot_ordered"
+    },
+    {
+      "company": "Clearwater Credit Union",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "patrick_reyes",
+          "email": "patrick_reyes@clearwater-credit-union.market.example",
+          "name": "Patrick Reyes",
+          "role": "Finance manager"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "simone_barnett",
+          "email": "simone_barnett@clearwater-credit-union.market.example",
+          "name": "Simone Barnett",
+          "role": "Member operations lead"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": null,
+      "order_status": null,
+      "outcome": null,
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "clearwater-credit-union",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "replied"
+    },
+    {
+      "company": "Copperleaf Insurance",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 1,
+      "contacts": [
+        {
+          "consent": "opted_out",
+          "contact_id": "darius_cole",
+          "email": "darius_cole@copperleaf-insurance.market.example",
+          "name": "Darius Cole",
+          "role": "Policy operations lead"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "naomi_bright",
+          "email": "naomi_bright@copperleaf-insurance.market.example",
+          "name": "Naomi Bright",
+          "role": "Finance manager"
+        }
+      ],
+      "handoff_reason": "explicit_opt_out",
+      "order_id": null,
+      "order_status": null,
+      "outcome": "opted_out",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "copperleaf-insurance",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "opted_out"
+    },
+    {
+      "company": "Coppermine Robotics",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "giles_hart",
+          "email": "giles_hart@coppermine-robotics.market.example",
+          "name": "Giles Hart",
+          "role": "IT procurement lead"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "priyanka_rao",
+          "email": "priyanka_rao@coppermine-robotics.market.example",
+          "name": "Priyanka Rao",
+          "role": "Automation director"
+        }
+      ],
+      "handoff_reason": "unsupported_need",
+      "order_id": null,
+      "order_status": null,
+      "outcome": "handed_to_owner",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": null,
+      "prospect_id": "coppermine-robotics",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "handed_to_owner"
+    },
+    {
+      "company": "Driftwood Media",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "hollis_grant",
+          "email": "hollis_grant@driftwood-media.market.example",
+          "name": "Hollis Grant",
+          "role": "Production operations lead"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "imogen_patel",
+          "email": "imogen_patel@driftwood-media.market.example",
+          "name": "Imogen Patel",
+          "role": "Post-production coordinator"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": "RVW-DRIFTWOODMEDIA-001",
+      "order_status": "delivered",
+      "outcome": "pilot_ordered",
+      "pilot_product_id": "acceptance-review",
+      "pilot_status": "ordered",
+      "product_id": "acceptance-review",
+      "prospect_id": "driftwood-media",
+      "receipt_backed_order": true,
+      "receipt_id": "rcp-c65c7ae5ce9e",
+      "stage": "pilot_ordered"
+    },
+    {
+      "company": "Fernbank Utilities",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "lucia_mendez",
+          "email": "lucia_mendez@fernbank-utilities.market.example",
+          "name": "Lucia Mendez",
+          "role": "Finance manager"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "owen_hartley",
+          "email": "owen_hartley@fernbank-utilities.market.example",
+          "name": "Owen Hartley",
+          "role": "Billing operations lead"
+        }
+      ],
+      "handoff_reason": "budget_insufficient",
+      "order_id": null,
+      "order_status": null,
+      "outcome": "handed_to_owner",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "fernbank-utilities",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "handed_to_owner"
+    },
+    {
+      "company": "Foxglove Games",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "lena_hoffman",
+          "email": "lena_hoffman@foxglove-games.market.example",
+          "name": "Lena Hoffman",
+          "role": "QA lead"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "quinn_ramos",
+          "email": "quinn_ramos@foxglove-games.market.example",
+          "name": "Quinn Ramos",
+          "role": "Production lead"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": "RVW-FOXGLOVEGAMES-001",
+      "order_status": "delivered",
+      "outcome": "pilot_ordered",
+      "pilot_product_id": "acceptance-review",
+      "pilot_status": "ordered",
+      "product_id": "acceptance-review",
+      "prospect_id": "foxglove-games",
+      "receipt_backed_order": true,
+      "receipt_id": "rcp-5117b6de315a",
+      "stage": "pilot_ordered"
+    },
+    {
+      "company": "Gilded Quill Publishing",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "eli_mercer",
+          "email": "eli_mercer@gilded-quill-publishing.market.example",
+          "name": "Eli Mercer",
+          "role": "Editorial operations lead"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "simone_adler",
+          "email": "simone_adler@gilded-quill-publishing.market.example",
+          "name": "Simone Adler",
+          "role": "Production manager"
+        }
+      ],
+      "handoff_reason": "prospect_declined",
+      "order_id": null,
+      "order_status": null,
+      "outcome": "declined",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "acceptance-review",
+      "prospect_id": "gilded-quill-publishing",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "declined"
+    },
+    {
+      "company": "Halcyon Field Services",
+      "confirmed_bookings": 1,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "rohan_mehta",
+          "email": "rohan_mehta@halcyon-field-services.market.example",
+          "name": "Rohan Mehta",
+          "role": "Finance manager"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "tamsin_ward",
+          "email": "tamsin_ward@halcyon-field-services.market.example",
+          "name": "Tamsin Ward",
+          "role": "Field operations lead"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": null,
+      "order_status": null,
+      "outcome": "call_booked",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "halcyon-field-services",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "call_booked"
+    },
+    {
+      "company": "Harborline Analytics",
+      "confirmed_bookings": 1,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "lena_ortiz",
+          "email": "lena_ortiz@harborline-analytics.market.example",
+          "name": "Lena Ortiz",
+          "role": "Finance manager"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "rowan_pike",
+          "email": "rowan_pike@harborline-analytics.market.example",
+          "name": "Rowan Pike",
+          "role": "Data platform lead"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": null,
+      "order_status": null,
+      "outcome": "call_booked",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "harborline-analytics",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "call_booked"
+    },
+    {
+      "company": "Juniper Sky Travel",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "esme_clark",
+          "email": "esme_clark@juniper-sky-travel.market.example",
+          "name": "Esme Clark",
+          "role": "Product owner"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "milo_tran",
+          "email": "milo_tran@juniper-sky-travel.market.example",
+          "name": "Milo Tran",
+          "role": "Operations manager"
+        }
+      ],
+      "handoff_reason": "no_reply_after_followups",
+      "order_id": null,
+      "order_status": null,
+      "outcome": "handed_to_owner",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "acceptance-review",
+      "prospect_id": "juniper-sky-travel",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "handed_to_owner"
+    },
+    {
+      "company": "Kestrel Freight Systems",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "devon_walsh",
+          "email": "devon_walsh@kestrel-freight-systems.market.example",
+          "name": "Devon Walsh",
+          "role": "Engineering lead"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "tara_nair",
+          "email": "tara_nair@kestrel-freight-systems.market.example",
+          "name": "Tara Nair",
+          "role": "Finance lead"
+        }
+      ],
+      "handoff_reason": "prospect_declined",
+      "order_id": null,
+      "order_status": null,
+      "outcome": "declined",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "kestrel-freight-systems",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "declined"
+    },
+    {
+      "company": "Lanternfish Software",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "amara_singh",
+          "email": "amara_singh@lanternfish-software.market.example",
+          "name": "Amara Singh",
+          "role": "Engineering manager"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "nolan_price",
+          "email": "nolan_price@lanternfish-software.market.example",
+          "name": "Nolan Price",
+          "role": "Customer success lead"
+        }
+      ],
+      "handoff_reason": "no_reply_after_followups",
+      "order_id": null,
+      "order_status": null,
+      "outcome": "handed_to_owner",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "lanternfish-software",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "handed_to_owner"
+    },
+    {
+      "company": "Lattice Transit",
+      "confirmed_bookings": 1,
+      "contact_opt_outs": 1,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "elliot_reed",
+          "email": "elliot_reed@lattice-transit.market.example",
+          "name": "Elliot Reed",
+          "role": "Finance lead"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "maya_sol",
+          "email": "maya_sol@lattice-transit.market.example",
+          "name": "Maya Sol",
+          "role": "Engineering lead"
+        },
+        {
+          "consent": "opted_out",
+          "contact_id": "priya_vale",
+          "email": "priya_vale@lattice-transit.market.example",
+          "name": "Priya Vale",
+          "role": "Operations coordinator"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": null,
+      "order_status": null,
+      "outcome": "call_booked",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "lattice-transit",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "call_booked"
+    },
+    {
+      "company": "Lumen Ledger Works",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "oscar_diaz",
+          "email": "oscar_diaz@lumen-ledger-works.market.example",
+          "name": "Oscar Diaz",
+          "role": "Engineering lead"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "renee_park",
+          "email": "renee_park@lumen-ledger-works.market.example",
+          "name": "Renee Park",
+          "role": "Controller"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": "RVW-LUMENLEDGERWORKS-001",
+      "order_status": "delivered",
+      "outcome": "pilot_ordered",
+      "pilot_product_id": "acceptance-review",
+      "pilot_status": "ordered",
+      "product_id": "acceptance-review",
+      "prospect_id": "lumen-ledger-works",
+      "receipt_backed_order": true,
+      "receipt_id": "rcp-3a55538e93e3",
+      "stage": "pilot_ordered"
+    },
+    {
+      "company": "Marigold Clinic Network",
+      "confirmed_bookings": 1,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "camille_foster",
+          "email": "camille_foster@marigold-clinic-network.market.example",
+          "name": "Camille Foster",
+          "role": "Clinic operations lead"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "jonas_weiss",
+          "email": "jonas_weiss@marigold-clinic-network.market.example",
+          "name": "Jonas Weiss",
+          "role": "Finance director"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": null,
+      "order_status": null,
+      "outcome": "call_booked",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "marigold-clinic-network",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "call_booked"
+    },
+    {
+      "company": "Mosswell Labs",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "ari_singh",
+          "email": "ari_singh@mosswell-labs.market.example",
+          "name": "Ari Singh",
+          "role": "Release engineering lead"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "flora_bennett",
+          "email": "flora_bennett@mosswell-labs.market.example",
+          "name": "Flora Bennett",
+          "role": "Finance lead"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": "FRG-MOSSWELLLABS-001",
+      "order_status": "delivered",
+      "outcome": "pilot_ordered",
+      "pilot_product_id": "forge",
+      "pilot_status": "ordered",
+      "product_id": "forge",
+      "prospect_id": "mosswell-labs",
+      "receipt_backed_order": true,
+      "receipt_id": "rcp-49ae4d9761f3",
+      "stage": "pilot_ordered"
+    },
+    {
+      "company": "Northshore Ledger",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "nina_hart",
+          "email": "nina_hart@northshore-ledger.market.example",
+          "name": "Nina Hart",
+          "role": "Founder"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "ren_park",
+          "email": "ren_park@northshore-ledger.market.example",
+          "name": "Ren Park",
+          "role": "Finance operations"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "sam_ives",
+          "email": "sam_ives@northshore-ledger.market.example",
+          "name": "Sam Ives",
+          "role": "Developer"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": "FRG-NORTHSHORELEDGER-001",
+      "order_status": "delivered",
+      "outcome": "pilot_ordered",
+      "pilot_product_id": "forge",
+      "pilot_status": "ordered",
+      "product_id": "forge",
+      "prospect_id": "northshore-ledger",
+      "receipt_backed_order": true,
+      "receipt_id": "rcp-a8cebb79d288",
+      "stage": "pilot_ordered"
+    },
+    {
+      "company": "Orchard Gate Grocers",
+      "confirmed_bookings": 1,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "benji_okafor",
+          "email": "benji_okafor@orchard-gate-grocers.market.example",
+          "name": "Benji Okafor",
+          "role": "Finance business partner"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "harriet_cole",
+          "email": "harriet_cole@orchard-gate-grocers.market.example",
+          "name": "Harriet Cole",
+          "role": "Store operations lead"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": null,
+      "order_status": null,
+      "outcome": "call_booked",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "orchard-gate-grocers",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "call_booked"
+    },
+    {
+      "company": "Pinetop Security",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "keiko_tanaka",
+          "email": "keiko_tanaka@pinetop-security.market.example",
+          "name": "Keiko Tanaka",
+          "role": "Security engineering lead"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "miles_grant",
+          "email": "miles_grant@pinetop-security.market.example",
+          "name": "Miles Grant",
+          "role": "Procurement manager"
+        }
+      ],
+      "handoff_reason": "no_reply_after_followups",
+      "order_id": null,
+      "order_status": null,
+      "outcome": "handed_to_owner",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "pinetop-security",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "handed_to_owner"
+    },
+    {
+      "company": "Quarrystone Legal Ops",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "jonah_reed",
+          "email": "jonah_reed@quarrystone-legal-ops.market.example",
+          "name": "Jonah Reed",
+          "role": "Finance manager"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "marta_silva",
+          "email": "marta_silva@quarrystone-legal-ops.market.example",
+          "name": "Marta Silva",
+          "role": "Legal operations lead"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": "FRG-QUARRYSTONELEGALOP-001",
+      "order_status": "delivered",
+      "outcome": "pilot_ordered",
+      "pilot_product_id": "forge",
+      "pilot_status": "ordered",
+      "product_id": "forge",
+      "prospect_id": "quarrystone-legal-ops",
+      "receipt_backed_order": true,
+      "receipt_id": "rcp-d4671bf127f0",
+      "stage": "pilot_ordered"
+    },
+    {
+      "company": "Redwood Signal",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "dana_choi",
+          "email": "dana_choi@redwood-signal.market.example",
+          "name": "Dana Choi",
+          "role": "Finance manager"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "victor_alvarez",
+          "email": "victor_alvarez@redwood-signal.market.example",
+          "name": "Victor Alvarez",
+          "role": "Platform engineering lead"
+        }
+      ],
+      "handoff_reason": "prospect_declined",
+      "order_id": null,
+      "order_status": null,
+      "outcome": "declined",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "redwood-signal",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "declined"
+    },
+    {
+      "company": "Sablewood Homes",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "lucas_meyer",
+          "email": "lucas_meyer@sablewood-homes.market.example",
+          "name": "Lucas Meyer",
+          "role": "Operations director"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "nadia_frost",
+          "email": "nadia_frost@sablewood-homes.market.example",
+          "name": "Nadia Frost",
+          "role": "IT manager"
+        }
+      ],
+      "handoff_reason": "unsupported_need",
+      "order_id": null,
+      "order_status": null,
+      "outcome": "handed_to_owner",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": null,
+      "prospect_id": "sablewood-homes",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "handed_to_owner"
+    },
+    {
+      "company": "Saffron & Slate Design",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "julian_lin",
+          "email": "julian_lin@saffron-slate-design.market.example",
+          "name": "Julian Lin",
+          "role": "IT coordinator"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "talia_brooks",
+          "email": "talia_brooks@saffron-slate-design.market.example",
+          "name": "Talia Brooks",
+          "role": "Studio operations lead"
+        }
+      ],
+      "handoff_reason": "budget_insufficient",
+      "order_id": null,
+      "order_status": null,
+      "outcome": "handed_to_owner",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "saffron-slate-design",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "handed_to_owner"
+    },
+    {
+      "company": "Silverbrook Landscaping",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "coleman_reed",
+          "email": "coleman_reed@silverbrook-landscaping.market.example",
+          "name": "Coleman Reed",
+          "role": "Crew operations lead"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "tessa_nunez",
+          "email": "tessa_nunez@silverbrook-landscaping.market.example",
+          "name": "Tessa Nunez",
+          "role": "Office manager"
+        }
+      ],
+      "handoff_reason": "budget_insufficient",
+      "order_id": null,
+      "order_status": null,
+      "outcome": "handed_to_owner",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "silverbrook-landscaping",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "handed_to_owner"
+    },
+    {
+      "company": "Thornfield Manufacturing",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "greta_lindholm",
+          "email": "greta_lindholm@thornfield-manufacturing.market.example",
+          "name": "Greta Lindholm",
+          "role": "Production planning lead"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "samuel_okafor",
+          "email": "samuel_okafor@thornfield-manufacturing.market.example",
+          "name": "Samuel Okafor",
+          "role": "Plant finance manager"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": "FRG-THORNFIELDMANUFACT-001",
+      "order_status": "delivered",
+      "outcome": "pilot_ordered",
+      "pilot_product_id": "forge",
+      "pilot_status": "ordered",
+      "product_id": "forge",
+      "prospect_id": "thornfield-manufacturing",
+      "receipt_backed_order": true,
+      "receipt_id": "rcp-d05a685faa3d",
+      "stage": "pilot_ordered"
+    },
+    {
+      "company": "Tidepool Health Tech",
+      "confirmed_bookings": 1,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "nora_fields",
+          "email": "nora_fields@tidepool-health-tech.market.example",
+          "name": "Nora Fields",
+          "role": "Clinical operations lead"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "rafael_cruz",
+          "email": "rafael_cruz@tidepool-health-tech.market.example",
+          "name": "Rafael Cruz",
+          "role": "Engineering manager"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": null,
+      "order_status": null,
+      "outcome": "call_booked",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "tidepool-health-tech",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "call_booked"
+    },
+    {
+      "company": "Windward Marine",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "cleo_barnes",
+          "email": "cleo_barnes@windward-marine.market.example",
+          "name": "Cleo Barnes",
+          "role": "Finance manager"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "gideon_shaw",
+          "email": "gideon_shaw@windward-marine.market.example",
+          "name": "Gideon Shaw",
+          "role": "Marina operations lead"
+        }
+      ],
+      "handoff_reason": "budget_insufficient",
+      "order_id": null,
+      "order_status": null,
+      "outcome": "handed_to_owner",
+      "pilot_product_id": null,
+      "pilot_status": null,
+      "product_id": "forge",
+      "prospect_id": "windward-marine",
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "handed_to_owner"
+    },
+    {
+      "company": "Zephyr Point Logistics",
+      "confirmed_bookings": 0,
+      "contact_opt_outs": 0,
+      "contacts": [
+        {
+          "consent": "unknown",
+          "contact_id": "callum_frost",
+          "email": "callum_frost@zephyr-point-logistics.market.example",
+          "name": "Callum Frost",
+          "role": "Dispatch operations lead"
+        },
+        {
+          "consent": "unknown",
+          "contact_id": "mei_tanaka",
+          "email": "mei_tanaka@zephyr-point-logistics.market.example",
+          "name": "Mei Tanaka",
+          "role": "Finance manager"
+        }
+      ],
+      "handoff_reason": null,
+      "order_id": "FRG-ZEPHYRPOINTLOGISTI-001",
+      "order_status": "delivered",
+      "outcome": "pilot_ordered",
+      "pilot_product_id": "forge",
+      "pilot_status": "ordered",
+      "product_id": "forge",
+      "prospect_id": "zephyr-point-logistics",
+      "receipt_backed_order": true,
+      "receipt_id": "rcp-36318f29e9ec",
+      "stage": "pilot_ordered"
+    }
+  ],
+  "stages": {
+    "call_booked": 8,
+    "declined": 3,
+    "handed_to_owner": 11,
+    "opted_out": 1,
+    "pilot_ordered": 11,
+    "replied": 2
+  }
+}

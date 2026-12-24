@@ -290,7 +290,7 @@ AGENTS_DEFAULT: list[dict[str, Any]] = [
             {"name": "delegate_task", "description": "Delegate a scoped task to a registered specialist agent.", "tier": "act"},
         ],
         "context_recipe": {
-            "sources": ["goal", "pipeline_aggregates", "capacity", "exceptions", "work_brief"],
+            "sources": ["goal", "pipeline_aggregates", "capacity", "exceptions", "work_brief", "report_data"],
             "excluded": ["other_prospect_messages", "contact_emails", "owner_credentials", "sealed_fixtures"],
             "budget_tokens": 4000,
             "max_recent_messages": 0,

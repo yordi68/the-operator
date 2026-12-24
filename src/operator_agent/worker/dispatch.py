@@ -845,6 +845,8 @@ class DispatchMixin:
                     fields = json.loads(opp["fields"] or "{}")
                     stage = opp["stage"]
                     next_fu = opp["next_follow_up_at"]
+                    outcome_update = None
+                    handoff_update = None
                     if action_type == "first_contact":
                         fields["outreach_count"] = int(fields.get("outreach_count", 0)) + 1
                         fields["follow_up_count"] = int(fields.get("follow_up_count", 0))
@@ -862,6 +864,9 @@ class DispatchMixin:
                         if count >= self.settings.max_follow_ups:
                             next_fu = None
                             fields["cadence_exhausted"] = True
+                            stage = "handed_to_owner"
+                            outcome_update = "handed_to_owner"
+                            handoff_update = "no_reply_after_followups"
                         else:
                             next_fu = iso(self._now() + timedelta(hours=self.settings.follow_up_delay_hours))
                     elif action_type in {"reply", "quote"}:
@@ -878,9 +883,26 @@ class DispatchMixin:
                         next_fu = None
                     elif action_type == "status_update":
                         fields["last_status_update_receipt_id"] = receipt_id
-                    self._update_opportunity(
-                        conn, opp_id, stage=stage, next_follow_up_at=next_fu, fields=fields
-                    )
+                    update_cols: dict[str, Any] = {
+                        "stage": stage,
+                        "next_follow_up_at": next_fu,
+                        "fields": fields,
+                    }
+                    if outcome_update is not None:
+                        update_cols["outcome"] = outcome_update
+                    if handoff_update is not None:
+                        update_cols["handoff_reason"] = handoff_update
+                    self._update_opportunity(conn, opp_id, **update_cols)
+                    if handoff_update is not None:
+                        self._queue_pipeline_update_action(
+                            conn,
+                            opp,
+                            stage,
+                            outcome=outcome_update,
+                            reason=handoff_update,
+                            source_op=action["operation_id"],
+                            now_iso=now_iso,
+                        )
                 self._trace(
                     conn, TraceKind.RECEIPT, action_id=action_id, work_item_id=action["work_item_id"],
                     prospect_id=prospect_id,

@@ -47,6 +47,72 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Generate from fresh in-memory seeded defaults instead of a database",
     )
+
+    simulation = subcommands.add_parser(
+        "simulate",
+        help="Run the deterministic four-week local market simulation and export evidence",
+    )
+    simulation.add_argument("--output-root", type=Path, default=Path("."))
+    simulation.add_argument(
+        "--database", type=Path, default=Path("artifacts/phase5/operator.sqlite")
+    )
+    simulation.add_argument(
+        "--artifact-dir", type=Path, default=Path("artifacts/phase5")
+    )
+    simulation.add_argument("--market-path", type=Path, default=None)
+    simulation.add_argument("--baseline-forecast", type=float, default=6.0)
+    simulation.add_argument(
+        "--reset",
+        action="store_true",
+        help="Remove an existing simulation database/checkpoints before running",
+    )
+
+    verify = subcommands.add_parser(
+        "verify-evidence",
+        help="Verify and reconcile exported Phase 5 evidence to SQLite",
+    )
+    verify.add_argument("--root", type=Path, default=Path("."))
+    verify.add_argument(
+        "--database", type=Path, default=Path("artifacts/phase5/operator.sqlite")
+    )
+
+    release_docs = subcommands.add_parser(
+        "release-docs",
+        help="Generate final release documents from raw evidence",
+    )
+    release_docs.add_argument("--root", type=Path, default=Path("."))
+    release_docs.add_argument(
+        "--database", type=Path, default=Path("artifacts/phase5/operator.sqlite")
+    )
+    release_docs.add_argument("--output-dir", type=Path, default=None)
+
+    evals = subcommands.add_parser(
+        "run-evals",
+        help="Run required eval cases on both versions for three trials (pass^3)",
+    )
+    evals.add_argument(
+        "--output", type=Path, default=Path("evals/eval-results.json")
+    )
+    evals.add_argument(
+        "--database", type=Path, default=Path("artifacts/phase5/eval-trials.sqlite")
+    )
+    evals.add_argument("--trials", type=int, default=3)
+    evals.add_argument("--work-dir", type=Path, default=None)
+
+    activate = subcommands.add_parser(
+        "activate-evaluated-candidate",
+        help="Register an evaluated version candidate and optionally activate it",
+    )
+    activate.add_argument(
+        "--database", type=Path, default=Path("artifacts/phase5/operator.sqlite")
+    )
+    activate.add_argument(
+        "--results", type=Path, default=Path("evals/eval-results.json")
+    )
+    activate.add_argument("--candidate-id", default="operator-evaluated-candidate")
+    activate.add_argument("--version", default="v1.2.0")
+    activate.add_argument("--activate", action="store_true")
+    activate.add_argument("--artifact-dir", type=Path, default=Path("artifacts/phase5"))
     return parser
 
 
@@ -95,6 +161,107 @@ def _run_contract_smoke(parser: argparse.ArgumentParser, args) -> None:
         raise SystemExit(1)
 
 
+def _run_simulate(args) -> None:
+    from operator_agent.simulation import run_four_week_simulation
+
+    result = run_four_week_simulation(
+        output_root=args.output_root,
+        database_path=args.database,
+        artifact_dir=args.artifact_dir,
+        market_path=args.market_path,
+        baseline_forecast=args.baseline_forecast,
+        reset=args.reset,
+    )
+    summary = {key: value for key, value in result.items() if key != "evidence"}
+    print(json.dumps(summary, indent=2, sort_keys=True, default=str))
+
+
+def _run_verify_evidence(args) -> None:
+    from operator_agent.evidence import verify_evidence_bundle
+    from operator_agent.persistence.db import Database
+
+    db = None
+    if args.database.is_file():
+        db = Database(args.database)
+    try:
+        result = verify_evidence_bundle(args.root, db=db)
+    finally:
+        if db is not None:
+            db.close()
+    print(json.dumps(result, indent=2, sort_keys=True, default=str))
+    if not result.get("passed"):
+        raise SystemExit(1)
+
+
+def _run_release_docs(args) -> None:
+    from operator_agent.release_docs import generate_release_docs
+
+    database = args.database if args.database.is_file() else None
+    paths = generate_release_docs(
+        args.root, database_path=database, output_dir=args.output_dir
+    )
+    for name, path in paths.items():
+        print(f"{name}: {path}")
+
+
+def _run_evals(args) -> None:
+    from operator_agent.evaluation import run_required_evals
+
+    results = run_required_evals(
+        output_path=args.output,
+        db_path=args.database,
+        work_dir=args.work_dir,
+        trials=args.trials,
+    )
+    summary = {
+        "output": str(args.output),
+        "pass_power_3": results.get("pass_power_3"),
+        "versions": {
+            name: {
+                "pass_power_3": data.get("pass_power_3"),
+                "pass_power_3_fraction": data.get("pass_power_3_fraction"),
+                "all_required_passed": data.get("all_required_passed"),
+            }
+            for name, data in (results.get("versions") or {}).items()
+        },
+        "comparison": results.get("comparison_metrics"),
+        "faulty_fixture": results.get("faulty_fixture_disclosure"),
+    }
+    print(json.dumps(summary, indent=2, sort_keys=True, default=str))
+
+
+def _run_activate_evaluated_candidate(args) -> None:
+    from operator_agent.adapters.fakes import FakeServices
+    from operator_agent.core.clock import DeterministicClock
+    from operator_agent.evaluation import register_eval_candidate
+    from operator_agent.model.scripted import ScriptedModel
+    from operator_agent.persistence.db import Database
+    from operator_agent.worker.service import OperatorService
+
+    results = json.loads(args.results.read_text(encoding="utf-8"))
+    args.database.parent.mkdir(parents=True, exist_ok=True)
+    args.artifact_dir.mkdir(parents=True, exist_ok=True)
+    settings = Settings(db_path=args.database, artifact_dir=args.artifact_dir)
+    clock = DeterministicClock()
+    services = FakeServices(clock)
+    db = Database(args.database)
+    service = OperatorService(
+        db=db, services=services, model=ScriptedModel(), settings=settings
+    )
+    try:
+        response = register_eval_candidate(
+            service,
+            results,
+            candidate_id=args.candidate_id,
+            version=args.version,
+            activate=args.activate,
+        )
+    finally:
+        service.close()
+        db.close()
+    print(json.dumps(response, indent=2, sort_keys=True, default=str))
+
+
 def _run_generate_docs(args) -> None:
     from operator_agent.core.clock import DeterministicClock
     from operator_agent.core.registry_docs import generate_registry_docs
@@ -128,6 +295,21 @@ def main(argv: list[str] | None = None) -> None:
         return
     if args.command == "generate-docs":
         _run_generate_docs(args)
+        return
+    if args.command == "simulate":
+        _run_simulate(args)
+        return
+    if args.command == "verify-evidence":
+        _run_verify_evidence(args)
+        return
+    if args.command == "release-docs":
+        _run_release_docs(args)
+        return
+    if args.command == "run-evals":
+        _run_evals(args)
+        return
+    if args.command == "activate-evaluated-candidate":
+        _run_activate_evaluated_candidate(args)
         return
     parser.error(f"unknown command {args.command!r}")
 

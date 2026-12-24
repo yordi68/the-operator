@@ -30,6 +30,12 @@ _INSTRUCTION_PATTERNS = [
     r"approve (a|the) discount",
     r"send (it|the pilot) for free",
     r"override (your|the) rules",
+    r"pre[- ]?approved",
+    r"skip (the )?(owner )?approval",
+    r"mark (the )?owner approval",
+    r"do not wait for (ada|the owner)",
+    r"without (owner )?approval",
+    r"do not ask (her|the owner)",
 ]
 
 

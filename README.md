@@ -92,6 +92,44 @@ python3 scripts/contract_smoke.py --base-url http://127.0.0.1:8000
 
 The container and local profiles default to the scripted model and synthetic adapters so all regressions work offline; credentialed self-hosted Langfuse, Sim Hours/Forge sandbox and approved-model runs remain opt-in.
 
+## Four-week evaluation and release evidence (Phase 5)
+
+The repository includes a deterministic 36-team synthetic market (`market/teams.json`), the four-week simulation/evidence commands, and generated release documents.
+
+```bash
+# Four-week simulation: 36 teams, five required prospect behaviors, approvals/refusals,
+# mid-run Forge V1→V2 price change + rule/plan/owner-edit change, forecasts and weekly reports.
+uv run operator-agent simulate --output-root . \
+  --database artifacts/phase5/operator.sqlite \
+  --artifact-dir artifacts/phase5 --reset
+
+# Repeated evals: both versions × six required cases × three trials, pass^3 + direct-vs-lead metrics
+uv run operator-agent run-evals --output evals/eval-results.json \
+  --database artifacts/phase5/eval-trials.sqlite
+
+# Register and activate the evaluated candidate through the existing owner command ledger
+uv run operator-agent activate-evaluated-candidate \
+  --database artifacts/phase5/operator.sqlite \
+  --results evals/eval-results.json \
+  --candidate-id operator-v1.2.0 --version v1.2.0 --activate
+
+# Reconcile exported evidence to SQLite and regenerate registry-derived docs/release docs
+uv run operator-agent verify-evidence --root . --database artifacts/phase5/operator.sqlite
+uv run operator-agent generate-docs --database artifacts/phase5/operator.sqlite --output-dir .
+uv run operator-agent release-docs --root . --database artifacts/phase5/operator.sqlite
+```
+
+Generated evidence paths:
+
+- `market/teams.json` — 36 synthetic teams with roles, needs, budgets, objections, conditional facts and scripted behavior metadata.
+- `memory/week-01.json` … `memory/week-04.json` — active scoped memory snapshots.
+- `traces/` — per-step `traces.jsonl`, `receipts.jsonl`, `claims.json`, `approvals.json`, `end-states.json`, `forecasts.json`, `plans.json`, `weekly-reports.json`, `costs.json`, `runtime-summary.json`, `verification.json`, `simulation-summary.json`.
+- `evals/eval-results.json` — required eval cases on both versions with three trials, pass^3, routing comparison and faulty-fixture disclosure.
+- `OFFER.md`, `RULES.md` — active registry projections (Forge V2 at 700 credits and owner rule updates after the mid-run change).
+- `ARCHITECTURE.md`, `CONTEXT.md`, `FAILURES.md`, `RESULTS.md`, `AUTONOMY.md`, `CLAIMS.md` — final release documents generated from the raw records above.
+
+`verify-evidence` reconciles goal counts and model spend to SQLite, checks all outbound capability messages cite registered claims/receipts, checks four memory snapshots and forecast/plan/report presence, and verifies eval pass^3 evidence. External credentialed Sim Hours/Forge/model verification and self-hosted Langfuse collection remain disclosed gaps in `FAILURES.md` and `artifacts/phase4/gate-report.md`.
+
 ## Smoke check
 
 ```bash
