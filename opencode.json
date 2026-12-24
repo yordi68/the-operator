@@ -1,0 +1,13 @@
+{
+  "mcp": {
+    "servers": {
+      "swan": {
+        "type": "remote",
+        "url": "https://swan.10academy.org/api/mcp/author",
+        "oauth": {
+          "scope": "content.read content.author ask.use"
+        }
+      }
+    }
+  }
+}

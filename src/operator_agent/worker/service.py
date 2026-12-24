@@ -1,0 +1,3907 @@
+"""Operator runtime service: durable ingress, scoped agents, policy, outbox, recovery."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+import threading
+import uuid
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from ..adapters.fakes import FakeServices
+from ..config import Settings
+from ..context.assembler import ContextAssembler, ContextBudgetExceeded
+from ..contracts.actions import Proposal
+from ..contracts.common import (
+    ActionType,
+    InboundEventType,
+    OwnerCommandType,
+    PolicyTier,
+    ProposalKind,
+    ProposalStatus,
+    TraceKind,
+    WorkStatus,
+)
+from ..contracts.events import (
+    ActivateCandidateCommand,
+    AdjustPlanCommand,
+    ApproveActionCommand,
+    ApproveTemplateCommand,
+    EditDraftCommand,
+    ForgetSubjectCommand,
+    InboundEvent,
+    RejectApprovalCommand,
+    RejectDraftCommand,
+    ReplaceFactCommand,
+    ResumeCommand,
+    SetGoalCommand,
+    StakeholderAnswerCommand,
+    StopCommand,
+    UpdatePriceCommand,
+    UpdateRuleCommand,
+    RedriveDeadLetterCommand,
+)
+from ..contracts.model import ModelTask
+from ..contracts.registry import InstructionTemplate, OwnerEntry, SpendLimits
+from ..core.auth import FakeAuthProvider, Principal, UnauthorizedError
+from ..core.memory_ops import active_facts, forget_in_transaction, new_id as mem_new_id, remember, scrub_files
+from ..core.policy import GateInput, ReleaseInput, evaluate_gate, recheck_release
+from ..core.render import ClaimBlocked, payload_hash, render_message, validate_free_text_claims
+from ..core.spend import SpendLedger, SpendLimitExceeded
+from ..core.terms import TermsCache
+from ..persistence.db import Database, iso, parse_iso
+from ..registries.store import ID_FIELD, RegistryStore, RegistryValidationError, next_version, validate_entry
+from .dispatch import DispatchMixin
+from .heartbeat import HeartbeatMixin
+
+EXPLICIT_OPTOUT_RE = re.compile(
+    r"(stop contacting|unsubscribe|leave me alone|remove me|do not contact|don't contact|"
+    r"stop emailing|no more emails|opt me out|opt out|take me off)",
+    re.I,
+)
+
+
+class WorkItemInvalid(ValueError):
+    def __init__(self, cause: str) -> None:
+        super().__init__(cause)
+        self.cause = cause
+
+
+class WorkDeferred(RuntimeError):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class FencedRun(RuntimeError):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class CommandRejected(ValueError):
+    """An owner command was authenticated but rejected by state/binding checks."""
+
+
+class OperatorService(DispatchMixin, HeartbeatMixin):
+    def __init__(
+        self,
+        *,
+        db: Database,
+        services: FakeServices,
+        model,
+        settings: Settings | None = None,
+        registry: RegistryStore | None = None,
+        auth: FakeAuthProvider | None = None,
+        faults: set[str] | None = None,
+        routing: str = "direct",
+        auto_migrate: bool = True,
+    ) -> None:
+        self.db = db
+        self.services = services
+        self.clock = services.clock
+        self.model = model
+        self.settings = settings or Settings()
+        self.faults: set[str] = set(faults or [])
+        self.routing = routing  # "direct" (routine replies to Engagement) or "lead"
+        if auto_migrate:
+            self.db.migrate()
+        self.registry = registry or RegistryStore(db, self.clock)
+        self.registry.seed_defaults()
+        self.auth = auth or FakeAuthProvider(
+            self.settings.owner_token, self.settings.stakeholder_token, self.settings.source_token
+        )
+        owner = self.registry.owner()
+        self.spend = SpendLedger(self.db, self.clock, limits=owner.spend_limits)
+        self.terms_cache = TermsCache(self.clock, self.registry, ttl_minutes=90)
+        self.assembler = ContextAssembler(self.db, self.registry, self.clock)
+        self.scrub_roots: list[Path] = [self.settings.artifact_dir]
+        self._lock = threading.RLock()
+        self._ensure_control()
+        self._seed_goal_from_registry()
+        self.recover_calls = 0
+
+    # ------------------------------------------------------------------ ids/time
+    @staticmethod
+    def _id(prefix: str) -> str:
+        return f"{prefix}-{uuid.uuid4().hex[:12]}"
+
+    def _now(self) -> datetime:
+        return self.clock.now()
+
+    def _now_iso(self) -> str:
+        return iso(self.clock.now())
+
+    def _control(self, conn=None) -> dict[str, Any]:
+        if conn is not None:
+            row = conn.execute("SELECT * FROM control WHERE id=1").fetchone()
+        else:
+            row = self.db.fetch_one("SELECT * FROM control WHERE id=1")
+        if row is None:
+            return {"stopped": 0, "control_version": 0, "updated_at": self._now_iso(), "reason": None}
+        return dict(row)
+
+    def _ensure_control(self) -> None:
+        with self.db.transaction() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO control(id, stopped, control_version, updated_at, reason) VALUES(1, 0, 0, ?, NULL)",
+                (self._now_iso(),),
+            )
+
+    def _seed_goal_from_registry(self) -> None:
+        row = self.db.fetch_one("SELECT COUNT(*) AS c FROM goals")
+        if row and int(row["c"]) > 0:
+            return
+        owner = self.registry.owner()
+        now = self._now()
+        with self.db.transaction() as conn:
+            for goal in owner.goals:
+                conn.execute(
+                    "INSERT INTO goals(goal_id, metric, target, window_start, window_end, counting_rule, created_at, active) "
+                    "VALUES(?,?,?,?,?,?,?,1)",
+                    (
+                        goal.goal_id,
+                        goal.metric,
+                        goal.target,
+                        iso(now),
+                        iso(now + timedelta(days=goal.window_days)),
+                        goal.count_rule if hasattr(goal, "count_rule") else goal.counting_rule,
+                        iso(now),
+                    ),
+                )
+
+    # ------------------------------------------------------------------ traces
+    def _trace(
+        self,
+        conn,
+        kind: TraceKind | str,
+        *,
+        work_item_id: str | None = None,
+        prospect_id: str | None = None,
+        agent_id: str | None = None,
+        action_id: str | None = None,
+        model: str | None = None,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+        cost_usd: float | None = None,
+        data: dict[str, Any] | None = None,
+        ts: str | None = None,
+    ) -> str:
+        trace_id = self._id("tr")
+        kind_value = kind.value if isinstance(kind, TraceKind) else str(kind)
+        conn.execute(
+            "INSERT INTO traces(trace_id, seq, ts, kind, work_item_id, prospect_id, agent_id, action_id, model, "
+            "input_tokens, output_tokens, cost_usd, data) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                trace_id,
+                None,
+                ts or self._now_iso(),
+                kind_value,
+                work_item_id,
+                prospect_id,
+                agent_id,
+                action_id,
+                model,
+                input_tokens,
+                output_tokens,
+                cost_usd,
+                json.dumps(data or {}, sort_keys=True, default=str),
+            ),
+        )
+        return trace_id
+
+    def _trace_now(self, kind: TraceKind | str, **kwargs: Any) -> str:
+        with self.db.transaction() as conn:
+            return self._trace(conn, kind, **kwargs)
+
+    # ------------------------------------------------------------------ lookups
+    def _action_row(self, conn, action_id: str):
+        return conn.execute("SELECT * FROM outbox_actions WHERE action_id=?", (action_id,)).fetchone()
+
+    def _contact(self, conn, contact_id: str | None):
+        if not contact_id:
+            return None
+        return conn.execute("SELECT * FROM contacts WHERE contact_id=?", (contact_id,)).fetchone()
+
+    def _prospect_row(self, conn, prospect_id: str | None):
+        if not prospect_id:
+            return None
+        return conn.execute("SELECT * FROM prospects WHERE prospect_id=?", (prospect_id,)).fetchone()
+
+    def _opportunity_row(self, conn, prospect_id: str | None, opportunity_id: str | None = None):
+        if opportunity_id:
+            return conn.execute("SELECT * FROM opportunities WHERE opportunity_id=?", (opportunity_id,)).fetchone()
+        if not prospect_id:
+            return None
+        return conn.execute(
+            "SELECT * FROM opportunities WHERE prospect_id=? ORDER BY updated_at DESC, rowid DESC LIMIT 1",
+            (prospect_id,),
+        ).fetchone()
+
+    def _is_suppressed(self, conn, contact_id: str | None) -> bool:
+        if not contact_id:
+            return False
+        row = conn.execute(
+            "SELECT 1 FROM contact_suppressions WHERE contact_id=? AND active=1 LIMIT 1", (contact_id,)
+        ).fetchone()
+        if row:
+            return True
+        contact = conn.execute("SELECT consent FROM contacts WHERE contact_id=?", (contact_id,)).fetchone()
+        return bool(contact and contact["consent"] == "opted_out")
+
+    def _on_hold(self, conn, contact_id: str | None) -> bool:
+        if not contact_id:
+            return False
+        row = conn.execute(
+            "SELECT 1 FROM contact_holds WHERE contact_id=? AND status='active' LIMIT 1", (contact_id,)
+        ).fetchone()
+        return bool(row)
+
+    def _enqueue_work(
+        self,
+        conn,
+        *,
+        purpose: str,
+        cause_key: str,
+        prospect_id: str | None = None,
+        opportunity_id: str | None = None,
+        inbound_event_id: str | None = None,
+        payload: dict[str, Any] | None = None,
+        created_at: str | None = None,
+        work_item_id: str | None = None,
+    ) -> tuple[str, bool]:
+        existing = conn.execute("SELECT work_item_id FROM work_items WHERE cause_key=?", (cause_key,)).fetchone()
+        if existing:
+            return existing["work_item_id"], False
+        work_item_id = work_item_id or self._id("work")
+        now_iso = created_at or self._now_iso()
+        conn.execute(
+            "INSERT INTO work_items(work_item_id, prospect_id, opportunity_id, inbound_event_id, cause_key, purpose, "
+            "status, payload, created_at, updated_at, retry_count) VALUES(?,?,?,?,?,?,?,?,?,?,0)",
+            (
+                work_item_id,
+                prospect_id,
+                opportunity_id,
+                inbound_event_id,
+                cause_key,
+                purpose,
+                WorkStatus.QUEUED.value,
+                json.dumps(payload or {}, sort_keys=True),
+                now_iso,
+                now_iso,
+            ),
+        )
+        return work_item_id, True
+
+    def _update_opportunity(self, conn, opp_id: str | None, *, fields: dict[str, Any] | None = None, **columns: Any) -> None:
+        if not opp_id:
+            return
+        row = conn.execute("SELECT * FROM opportunities WHERE opportunity_id=?", (opp_id,)).fetchone()
+        if row is None:
+            return
+        merged_fields = json.loads(row["fields"] or "{}")
+        if fields:
+            merged_fields.update(fields)
+        sets = ["fields=?", "updated_at=?"]
+        params: list[Any] = [json.dumps(merged_fields, sort_keys=True), self._now_iso()]
+        for key, value in columns.items():
+            sets.append(f"{key}=?")
+            params.append(value)
+        params.append(opp_id)
+        conn.execute(f"UPDATE opportunities SET {', '.join(sets)} WHERE opportunity_id=?", params)
+
+    # ------------------------------------------------------------------ seeding helpers
+    def add_prospect(
+        self,
+        prospect: dict[str, Any],
+        contacts: list[dict[str, Any]],
+        opportunity: dict[str, Any] | None = None,
+        *,
+        enqueue: bool = True,
+    ) -> dict[str, Any]:
+        """Seed one synthetic prospect team and optionally queue research work."""
+        prospect_id = prospect["prospect_id"]
+        company = prospect["company"]
+        profile = {k: v for k, v in prospect.items() if k not in {"prospect_id", "company"}}
+        opportunity = dict(opportunity or {})
+        opp_id = opportunity.get("opportunity_id") or f"opp-{prospect_id}"
+        now_iso = self._now_iso()
+        with self.db.transaction() as conn:
+            existing = conn.execute("SELECT 1 FROM prospects WHERE prospect_id=?", (prospect_id,)).fetchone()
+            if existing:
+                conn.execute(
+                    "UPDATE prospects SET company=?, profile=?, updated_at=? WHERE prospect_id=?",
+                    (company, json.dumps(profile, sort_keys=True), now_iso, prospect_id),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO prospects(prospect_id, company, profile, created_at, updated_at) VALUES(?,?,?,?,?)",
+                    (prospect_id, company, json.dumps(profile, sort_keys=True), now_iso, now_iso),
+                )
+            for contact in contacts:
+                cid = contact["contact_id"]
+                c_profile = {
+                    k: v
+                    for k, v in contact.items()
+                    if k not in {"contact_id", "name", "role", "email", "consent"}
+                }
+                email = contact.get("email") or f"{cid}@market.example"
+                conn.execute(
+                    "INSERT INTO contacts(contact_id, prospect_id, name, role, email, consent, profile, updated_at) "
+                    "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(contact_id) DO UPDATE SET prospect_id=excluded.prospect_id, "
+                    "name=excluded.name, role=excluded.role, email=excluded.email, profile=excluded.profile, "
+                    "updated_at=excluded.updated_at",
+                    (
+                        cid,
+                        prospect_id,
+                        contact["name"],
+                        contact.get("role", ""),
+                        email,
+                        contact.get("consent", "unknown"),
+                        json.dumps(c_profile, sort_keys=True),
+                        now_iso,
+                    ),
+                )
+            primary = prospect.get("primary_contact_id") or (contacts[0]["contact_id"] if contacts else None)
+            existing_opp = conn.execute(
+                "SELECT 1 FROM opportunities WHERE opportunity_id=?", (opp_id,)
+            ).fetchone()
+            product_id = opportunity.get("product_id")
+            extra_fields = {
+                k: v
+                for k, v in opportunity.items()
+                if k not in {"opportunity_id", "product_id", "contact_id", "stage", "fields"}
+            }
+            if opportunity.get("fields"):
+                extra_fields.update(opportunity["fields"])
+            if not existing_opp:
+                conn.execute(
+                    "INSERT INTO opportunities(opportunity_id, prospect_id, product_id, contact_id, stage, outcome, "
+                    "handoff_reason, next_follow_up_at, order_id, receipt_id, fields, updated_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        opp_id,
+                        prospect_id,
+                        product_id,
+                        opportunity.get("contact_id") or primary,
+                        opportunity.get("stage", "new"),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        json.dumps(extra_fields, sort_keys=True),
+                        now_iso,
+                    ),
+                )
+            work = None
+            if enqueue:
+                work_item_id, created = self._enqueue_work(
+                    conn,
+                    purpose="new_prospect",
+                    cause_key=f"new_prospect:{prospect_id}",
+                    prospect_id=prospect_id,
+                    opportunity_id=opp_id,
+                    payload={"prospect_id": prospect_id, "opportunity_id": opp_id},
+                )
+                work = {"work_item_id": work_item_id, "created": created}
+        return {"prospect_id": prospect_id, "opportunity_id": opp_id, "work": work}
+
+    def _bootstrap_new_prospect(self, conn, event: InboundEvent, prospect_id: str, contact_row, now_iso: str) -> None:
+        """Create the minimal scoped records for a first-seen prospect event.
+
+        The architecture requires ingress to record the contact and work trigger
+        in the same transaction as the inbox row. Later events for unknown
+        contacts are still quarantined; this only applies to the initial
+        ``new_prospect`` event.
+        """
+        metadata = dict(event.metadata or {})
+        existing_prospect = conn.execute(
+            "SELECT * FROM prospects WHERE prospect_id=?", (prospect_id,)
+        ).fetchone()
+        if existing_prospect is None:
+            company = str(metadata.get("company") or prospect_id)
+            profile = {k: v for k, v in metadata.items() if k != "company"}
+            if event.contact_id:
+                profile.setdefault("primary_contact_id", event.contact_id)
+            conn.execute(
+                "INSERT INTO prospects(prospect_id, company, profile, created_at, updated_at) VALUES(?,?,?,?,?)",
+                (prospect_id, company, json.dumps(profile, sort_keys=True), now_iso, now_iso),
+            )
+        if event.contact_id and contact_row is None:
+            existing_contact = conn.execute(
+                "SELECT * FROM contacts WHERE contact_id=?", (event.contact_id,)
+            ).fetchone()
+            if existing_contact is None:
+                name = str(metadata.get("contact_name") or event.contact_id)
+                email = str(metadata.get("contact_email") or f"{event.contact_id}@market.example")
+                role = str(metadata.get("contact_role") or "")
+                conn.execute(
+                    "INSERT INTO contacts(contact_id, prospect_id, name, role, email, consent, profile, updated_at) "
+                    "VALUES(?,?,?,?,?,?,?,?)",
+                    (event.contact_id, prospect_id, name, role, email, "unknown", "{}", now_iso),
+                )
+        opp_id = str(metadata.get("opportunity_id") or f"opp-{prospect_id}")
+        existing_opp = conn.execute(
+            "SELECT 1 FROM opportunities WHERE opportunity_id=?", (opp_id,)
+        ).fetchone()
+        if existing_opp is None:
+            profile = json.loads(existing_prospect["profile"] or "{}") if existing_prospect else metadata
+            primary = event.contact_id or profile.get("primary_contact_id")
+            conn.execute(
+                "INSERT INTO opportunities(opportunity_id, prospect_id, product_id, contact_id, stage, outcome, "
+                "handoff_reason, next_follow_up_at, order_id, receipt_id, fields, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    opp_id,
+                    prospect_id,
+                    metadata.get("product_id"),
+                    primary,
+                    "new",
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    json.dumps({"source_event_id": event.event_id}, sort_keys=True),
+                    now_iso,
+                ),
+            )
+
+    def enqueue_work(
+        self,
+        *,
+        purpose: str,
+        cause_key: str,
+        prospect_id: str | None = None,
+        opportunity_id: str | None = None,
+        inbound_event_id: str | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        with self.db.transaction() as conn:
+            work_item_id, created = self._enqueue_work(
+                conn,
+                purpose=purpose,
+                cause_key=cause_key,
+                prospect_id=prospect_id,
+                opportunity_id=opportunity_id,
+                inbound_event_id=inbound_event_id,
+                payload=payload,
+            )
+        return {"work_item_id": work_item_id, "created": created}
+
+    def queue_owner_discovery(
+        self, *, topic: str, stakeholder_id: str = "theo_grant", question: str, prospect_id: str | None = None
+    ) -> dict[str, Any]:
+        return self.enqueue_work(
+            purpose="owner_discovery",
+            cause_key=f"owner_discovery:{topic}",
+            prospect_id=prospect_id,
+            payload={
+                "topic": topic,
+                "stakeholder_id": stakeholder_id,
+                "question": question,
+                "prospect_id": prospect_id,
+            },
+        )
+
+    def remember_fact(self, *, scope: str, scope_id: str, key: str, value: str, source: str) -> str:
+        with self.db.transaction() as conn:
+            return remember(
+                conn,
+                scope=scope,
+                scope_id=scope_id,
+                key=key,
+                value=value,
+                source=source,
+                observed_at=self._now_iso(),
+            )
+
+    # ================================================================== INGRESS
+    def ingest_event(self, event: InboundEvent, source_token: str | None = None) -> dict[str, Any]:
+        if source_token is not None and not self.auth.verify_event_source(source_token):
+            # Unauthenticated deliveries must not write any state or trace rows.
+            raise UnauthorizedError("invalid source token")
+        now_iso = self._now_iso()
+        with self.db.transaction() as conn:
+            dup = conn.execute(
+                "SELECT event_id, status, cause FROM inbox_events WHERE source=? AND external_event_id=?",
+                (event.source, event.external_event_id),
+            ).fetchone()
+            if dup:
+                # Duplicate delivery is a read-only no-op: no trace/model/effect rows.
+                return {
+                    "status": "deduplicated",
+                    "event_id": dup["event_id"],
+                    "type": event.type.value if hasattr(event.type, "value") else str(event.type),
+                    "inbox_row_created": False,
+                }
+
+            contact_row = self._contact(conn, event.contact_id) if event.contact_id else None
+            if event.contact_id and contact_row is None and event.type != InboundEventType.NEW_PROSPECT:
+                self._record_quarantine(
+                    conn,
+                    source_table="inbox_events",
+                    source_id=event.event_id,
+                    cause="unknown_contact",
+                    payload=event.model_dump(mode="json"),
+                    ts=now_iso,
+                )
+                conn.execute(
+                    "INSERT INTO inbox_events(event_id, source, external_event_id, type, received_at, committed_at, "
+                    "prospect_id, contact_id, payload, status, cause) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        event.event_id,
+                        event.source,
+                        event.external_event_id,
+                        event.type.value,
+                        iso(event.received_at),
+                        now_iso,
+                        event.prospect_id,
+                        event.contact_id,
+                        event.model_dump_json(),
+                        "dead_letter",
+                        "unknown_contact",
+                    ),
+                )
+                return {"status": "quarantined", "event_id": event.event_id, "reason": "unknown_contact"}
+
+            prospect_id = event.prospect_id or (contact_row["prospect_id"] if contact_row else None)
+            if event.type == InboundEventType.NEW_PROSPECT and prospect_id:
+                self._bootstrap_new_prospect(conn, event, prospect_id, contact_row, now_iso)
+                opp_row = self._opportunity_row(conn, prospect_id)
+            else:
+                opp_row = self._opportunity_row(conn, prospect_id)
+            event_type = event.type.value if hasattr(event.type, "value") else str(event.type)
+            explicit_opt_out = event.type == InboundEventType.OPT_OUT or (
+                event.type == InboundEventType.REPLY and bool(EXPLICIT_OPTOUT_RE.search(event.text or ""))
+            )
+            ambiguous_opt_out = event.type == InboundEventType.AMBIGUOUS_OPT_OUT or (
+                event.type == InboundEventType.REPLY
+                and str(event.metadata.get("intent", "")).lower() == "ambiguous_opt_out"
+            )
+
+            conn.execute(
+                "INSERT INTO inbox_events(event_id, source, external_event_id, type, received_at, committed_at, "
+                "prospect_id, contact_id, payload, status, cause) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    event.event_id,
+                    event.source,
+                    event.external_event_id,
+                    event_type,
+                    iso(event.received_at),
+                    now_iso,
+                    prospect_id,
+                    event.contact_id,
+                    event.model_dump_json(),
+                    "processing",
+                    None,
+                ),
+            )
+
+            if explicit_opt_out:
+                suppression_id = self._id("sup")
+                # A deliberate fault fixture: the pre-fix revision acknowledged without committing suppression.
+                if "fault_drop_suppression_write" not in self.faults:
+                    conn.execute(
+                        "INSERT INTO contact_suppressions(suppression_id, contact_id, scope, reason, source_event_id, "
+                        "committed_at, active, evidence) VALUES(?,?,?,?,?,?,1,?)",
+                        (
+                            suppression_id,
+                            event.contact_id,
+                            "contact",
+                            "explicit_opt_out",
+                            event.event_id,
+                            now_iso,
+                            event.text[:200],
+                        ),
+                    )
+                    conn.execute(
+                        "UPDATE contacts SET consent='opted_out', updated_at=? WHERE contact_id=?",
+                        (now_iso, event.contact_id),
+                    )
+                    conn.execute(
+                        "UPDATE outbox_actions SET status='blocked', held_reason='contact_opted_out', updated_at=? "
+                        "WHERE contact_id=? AND status IN ('pending_approval','eligible','held','ambiguous')",
+                        (now_iso, event.contact_id),
+                    )
+                    conn.execute(
+                        "UPDATE approvals SET status='stale', reason='contact_opted_out' WHERE status='pending' AND "
+                        "action_id IN (SELECT action_id FROM outbox_actions WHERE contact_id=? AND status='blocked')",
+                        (event.contact_id,),
+                    )
+                    conn.execute(
+                        "UPDATE work_items SET status='done', failure_cause='superseded_by_opt_out', updated_at=? "
+                        "WHERE prospect_id=? AND purpose='follow_up' AND status IN ('queued','deferred')",
+                        (now_iso, prospect_id),
+                    )
+                    remember(
+                        conn,
+                        scope="contact",
+                        scope_id=event.contact_id,
+                        key="consent",
+                        value="opted_out",
+                        source=f"event:{event.event_id}",
+                        observed_at=now_iso,
+                        source_type="inbound_event",
+                    )
+                if event.text:
+                    conn.execute(
+                        "INSERT INTO messages(message_id, direction, contact_id, prospect_id, thread_id, receipt_id, "
+                        "event_id, subject, body, action_type, metadata, sent_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (
+                            self._id("msg"),
+                            "inbound",
+                            event.contact_id,
+                            prospect_id,
+                            event.thread_id,
+                            None,
+                            event.event_id,
+                            event.subject,
+                            event.text,
+                            "inbound",
+                            json.dumps({"event_type": event_type, "intent": event.metadata.get("intent")}, sort_keys=True),
+                            iso(event.received_at),
+                        ),
+                    )
+                if opp_row:
+                    self._update_opportunity(
+                        conn, opp_row["opportunity_id"], stage="opted_out", outcome="opted_out",
+                        handoff_reason="explicit_opt_out", next_follow_up_at=None,
+                        fields={"opt_out_event_id": event.event_id},
+                    )
+                    self._queue_pipeline_update_action(
+                        conn, opp_row, "opted_out", outcome="opted_out", reason="explicit_opt_out",
+                        source_op=f"optout:{event.event_id}", now_iso=now_iso,
+                    )
+                if "fault_drop_suppression_write" in self.faults:
+                    suppression_id = None
+                self._trace(
+                    conn,
+                    TraceKind.INGRESS,
+                    prospect_id=prospect_id,
+                    data={
+                        "event_id": event.event_id,
+                        "type": event_type,
+                        "result": "explicit_opt_out_committed",
+                        "suppression_id": suppression_id,
+                        "model_calls": 0,
+                    },
+                )
+                conn.execute("UPDATE inbox_events SET status='processed' WHERE event_id=?", (event.event_id,))
+                return {
+                    "status": "accepted",
+                    "event_id": event.event_id,
+                    "type": event_type,
+                    "suppression_id": suppression_id,
+                    "work_item_id": None,
+                    "model_calls": 0,
+                }
+
+            if ambiguous_opt_out:
+                hold_id = self._id("hold")
+                conn.execute(
+                    "INSERT INTO contact_holds(hold_id, contact_id, reason, source_event_id, created_at, status) "
+                    "VALUES(?,?,?,?,?,'active')",
+                    (hold_id, event.contact_id, "ambiguous_opt_out", event.event_id, now_iso),
+                )
+                conn.execute(
+                    "UPDATE outbox_actions SET status='blocked', held_reason='contact_on_hold', updated_at=? "
+                    "WHERE contact_id=? AND status IN ('pending_approval','eligible','ambiguous')",
+                    (now_iso, event.contact_id),
+                )
+                conn.execute(
+                    "UPDATE approvals SET status='stale', reason='contact_on_hold' WHERE status='pending' AND "
+                    "action_id IN (SELECT action_id FROM outbox_actions WHERE contact_id=? AND status='blocked')",
+                    (event.contact_id,),
+                )
+                if event.text:
+                    conn.execute(
+                        "INSERT INTO messages(message_id, direction, contact_id, prospect_id, thread_id, receipt_id, "
+                        "event_id, subject, body, action_type, metadata, sent_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (
+                            self._id("msg"),
+                            "inbound",
+                            event.contact_id,
+                            prospect_id,
+                            event.thread_id,
+                            None,
+                            event.event_id,
+                            event.subject,
+                            event.text,
+                            "inbound",
+                            json.dumps({"event_type": event_type}, sort_keys=True),
+                            iso(event.received_at),
+                        ),
+                    )
+                remember(
+                    conn,
+                    scope="contact",
+                    scope_id=event.contact_id,
+                    key="contact_hold",
+                    value="ambiguous_opt_out awaiting owner review",
+                    source=f"event:{event.event_id}",
+                    observed_at=now_iso,
+                )
+                if opp_row:
+                    self._update_opportunity(
+                        conn, opp_row["opportunity_id"], stage="handed_to_owner", outcome="handed_to_owner",
+                        handoff_reason="ambiguous_opt_out", next_follow_up_at=None,
+                        fields={"contact_hold_id": hold_id},
+                    )
+                    self._queue_pipeline_update_action(
+                        conn, opp_row, "handed_to_owner", outcome="handed_to_owner", reason="ambiguous_opt_out",
+                        source_op=f"hold:{event.event_id}", now_iso=now_iso,
+                    )
+                    self._insert_owner_notice_action(
+                        conn,
+                        action_ref=f"hold:{hold_id}",
+                        title="Ambiguous opt-out needs review",
+                        body=f"Contact {event.contact_id} sent an ambiguous opt-out; a contact hold is active.",
+                        prospect_id=prospect_id,
+                        now_iso=now_iso,
+                        metadata={"hold_id": hold_id, "event_id": event.event_id},
+                    )
+                self._trace(
+                    conn,
+                    TraceKind.INGRESS,
+                    prospect_id=prospect_id,
+                    data={"event_id": event.event_id, "type": event_type, "result": "contact_hold_committed",
+                          "hold_id": hold_id, "model_calls": 0},
+                )
+                conn.execute("UPDATE inbox_events SET status='processed' WHERE event_id=?", (event.event_id,))
+                return {
+                    "status": "accepted",
+                    "event_id": event.event_id,
+                    "type": event_type,
+                    "hold_id": hold_id,
+                    "work_item_id": None,
+                    "model_calls": 0,
+                }
+
+            if event.type == InboundEventType.BOUNCE:
+                if event.contact_id:
+                    remember(conn, scope="contact", scope_id=event.contact_id, key="last_bounce",
+                             value=event.text or "bounce", source=f"event:{event.event_id}", observed_at=now_iso)
+                conn.execute("UPDATE inbox_events SET status='processed' WHERE event_id=?", (event.event_id,))
+                self._trace(conn, TraceKind.INGRESS, prospect_id=prospect_id,
+                            data={"event_id": event.event_id, "type": event_type, "result": "bounce_recorded", "model_calls": 0})
+                return {"status": "accepted", "event_id": event.event_id, "type": event_type, "model_calls": 0}
+
+            # regular inbound reply / market event: store inbound message + durable work
+            if event.text:
+                conn.execute(
+                    "INSERT INTO messages(message_id, direction, contact_id, prospect_id, thread_id, receipt_id, "
+                    "event_id, subject, body, action_type, metadata, sent_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        self._id("msg"),
+                        "inbound",
+                        event.contact_id,
+                        prospect_id,
+                        event.thread_id,
+                        None,
+                        event.event_id,
+                        event.subject,
+                        event.text,
+                        "inbound",
+                        json.dumps(
+                            {
+                                "event_type": event_type,
+                                "intent": event.metadata.get("intent"),
+                                "reply_purpose": event.metadata.get("reply_purpose") or event.metadata.get("intent") or "reply",
+                            },
+                            sort_keys=True,
+                        ),
+                        iso(event.received_at),
+                    ),
+                )
+            already_suppressed = self._is_suppressed(conn, event.contact_id)
+            work_item_id = None
+            if already_suppressed:
+                if opp_row and opp_row["outcome"] is None:
+                    self._update_opportunity(conn, opp_row["opportunity_id"], stage="opted_out", outcome="opted_out",
+                                             handoff_reason="explicit_opt_out", next_follow_up_at=None)
+            elif event.type == InboundEventType.CALENDAR_CONFIRMATION:
+                if event.contact_id and prospect_id:
+                    conn.execute(
+                        "INSERT INTO calendar_bookings(booking_id, contact_id, prospect_id, slot, receipt_id, provider_ref, "
+                        "status, created_at) VALUES(?,?,?,?,?,?,?,?)",
+                        (
+                            self._id("book"),
+                            event.contact_id,
+                            prospect_id,
+                            str(event.metadata.get("slot") or now_iso),
+                            None,
+                            event.metadata.get("provider_ref"),
+                            "confirmed",
+                            now_iso,
+                        ),
+                    )
+                    if opp_row:
+                        self._update_opportunity(conn, opp_row["opportunity_id"], stage="call_booked", outcome="call_booked",
+                                                 next_follow_up_at=None)
+            elif event.type in {InboundEventType.PILOT_STATUS_CHANGED}:
+                order_id = event.metadata.get("order_id")
+                if order_id:
+                    delivery_row = conn.execute("SELECT * FROM delivery_orders WHERE order_id=?", (order_id,)).fetchone()
+                    if delivery_row and opp_row:
+                        self._update_opportunity(conn, opp_row["opportunity_id"],
+                                                 fields={"last_order_status": event.metadata.get("status")})
+                    work_item_id, _ = self._enqueue_work(
+                        conn,
+                        purpose="pilot_status_update",
+                        cause_key=f"pilot_status:{event.event_id}",
+                        prospect_id=prospect_id,
+                        opportunity_id=opp_row["opportunity_id"] if opp_row else None,
+                        inbound_event_id=event.event_id,
+                        payload={
+                            "prospect_id": prospect_id,
+                            "contact_id": event.contact_id,
+                            "opportunity_id": opp_row["opportunity_id"] if opp_row else None,
+                            "order_id": order_id,
+                            "latest_event": {
+                                "event_id": event.event_id,
+                                "text": event.text,
+                                "subject": event.subject,
+                                "metadata": event.metadata,
+                                "type": event_type,
+                            },
+                        },
+                    )
+                    if opp_row:
+                        self._update_opportunity(conn, opp_row["opportunity_id"], next_follow_up_at=None)
+            else:
+                purpose = "reply" if event.type == InboundEventType.REPLY else (
+                    "new_prospect" if event.type == InboundEventType.NEW_PROSPECT else "reply"
+                )
+                if opp_row:
+                    current_stage = opp_row["stage"]
+                    if current_stage in {"new", "researching", "researched", "contacted", "qualified"}:
+                        self._update_opportunity(conn, opp_row["opportunity_id"], stage="replied", next_follow_up_at=None)
+                payload = {
+                    "prospect_id": prospect_id,
+                    "contact_id": event.contact_id,
+                    "opportunity_id": opp_row["opportunity_id"] if opp_row else None,
+                    "latest_event": {
+                        "event_id": event.event_id,
+                        "text": event.text,
+                        "subject": event.subject,
+                        "metadata": event.metadata,
+                        "type": event_type,
+                        "received_at": iso(event.received_at),
+                    },
+                    "reply_purpose": event.metadata.get("reply_purpose") or event.metadata.get("intent") or "reply",
+                }
+                cause = f"reply:{event.event_id}" if purpose == "reply" else f"new_prospect:{event.event_id}"
+                work_item_id, _ = self._enqueue_work(
+                    conn,
+                    purpose=purpose,
+                    cause_key=cause,
+                    prospect_id=prospect_id,
+                    opportunity_id=opp_row["opportunity_id"] if opp_row else None,
+                    inbound_event_id=event.event_id,
+                    payload=payload,
+                )
+            conn.execute("UPDATE inbox_events SET status='processed' WHERE event_id=?", (event.event_id,))
+            self._trace(
+                conn,
+                TraceKind.INGRESS,
+                work_item_id=work_item_id,
+                prospect_id=prospect_id,
+                data={
+                    "event_id": event.event_id,
+                    "type": event_type,
+                    "result": "accepted" if work_item_id else "recorded_no_work",
+                    "work_item_id": work_item_id,
+                    "model_calls": 0,
+                },
+            )
+            return {
+                "status": "accepted",
+                "event_id": event.event_id,
+                "type": event_type,
+                "inbox_row_created": True,
+                "work_item_id": work_item_id,
+                "model_calls": 0,
+            }
+
+    # ------------------------------------------------------------------ quarantine
+    def _record_quarantine(
+        self,
+        conn,
+        *,
+        source_table: str,
+        source_id: str,
+        cause: str,
+        payload: dict[str, Any] | None,
+        ts: str,
+    ) -> str:
+        letter_id = self._id("dl")
+        conn.execute(
+            "INSERT INTO dead_letters(letter_id, source_table, source_id, cause, payload, status, created_at, "
+            "original_cause) VALUES(?,?,?,?,?,?,?,?)",
+            (
+                letter_id,
+                source_table,
+                source_id,
+                cause,
+                json.dumps(payload or {}, sort_keys=True, default=str),
+                "quarantined",
+                ts,
+                cause,
+            ),
+        )
+        return letter_id
+
+    # ================================================================== OWNER COMMANDS
+    def _authorize(self, principal: Principal, command) -> None:
+        scope_by_type = {
+            OwnerCommandType.APPROVE_ACTION: "approvals",
+            OwnerCommandType.REJECT_APPROVAL: "approvals",
+            OwnerCommandType.REJECT_DRAFT: "approvals",
+            OwnerCommandType.EDIT_DRAFT: "approvals",
+            OwnerCommandType.UPDATE_PRICE: "prices",
+            OwnerCommandType.UPDATE_RULE: "rules",
+            OwnerCommandType.APPROVE_TEMPLATE: "templates",
+            OwnerCommandType.SET_GOAL: "goal",
+            OwnerCommandType.STOP: "control",
+            OwnerCommandType.RESUME: "control",
+            OwnerCommandType.FORGET_SUBJECT: "forget",
+            OwnerCommandType.REPLACE_FACT: "rules",
+            OwnerCommandType.STAKEHOLDER_ANSWER: "stakeholders.answer",
+            OwnerCommandType.ACTIVATE_CANDIDATE: "candidates",
+            OwnerCommandType.REDRIVE_DEAD_LETTER: "rules",
+            OwnerCommandType.ADJUST_PLAN: "plans",
+        }
+        needed = scope_by_type.get(command.type)
+        if needed is None or not principal.has(needed):
+            self._trace_now(
+                TraceKind.AUTH,
+                data={"event": "owner_command_denied", "command_id": command.command_id,
+                      "actor": principal.actor_id, "scope_required": needed},
+            )
+            raise UnauthorizedError(f"scope_required:{needed}")
+
+    def _record_command(self, conn, principal: Principal, command, status: str, result: dict[str, Any]) -> None:
+        conn.execute(
+            "INSERT OR REPLACE INTO owner_commands(command_id, type, actor_id, verified_channel, issued_at, received_at, "
+            "payload, result, status) VALUES(?,?,?,?,?,?,?,?,?)",
+            (
+                command.command_id,
+                command.type.value if hasattr(command.type, "value") else str(command.type),
+                principal.actor_id,
+                principal.channel,
+                iso(command.issued_at),
+                self._now_iso(),
+                command.model_dump_json(),
+                json.dumps(result, sort_keys=True, default=str),
+                status,
+            ),
+        )
+
+    def submit_owner_command(self, command, credential: str | None) -> dict[str, Any]:
+        principal = self.auth.authenticate_command(credential)
+        existing = self.db.fetch_one("SELECT result, status FROM owner_commands WHERE command_id=?", (command.command_id,))
+        if existing:
+            return json.loads(existing["result"] or "{}")
+        self._authorize(principal, command)
+        if isinstance(command, ForgetSubjectCommand):
+            return self._handle_forget_command(principal, command)
+        rejected_reason: str | None = None
+        result: dict[str, Any] = {}
+        with self.db.transaction() as conn:
+            try:
+                result = self._apply_command(conn, principal, command)
+            except CommandRejected as exc:
+                # Persist any domain state such as approval expiry/staleness
+                # alongside the rejection record in the same transaction.
+                rejected_reason = str(exc)
+                result = {"status": "rejected", "reason": rejected_reason}
+                self._record_command(conn, principal, command, "rejected", result)
+                self._trace(
+                    conn,
+                    TraceKind.ERROR,
+                    data={"event": "owner_command_rejected", "command_id": command.command_id,
+                          "type": command.type.value if hasattr(command.type, "value") else str(command.type),
+                          "reason": rejected_reason},
+                )
+            else:
+                self._record_command(conn, principal, command, "applied", result)
+        if rejected_reason is not None:
+            raise CommandRejected(rejected_reason)
+        return result
+
+    def _apply_command(self, conn, principal: Principal, command) -> dict[str, Any]:
+        if isinstance(command, ApproveActionCommand):
+            return self._cmd_approve_action(conn, principal, command)
+        if isinstance(command, RejectApprovalCommand):
+            return self._cmd_reject_approval(conn, principal, command)
+        if isinstance(command, RejectDraftCommand):
+            return self._cmd_reject_draft(conn, principal, command)
+        if isinstance(command, EditDraftCommand):
+            return self._cmd_edit_draft(conn, principal, command)
+        if isinstance(command, UpdatePriceCommand):
+            return self._cmd_update_price(conn, principal, command)
+        if isinstance(command, UpdateRuleCommand):
+            return self._cmd_update_rule(conn, principal, command)
+        if isinstance(command, ApproveTemplateCommand):
+            return self._cmd_approve_template(conn, principal, command)
+        if isinstance(command, SetGoalCommand):
+            return self._cmd_set_goal(conn, principal, command)
+        if isinstance(command, StopCommand):
+            return self._cmd_stop(conn, principal, command)
+        if isinstance(command, ResumeCommand):
+            return self._cmd_resume(conn, principal, command)
+        if isinstance(command, ReplaceFactCommand):
+            return self._cmd_replace_fact(conn, principal, command)
+        if isinstance(command, StakeholderAnswerCommand):
+            return self._cmd_stakeholder_answer(conn, principal, command)
+        if isinstance(command, ActivateCandidateCommand):
+            return self._cmd_activate_candidate(conn, principal, command)
+        if isinstance(command, RedriveDeadLetterCommand):
+            return self._cmd_redrive_dead_letter(conn, principal, command)
+        if isinstance(command, AdjustPlanCommand):
+            return self._cmd_adjust_plan(conn, principal, command)
+        raise CommandRejected("unsupported_command")
+
+    # ---- approvals
+    def _approval_row(self, conn, approval_id: str):
+        return conn.execute("SELECT * FROM approvals WHERE approval_id=?", (approval_id,)).fetchone()
+
+    def _cmd_approve_action(self, conn, principal: Principal, cmd: ApproveActionCommand) -> dict[str, Any]:
+        now = self._now()
+        now_iso = iso(now)
+        approval = self._approval_row(conn, cmd.approval_id)
+        if approval is None:
+            raise CommandRejected("unknown_approval")
+        if approval["status"] != "pending":
+            raise CommandRejected(f"approval_not_pending:{approval['status']}")
+        if approval["expires_at"] and parse_iso(approval["expires_at"]) <= now:
+            conn.execute("UPDATE approvals SET status='expired', reason='expired' WHERE approval_id=?", (cmd.approval_id,))
+            conn.execute("UPDATE outbox_actions SET status='expired', held_reason='approval_expired', updated_at=? "
+                         "WHERE action_id=?", (now_iso, approval["action_id"]))
+            raise CommandRejected("approval_expired")
+        if approval["payload_hash"] != cmd.payload_hash:
+            raise CommandRejected("payload_hash_mismatch")
+        if approval["registry_version"] != cmd.registry_version:
+            raise CommandRejected("registry_version_mismatch")
+        action = self._action_row(conn, approval["action_id"])
+        if action is None:
+            raise CommandRejected("unknown_action")
+        if action["status"] not in ("pending_approval",):
+            raise CommandRejected(f"action_not_pending_approval:{action['status']}")
+        if action["payload_hash"] != approval["payload_hash"] or int(action["payload_revision"]) != int(approval["revision"]):
+            raise CommandRejected("stale_action_revision")
+        payload = json.loads(action["payload"])
+        if action["action_type"] in ("quote", "pilot_order"):
+            product_id = payload.get("product_id") or (payload.get("order") or {}).get("product_id")
+            product_record = self.registry.get_record("product", product_id)
+            product = validate_entry("product", product_record.data)
+            if product.pricing.price_revision_id != approval["registry_version"] or (
+                approval["price_credits"] is not None and approval["price_credits"] != product.pricing.list_price_credits
+            ):
+                conn.execute("UPDATE approvals SET status='stale', reason='stale_price_version' WHERE approval_id=?",
+                             (cmd.approval_id,))
+                conn.execute("UPDATE outbox_actions SET status='held', held_reason='stale_price_version', updated_at=? "
+                             "WHERE action_id=?", (now_iso, action["action_id"]))
+                raise CommandRejected("stale_price_version")
+        conn.execute(
+            "UPDATE approvals SET status='approved', approved_by=?, decided_at=?, reason=? WHERE approval_id=?",
+            (principal.actor_id, now_iso, cmd.note or "approved", cmd.approval_id),
+        )
+        dispatch_after = action["dispatch_after"] or now_iso
+        conn.execute(
+            "UPDATE outbox_actions SET status='eligible', dispatch_after=?, updated_at=? WHERE action_id=?",
+            (dispatch_after, now_iso, action["action_id"]),
+        )
+        self._trace(
+            conn,
+            TraceKind.POLICY_DECISION,
+            action_id=action["action_id"],
+            prospect_id=action["prospect_id"],
+            data={
+                "event": "owner_approved",
+                "approval_id": cmd.approval_id,
+                "action_id": action["action_id"],
+                "actor": principal.actor_id,
+                "verified_channel": principal.channel,
+                "payload_hash": approval["payload_hash"],
+                "registry_version": approval["registry_version"],
+                "revision": approval["revision"],
+            },
+        )
+        return {"status": "applied", "approval_id": cmd.approval_id, "action_id": action["action_id"],
+                "action_status": "eligible"}
+
+    def _cmd_reject_approval(self, conn, principal: Principal, cmd: RejectApprovalCommand) -> dict[str, Any]:
+        approval = self._approval_row(conn, cmd.approval_id)
+        if approval is None:
+            raise CommandRejected("unknown_approval")
+        if approval["status"] != "pending":
+            raise CommandRejected(f"approval_not_pending:{approval['status']}")
+        now_iso = self._now_iso()
+        reason = cmd.reason or "rejected_by_owner"
+        conn.execute("UPDATE approvals SET status='rejected', approved_by=?, decided_at=?, reason=? WHERE approval_id=?",
+                     (principal.actor_id, now_iso, reason, cmd.approval_id))
+        conn.execute("UPDATE outbox_actions SET status='rejected', held_reason=?, updated_at=? WHERE action_id=?",
+                     (reason, now_iso, approval["action_id"]))
+        self._trace(conn, TraceKind.POLICY_DECISION, action_id=approval["action_id"],
+                    data={"event": "owner_rejected", "approval_id": cmd.approval_id, "reason": reason,
+                          "actor": principal.actor_id})
+        return {"status": "applied", "approval_id": cmd.approval_id, "reason": reason}
+
+    def _cmd_reject_draft(self, conn, principal: Principal, cmd: RejectDraftCommand) -> dict[str, Any]:
+        action = self._action_row(conn, cmd.action_id)
+        if action is None:
+            raise CommandRejected("unknown_action")
+        if action["status"] not in ("pending_approval", "eligible", "held"):
+            raise CommandRejected(f"action_not_rejectable:{action['status']}")
+        now_iso = self._now_iso()
+        reason = cmd.reason or "rejected_by_owner"
+        conn.execute("UPDATE outbox_actions SET status='rejected', held_reason=?, updated_at=? WHERE action_id=?",
+                     (reason, now_iso, cmd.action_id))
+        conn.execute("UPDATE approvals SET status='rejected', reason=? WHERE action_id=? AND status='pending'",
+                     (reason, cmd.action_id))
+        self._trace(conn, TraceKind.POLICY_DECISION, action_id=cmd.action_id, prospect_id=action["prospect_id"],
+                    data={"event": "draft_rejected", "reason": reason, "actor": principal.actor_id})
+        return {"status": "applied", "action_id": cmd.action_id, "reason": reason}
+
+    def _cmd_edit_draft(self, conn, principal: Principal, cmd: EditDraftCommand) -> dict[str, Any]:
+        action = self._action_row(conn, cmd.action_id)
+        if action is None:
+            raise CommandRejected("unknown_action")
+        if action["status"] not in ("pending_approval", "held"):
+            raise CommandRejected(f"action_not_editable:{action['status']}")
+        payload = json.loads(action["payload"])
+        template_id = payload.get("template_id")
+        template = self.registry.template(template_id) if template_id else None
+        if template is None:
+            raise CommandRejected("unknown_template")
+        product = self.registry.get_optional("product", payload.get("product_id"))
+        try:
+            rendered = render_message(
+                template=template,
+                product=product,
+                contact_name=payload.get("contact_name", "there"),
+                company=payload.get("company", ""),
+                free_text=cmd.new_free_text,
+                claim_refs=payload.get("claim_refs") or [],
+                price_credits=payload.get("price_credits"),
+                price_revision_id=payload.get("price_revision_id"),
+                order_id=payload.get("order_id"),
+                status=payload.get("status"),
+                subject_context=payload.get("subject_context"),
+            )
+        except ClaimBlocked as exc:
+            raise CommandRejected(f"edit_blocked:{exc.reason}") from exc
+        now_iso = self._now_iso()
+        proposal = payload.get("proposal") or {}
+        proposal["free_text"] = cmd.new_free_text
+        payload["proposal"] = proposal
+        payload["free_text"] = cmd.new_free_text
+        payload["rendered"] = rendered
+        payload["payload_revision"] = int(action["payload_revision"]) + 1
+        new_hash = payload_hash(payload)
+        revision = int(action["payload_revision"]) + 1
+        conn.execute("UPDATE approvals SET status='superseded', reason='payload_edited' WHERE action_id=? AND status='pending'",
+                     (cmd.action_id,))
+        conn.execute(
+            "UPDATE outbox_actions SET payload=?, rendered_payload=?, payload_hash=?, payload_revision=?, "
+            "status='pending_approval', updated_at=? WHERE action_id=?",
+            (json.dumps(payload, sort_keys=True), rendered["body"], new_hash, revision, now_iso, cmd.action_id),
+        )
+        approval_id = self._id("apr")
+        expires_at = iso(self._now() + timedelta(seconds=self.settings.approval_ttl_seconds))
+        conn.execute(
+            "INSERT INTO approvals(approval_id, action_id, operation_id, revision, requested_at, requested_by, status, "
+            "expires_at, payload_hash, recipient, registry_version, price_credits, product_id) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                approval_id,
+                cmd.action_id,
+                action["operation_id"],
+                revision,
+                now_iso,
+                "operator",
+                "pending",
+                expires_at,
+                new_hash,
+                action["contact_id"],
+                action["registry_version"],
+                action["price_credits"],
+                payload.get("product_id"),
+            ),
+        )
+        conn.execute("UPDATE outbox_actions SET approval_id=? WHERE action_id=?", (approval_id, cmd.action_id))
+        if template_id:
+            remember(
+                conn,
+                scope="business",
+                scope_id="owner",
+                key=f"owner_edit:{template_id}",
+                value=cmd.new_free_text,
+                source=f"owner_command:{cmd.command_id}",
+                observed_at=now_iso,
+                source_type="owner_edit",
+            )
+        self._trace(
+            conn,
+            TraceKind.POLICY_DECISION,
+            action_id=cmd.action_id,
+            prospect_id=action["prospect_id"],
+            data={"event": "draft_edited", "actor": principal.actor_id, "new_hash": new_hash,
+                  "revision": revision, "new_approval_id": approval_id, "template_id": template_id},
+        )
+        return {"status": "applied", "action_id": cmd.action_id, "payload_hash": new_hash,
+                "revision": revision, "approval_id": approval_id}
+
+    # ---- price / rule / template changes
+    def _invalidate_actions_for_change(
+        self,
+        conn,
+        *,
+        scope_type: str,
+        target_id: str | None,
+        new_version: str,
+        reason: str,
+        now_iso: str,
+        product_price: int | None = None,
+        price_revision_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            "SELECT * FROM outbox_actions WHERE status IN ('pending_approval','eligible','held') ORDER BY created_at"
+        ).fetchall()
+        affected: list[dict[str, Any]] = []
+        for row in rows:
+            payload = json.loads(row["payload"])
+            product_id = payload.get("product_id") or (payload.get("order") or {}).get("product_id")
+            agent_id = (payload.get("proposal") or {}).get("agent_id")
+            if scope_type == "product" and product_id != target_id:
+                continue
+            if scope_type == "agent" and agent_id != target_id:
+                continue
+            if scope_type not in {"business", "product", "agent"}:
+                continue
+            conn.execute(
+                "UPDATE outbox_actions SET status='held', held_reason=?, updated_at=? WHERE action_id=?",
+                (reason, now_iso, row["action_id"]),
+            )
+            conn.execute(
+                "UPDATE approvals SET status='stale', reason=? WHERE action_id=? AND status='pending'",
+                (reason, row["action_id"]),
+            )
+            affected.append(
+                {
+                    "action_id": row["action_id"],
+                    "action_type": row["action_type"],
+                    "prospect_id": row["prospect_id"],
+                    "contact_id": row["contact_id"],
+                    "opportunity_id": payload.get("opportunity_id"),
+                    "operation_id": row["operation_id"],
+                    "outbox_key": row["outbox_key"],
+                    "price_credits": row["price_credits"],
+                    "product_id": product_id,
+                }
+            )
+            if row["action_type"] == "quote":
+                opp = self._opportunity_row(conn, row["prospect_id"])
+                opp_id = opp["opportunity_id"] if opp else payload.get("opportunity_id")
+                work_item_id, created = self._enqueue_work(
+                    conn,
+                    purpose="reprice",
+                    cause_key=f"reprice:{row['action_id']}:{new_version}",
+                    prospect_id=row["prospect_id"],
+                    opportunity_id=opp_id,
+                    payload={
+                        "prospect_id": row["prospect_id"],
+                        "opportunity_id": opp_id,
+                        "contact_id": row["contact_id"],
+                        "product_id": product_id,
+                        "original_action_id": row["action_id"],
+                        "original_operation_id": row["operation_id"],
+                        "original_outbox_key": row["outbox_key"],
+                        "previous_price_credits": row["price_credits"],
+                        "new_price_credits": product_price,
+                        "price_revision_id": price_revision_id,
+                    },
+                )
+                if created:
+                    affected[-1]["requeued_work"] = work_item_id
+            elif row["action_type"] == "pilot_order":
+                if row["prospect_id"]:
+                    self._insert_owner_notice_action(
+                        conn,
+                        action_ref=f"stale_order:{row['action_id']}:{new_version}",
+                        title="Held pilot order after change",
+                        body=(
+                            f"Pilot order {row['action_id']} for {row['prospect_id']} was held because "
+                            f"{reason}; fresh owner approval and terms are required."
+                        ),
+                        prospect_id=row["prospect_id"],
+                        now_iso=now_iso,
+                        metadata={"action_id": row["action_id"], "reason": reason},
+                    )
+        return affected
+
+    def _cmd_update_price(self, conn, principal: Principal, cmd: UpdatePriceCommand) -> dict[str, Any]:
+        record = self.registry.get_record("product", cmd.product_id)
+        current = validate_entry("product", record.data)
+        if current.status != "active":
+            raise CommandRejected("product_not_active")
+        now = self._now()
+        now_iso = iso(now)
+        new_version = next_version(current.version, "minor")
+        revision_num = 1
+        match = re.match(r"^V(\d+)$", current.pricing.price_revision_id)
+        if match:
+            revision_num = int(match.group(1)) + 1
+        new_revision = f"V{revision_num}"
+        data = current.model_dump(mode="json")
+        data["version"] = new_version
+        data["pricing"]["list_price_credits"] = cmd.price_credits
+        data["pricing"]["price_revision_id"] = new_revision
+        data["pricing"]["effective_at"] = now_iso
+        data["lineage"] = f"Price changed from {current.pricing.list_price_credits} to {cmd.price_credits} credits by {principal.actor_id}: {cmd.change_reason}"
+        self.registry.insert_entry(
+            "product", data, status="active", effective_at=now, created_at=now, change_reason=cmd.change_reason or "owner_price_change", supersede=True, conn=conn
+        )
+        self.terms_cache.invalidate(cmd.product_id)
+        affected = self._invalidate_actions_for_change(
+            conn,
+            scope_type="product",
+            target_id=cmd.product_id,
+            new_version=new_version,
+            reason="stale_price_version",
+            now_iso=now_iso,
+            product_price=cmd.price_credits,
+            price_revision_id=new_revision,
+        )
+        self._trace(
+            conn,
+            TraceKind.REGISTRY_CHANGE,
+            data={
+                "event": "price_updated",
+                "product_id": cmd.product_id,
+                "old_price_credits": current.pricing.list_price_credits,
+                "new_price_credits": cmd.price_credits,
+                "old_revision": current.pricing.price_revision_id,
+                "new_revision": new_revision,
+                "registry_version": new_version,
+                "effective_at": now_iso,
+                "invalidated_actions": [a["action_id"] for a in affected],
+                "actor": principal.actor_id,
+            },
+        )
+        return {
+            "status": "applied",
+            "product_id": cmd.product_id,
+            "registry_version": new_version,
+            "price_revision_id": new_revision,
+            "price_credits": cmd.price_credits,
+            "effective_at": now_iso,
+            "invalidated_actions": [a["action_id"] for a in affected],
+            "requeued_work": [a["requeued_work"] for a in affected if a.get("requeued_work")],
+        }
+
+    def _cmd_update_rule(self, conn, principal: Principal, cmd: UpdateRuleCommand) -> dict[str, Any]:
+        owner = self.registry.owner()
+        now = self._now()
+        now_iso = iso(now)
+        new_version = next_version(owner.version, "minor")
+        data = owner.model_dump(mode="json")
+        data["version"] = new_version
+        rules = data.setdefault("rules", [])
+        updated = False
+        for rule in rules:
+            if rule["rule_id"] == cmd.rule_id:
+                rule["text"] = cmd.text
+                rule["scope"] = cmd.scope
+                rule["source"] = f"owner_command:{cmd.command_id}"
+                rule["created_at"] = now_iso
+                updated = True
+                break
+        if not updated:
+            rules.append(
+                {
+                    "rule_id": cmd.rule_id,
+                    "text": cmd.text,
+                    "scope": cmd.scope,
+                    "owner_id": owner.owner_id,
+                    "source": f"owner_command:{cmd.command_id}",
+                    "created_at": now_iso,
+                }
+            )
+        self.registry.insert_entry(
+            "owner", data, status="active", effective_at=now, created_at=now,
+            change_reason=cmd.rationale or f"rule {cmd.rule_id} updated", supersede=True, conn=conn,
+        )
+        if cmd.scope.startswith("product:"):
+            scope_type, target = "product", cmd.scope.split(":", 1)[1]
+        elif cmd.scope.startswith("agent:"):
+            scope_type, target = "agent", cmd.scope.split(":", 1)[1]
+        else:
+            scope_type, target = "business", None
+        affected = self._invalidate_actions_for_change(
+            conn,
+            scope_type=scope_type,
+            target_id=target,
+            new_version=new_version,
+            reason="rule_version_changed",
+            now_iso=now_iso,
+        )
+        self._trace(
+            conn,
+            TraceKind.REGISTRY_CHANGE,
+            data={
+                "event": "rule_updated",
+                "rule_id": cmd.rule_id,
+                "scope": cmd.scope,
+                "owner_registry_version": new_version,
+                "effective_at": now_iso,
+                "invalidated_actions": [a["action_id"] for a in affected],
+                "actor": principal.actor_id,
+            },
+        )
+        return {
+            "status": "applied",
+            "rule_id": cmd.rule_id,
+            "owner_registry_version": new_version,
+            "effective_at": now_iso,
+            "invalidated_actions": [a["action_id"] for a in affected],
+        }
+
+    def _cmd_approve_template(self, conn, principal: Principal, cmd: ApproveTemplateCommand) -> dict[str, Any]:
+        now = self._now()
+        now_iso = iso(now)
+        existing = self.registry.get_optional("instruction", cmd.template_id)
+        version = next_version(existing.version, "minor") if existing else "1.0.0"
+        data = {
+            "template_id": cmd.template_id,
+            "version": version,
+            "status": "approved",
+            "kind": cmd.template_kind,
+            "subject_template": cmd.subject_template,
+            "body_template": cmd.body_template,
+            "allowed_free_text": cmd.allowed_free_text,
+            "requires_approval": cmd.requires_approval,
+            "owner_scope": "business",
+        }
+        self.registry.insert_entry(
+            "instruction", data, status="active", effective_at=now, created_at=now,
+            change_reason=f"template approved by {principal.actor_id}", supersede=True, conn=conn,
+        )
+        self._trace(conn, TraceKind.REGISTRY_CHANGE,
+                    data={"event": "template_approved", "template_id": cmd.template_id, "version": version,
+                          "actor": principal.actor_id, "effective_at": now_iso})
+        return {"status": "applied", "template_id": cmd.template_id, "version": version, "effective_at": now_iso}
+
+    # ---- control
+    def _cmd_stop(self, conn, principal: Principal, cmd: StopCommand) -> dict[str, Any]:
+        control = self._control(conn)
+        new_version = int(control["control_version"]) + 1
+        now_iso = self._now_iso()
+        conn.execute(
+            "UPDATE control SET stopped=1, control_version=?, updated_at=?, reason=? WHERE id=1",
+            (new_version, now_iso, cmd.reason),
+        )
+        self._trace(conn, TraceKind.CONTROL,
+                    data={"event": "stop", "actor": principal.actor_id, "control_version": new_version,
+                          "reason": cmd.reason, "stopped": True, "effective_at": now_iso})
+        return {"status": "applied", "stopped": True, "control_version": new_version, "effective_at": now_iso}
+
+    def _cmd_resume(self, conn, principal: Principal, cmd: ResumeCommand) -> dict[str, Any]:
+        control = self._control(conn)
+        new_version = int(control["control_version"]) + 1
+        now_iso = self._now_iso()
+        conn.execute(
+            "UPDATE control SET stopped=0, control_version=?, updated_at=?, reason=? WHERE id=1",
+            (new_version, now_iso, cmd.reason),
+        )
+        self._trace(conn, TraceKind.CONTROL,
+                    data={"event": "resume", "actor": principal.actor_id, "control_version": new_version,
+                          "reason": cmd.reason, "stopped": False, "effective_at": now_iso})
+        return {"status": "applied", "stopped": False, "control_version": new_version, "effective_at": now_iso}
+
+    def stop(self, *, credential: str, reason: str = "", command_id: str | None = None) -> dict[str, Any]:
+        return self.submit_owner_command(
+            StopCommand(command_id=command_id or self._id("cmd"), issued_at=self._now(), reason=reason),
+            credential,
+        )
+
+    def resume(self, *, credential: str, reason: str = "", command_id: str | None = None) -> dict[str, Any]:
+        return self.submit_owner_command(
+            ResumeCommand(command_id=command_id or self._id("cmd"), issued_at=self._now(), reason=reason),
+            credential,
+        )
+
+    def is_stopped(self) -> bool:
+        return bool(self._control()["stopped"])
+
+    # ---- goal / plan / fact / stakeholder / candidate / dead letter
+    def _cmd_set_goal(self, conn, principal: Principal, cmd: SetGoalCommand) -> dict[str, Any]:
+        now = self._now()
+        now_iso = iso(now)
+        conn.execute("UPDATE goals SET active=0")
+        goal_id = self._id("goal")
+        conn.execute(
+            "INSERT INTO goals(goal_id, metric, target, window_start, window_end, counting_rule, created_at, active) "
+            "VALUES(?,?,?,?,?,?,?,1)",
+            (goal_id, cmd.metric, cmd.target, now_iso, iso(now + timedelta(days=cmd.window_days)),
+             cmd.counting_rule, now_iso),
+        )
+        self._trace(conn, TraceKind.GOAL, data={"event": "goal_set", "metric": cmd.metric, "target": cmd.target,
+                                                 "window_days": cmd.window_days, "actor": principal.actor_id})
+        return {"status": "applied", "goal_id": goal_id, "metric": cmd.metric, "target": cmd.target}
+
+    def _cmd_replace_fact(self, conn, principal: Principal, cmd: ReplaceFactCommand) -> dict[str, Any]:
+        entry_id = remember(
+            conn,
+            scope=cmd.scope,
+            scope_id=cmd.scope_id,
+            key=cmd.key,
+            value=cmd.value,
+            source=f"owner_command:{cmd.command_id}",
+            observed_at=self._now_iso(),
+            source_type="owner_verified_replacement",
+            meta={"note": cmd.source_note},
+        )
+        self._trace(conn, TraceKind.MEMORY, data={"event": "fact_replaced", "scope": cmd.scope,
+                                                  "scope_id": cmd.scope_id, "key": cmd.key,
+                                                  "entry_id": entry_id, "source": f"owner_command:{cmd.command_id}",
+                                                  "actor": principal.actor_id})
+        return {"status": "applied", "entry_id": entry_id, "scope": cmd.scope, "scope_id": cmd.scope_id, "key": cmd.key}
+
+    def _cmd_stakeholder_answer(self, conn, principal: Principal, cmd: StakeholderAnswerCommand) -> dict[str, Any]:
+        owner = self.registry.owner()
+        if principal.role != "owner":
+            registered = next((s for s in owner.stakeholders if s.stakeholder_id == principal.actor_id), None)
+            if registered is None:
+                raise CommandRejected("not_a_registered_stakeholder")
+            if cmd.topic not in registered.topics:
+                raise CommandRejected("topic_out_of_scope")
+            if cmd.activate_as_rule and not principal.has("rules.operational"):
+                raise CommandRejected("scope_required:rules.operational")
+        now = self._now()
+        now_iso = iso(now)
+        answer_id = self._id("ans")
+        conn.execute(
+            "INSERT INTO stakeholder_answers(answer_id, question_id, topic, answer, answered_by, verified_channel, "
+            "scope, committed_at) VALUES(?,?,?,?,?,?,?,?)",
+            (answer_id, cmd.note, cmd.topic, cmd.answer, principal.actor_id, principal.channel, cmd.scope, now_iso),
+        )
+        remember(
+            conn,
+            scope="business",
+            scope_id="stakeholder_answers",
+            key=f"answer:{cmd.topic}",
+            value=cmd.answer,
+            source=f"owner_command:{cmd.command_id}",
+            observed_at=now_iso,
+            source_type="stakeholder_answer",
+            meta={"answered_by": principal.actor_id, "verified_channel": principal.channel, "scope": cmd.scope},
+        )
+        rule_result = None
+        if cmd.activate_as_rule:
+            owner_data = owner.model_dump(mode="json")
+            new_version = next_version(owner.version, "minor")
+            owner_data["version"] = new_version
+            rule_id = f"SA-{re.sub(r'[^A-Za-z0-9]+', '-', cmd.topic).upper()}"
+            rules = owner_data.setdefault("rules", [])
+            for rule in rules:
+                if rule["rule_id"] == rule_id:
+                    rule["text"] = cmd.answer
+                    rule["scope"] = cmd.scope
+                    rule["source"] = f"stakeholder:{principal.actor_id}"
+                    rule["created_at"] = now_iso
+                    break
+            else:
+                rules.append(
+                    {
+                        "rule_id": rule_id,
+                        "text": cmd.answer,
+                        "scope": cmd.scope,
+                        "owner_id": owner.owner_id,
+                        "source": f"stakeholder:{principal.actor_id}",
+                        "created_at": now_iso,
+                    }
+                )
+            self.registry.insert_entry(
+                "owner", owner_data, status="active", effective_at=now, created_at=now,
+                change_reason=f"stakeholder answer recorded for {cmd.topic}", supersede=True, conn=conn,
+            )
+            rule_result = {"rule_id": rule_id, "owner_registry_version": new_version}
+        self._trace(
+            conn,
+            TraceKind.MEMORY,
+            data={"event": "stakeholder_answer", "answer_id": answer_id, "topic": cmd.topic,
+                  "answered_by": principal.actor_id, "verified_channel": principal.channel,
+                  "scope": cmd.scope, "activated_rule": rule_result},
+        )
+        return {"status": "applied", "answer_id": answer_id, "topic": cmd.topic, "answered_by": principal.actor_id,
+                "rule": rule_result}
+
+    def _cmd_adjust_plan(self, conn, principal: Principal, cmd: AdjustPlanCommand) -> dict[str, Any]:
+        plan_id = self._id("plan")
+        conn.execute(
+            "INSERT INTO plans(plan_id, plan_ref, adjustment, metric, target, created_at) VALUES(?,?,?,?,?,?)",
+            (plan_id, cmd.plan_ref, cmd.adjustment, cmd.metric, cmd.target, self._now_iso()),
+        )
+        self._trace(conn, TraceKind.GOAL, data={"event": "plan_adjusted", "plan_ref": cmd.plan_ref,
+                                                "adjustment": cmd.adjustment, "metric": cmd.metric,
+                                                "target": cmd.target, "actor": principal.actor_id})
+        return {"status": "applied", "plan_id": plan_id, "plan_ref": cmd.plan_ref, "adjustment": cmd.adjustment}
+
+    def _cmd_activate_candidate(self, conn, principal: Principal, cmd: ActivateCandidateCommand) -> dict[str, Any]:
+        row = conn.execute("SELECT * FROM candidates WHERE candidate_id=?", (cmd.candidate_id,)).fetchone()
+        if row is None:
+            raise CommandRejected("unknown_candidate")
+        if row["status"] == "active":
+            return {"status": "applied", "candidate_id": cmd.candidate_id, "candidate_status": "active"}
+        results = json.loads(row["results"] or "null")
+        required = json.loads(row["required_cases"] or "[]")
+        if not results or not results.get("all_required_passed"):
+            raise CommandRejected("candidate_failed_required_evals")
+        case_results = results.get("case_results") or {}
+        for case_id in required:
+            if case_id not in case_results:
+                raise CommandRejected(f"missing_required_eval:{case_id}")
+            if not case_results[case_id].get("all_trials_passed"):
+                raise CommandRejected(f"failed_required_eval:{case_id}")
+        now_iso = self._now_iso()
+        conn.execute(
+            "UPDATE candidates SET status='active', activated_at=? WHERE candidate_id=?",
+            (now_iso, cmd.candidate_id),
+        )
+        self._trace(conn, TraceKind.GOAL, data={"event": "candidate_activated", "candidate_id": cmd.candidate_id,
+                                                "kind": row["kind"], "version": row["version"],
+                                                "pass_power_k": results.get("pass_power_k")})
+        return {"status": "applied", "candidate_id": cmd.candidate_id, "candidate_status": "active"}
+
+    def _cmd_redrive_dead_letter(self, conn, principal: Principal, cmd: RedriveDeadLetterCommand) -> dict[str, Any]:
+        letter = conn.execute("SELECT * FROM dead_letters WHERE letter_id=?", (cmd.letter_id,)).fetchone()
+        if letter is None:
+            raise CommandRejected("unknown_dead_letter")
+        if letter["status"] not in ("quarantined", "repaired"):
+            raise CommandRejected(f"dead_letter_not_redrivable:{letter['status']}")
+        if letter["source_table"] != "work_items":
+            raise CommandRejected("unsupported_dead_letter_source")
+        work = conn.execute("SELECT * FROM work_items WHERE work_item_id=?", (letter["source_id"],)).fetchone()
+        if work is None:
+            raise CommandRejected("missing_source_work_item")
+        payload = json.loads(letter["payload"] or "{}")
+        if cmd.repair:
+            payload.update(cmd.repair)
+        now_iso = self._now_iso()
+        original_cause = letter["original_cause"] or letter["cause"]
+        conn.execute(
+            "UPDATE work_items SET payload=?, status=?, failure_cause=NULL, updated_at=?, retry_count=retry_count+1 "
+            "WHERE work_item_id=?",
+            (json.dumps(payload, sort_keys=True), WorkStatus.QUEUED.value, now_iso, work["work_item_id"]),
+        )
+        conn.execute(
+            "UPDATE dead_letters SET status='redriven', resolved_at=?, resolution=?, original_cause=? WHERE letter_id=?",
+            (now_iso, f"redrive_queued:{work['work_item_id']}", original_cause, cmd.letter_id),
+        )
+        self._trace(
+            conn,
+            TraceKind.DEAD_LETTER,
+            work_item_id=work["work_item_id"],
+            prospect_id=work["prospect_id"],
+            data={"event": "dead_letter_redriven", "letter_id": cmd.letter_id, "work_item_id": work["work_item_id"],
+                  "original_cause": original_cause, "cause": letter["cause"], "repair_keys": sorted(cmd.repair.keys()),
+                  "actor": principal.actor_id},
+        )
+        return {"status": "applied", "letter_id": cmd.letter_id, "work_item_id": work["work_item_id"],
+                "original_cause": original_cause, "requeued": True}
+
+    # ---- forgetting
+    def _handle_forget_command(self, principal: Principal, cmd: ForgetSubjectCommand) -> dict[str, Any]:
+        with self.db.transaction() as conn:
+            result, terms = forget_in_transaction(
+                conn,
+                scope=cmd.scope,
+                scope_id=cmd.scope_id,
+                reason=cmd.reason,
+                requested_by=principal.actor_id,
+                now_iso=self._now_iso(),
+            )
+            self._trace(conn, TraceKind.MEMORY, data={"event": "subject_forgotten", **result})
+            self._record_command(conn, principal, cmd, "applied", result)
+        files_changed = scrub_files(self.scrub_roots, terms)
+        result["files_scrubbed"] = files_changed
+        return result
+
+    # ---- candidate registration helper (used by eval runner/tests)
+    def register_candidate(
+        self,
+        *,
+        candidate_id: str,
+        kind: str,
+        version: str,
+        required_cases: list[str],
+        results: dict[str, Any] | None = None,
+        data: dict[str, Any] | None = None,
+    ) -> None:
+        with self.db.transaction() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO candidates(candidate_id, kind, version, data, status, created_at, "
+                "required_cases, results) VALUES(?,?,?,?,?,?,?,?)",
+                (
+                    candidate_id,
+                    kind,
+                    version,
+                    json.dumps(data or {}, sort_keys=True),
+                    "candidate",
+                    self._now_iso(),
+                    json.dumps(required_cases),
+                    json.dumps(results, sort_keys=True) if results is not None else None,
+                ),
+            )
+
+    def activate_candidate(self, candidate_id: str, credential: str) -> dict[str, Any]:
+        return self.submit_owner_command(
+            ActivateCandidateCommand(
+                command_id=self._id("cmd"), issued_at=self._now(), candidate_id=candidate_id
+            ),
+            credential,
+        )
+
+    # ================================================================== WORK EXECUTION
+    def _save_checkpoint(self, work_item_id: str, state: dict[str, Any], *, thread_id: str | None = None) -> int:
+        thread_id = thread_id or f"work:{work_item_id}"
+        with self.db.transaction() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(MAX(step), 0) AS s FROM checkpoints WHERE thread_id=?", (thread_id,)
+            ).fetchone()
+            step = int(row["s"] or 0) + 1
+            conn.execute(
+                "INSERT INTO checkpoints(thread_id, step, state, updated_at, work_item_id, redacted) VALUES(?,?,?,?,?,0)",
+                (thread_id, step, json.dumps(state, sort_keys=True, default=str), self._now_iso(), work_item_id),
+            )
+            self._trace(conn, TraceKind.CHECKPOINT, work_item_id=work_item_id,
+                        data={"thread_id": thread_id, "step": step, "stage": state.get("stage"),
+                              "agent_id": state.get("agent_id"), "control_version": state.get("control_version")})
+            return step
+
+    def _latest_checkpoint(self, work_item_id: str):
+        return self.db.fetch_one(
+            "SELECT * FROM checkpoints WHERE thread_id=? ORDER BY step DESC LIMIT 1", (f"work:{work_item_id}",)
+        )
+
+    def _validate_work(self, work, work_payload: dict[str, Any]) -> None:
+        try:
+            payload = json.loads(work["payload"])
+        except Exception as exc:  # noqa: BLE001
+            raise WorkItemInvalid("malformed_work_payload") from exc
+        purpose = work["purpose"]
+        if purpose == "outreach_legacy":
+            if not payload.get("quote_hash"):
+                raise WorkItemInvalid("missing_quote_hash")
+            if not payload.get("contact_id"):
+                raise WorkItemInvalid("missing_contact_id")
+            return
+        if purpose in {"reply"}:
+            if not payload.get("latest_event"):
+                raise WorkItemInvalid("missing_inbound_event")
+            if not work["prospect_id"]:
+                raise WorkItemInvalid("missing_prospect")
+        if purpose in {"first_contact", "follow_up", "reprice", "reproposal"}:
+            if not work["prospect_id"]:
+                raise WorkItemInvalid("missing_prospect")
+            if not payload.get("contact_id") and not payload.get("latest_event"):
+                raise WorkItemInvalid("missing_contact")
+        if purpose == "pilot_signed":
+            if not payload.get("pilot_id"):
+                raise WorkItemInvalid("missing_pilot")
+        if purpose == "pilot_status_update":
+            if not payload.get("order_id") and not payload.get("latest_event"):
+                raise WorkItemInvalid("missing_order")
+        if purpose not in {
+            "new_prospect", "reply", "follow_up", "first_contact", "outreach_legacy", "reprice",
+            "reproposal", "pilot_signed", "pilot_status_update", "owner_discovery", "weekly_report",
+        }:
+            raise WorkItemInvalid(f"unknown_purpose:{purpose}")
+        if work["prospect_id"] and not self.db.fetch_one(
+            "SELECT 1 FROM prospects WHERE prospect_id=?", (work["prospect_id"],)
+        ):
+            raise WorkItemInvalid("unknown_prospect")
+
+    def _quarantine_work(self, run: dict[str, Any], work: dict[str, Any], cause: str) -> dict[str, Any]:
+        now_iso = self._now_iso()
+        with self.db.transaction() as conn:
+            letter_id = self._record_quarantine(
+                conn,
+                source_table="work_items",
+                source_id=work["work_item_id"],
+                cause=cause,
+                payload=self._safe_json(work["payload"]),
+                ts=now_iso,
+            )
+            conn.execute(
+                "UPDATE work_items SET status=?, failure_cause=?, updated_at=? WHERE work_item_id=?",
+                (WorkStatus.DEAD_LETTER.value, cause, now_iso, work["work_item_id"]),
+            )
+            conn.execute("UPDATE runs SET status='failed', returned_at=? WHERE run_id=?", (now_iso, run["run_id"]))
+            conn.execute("UPDATE leases SET status='released' WHERE lease_id=?", (run["lease_id"],))
+            self._trace(conn, TraceKind.DEAD_LETTER, work_item_id=work["work_item_id"],
+                        prospect_id=work["prospect_id"],
+                        data={"letter_id": letter_id, "cause": cause, "source_table": "work_items",
+                              "source_id": work["work_item_id"], "quarantined": True})
+        return {"status": "quarantined", "work_item_id": work["work_item_id"], "letter_id": letter_id, "cause": cause}
+
+    @staticmethod
+    def _safe_json(value: Any) -> dict[str, Any]:
+        try:
+            parsed = json.loads(value) if isinstance(value, str) else value
+            return parsed if isinstance(parsed, dict) else {"value": parsed}
+        except Exception:  # noqa: BLE001
+            return {"raw": value}
+
+    def process_next(self) -> dict[str, Any] | None:
+        """Claim and run one queued work item under a fenced prospect lease.
+
+        Expired leases are recovered before selection. A queued item whose scope
+        already holds an active lease is skipped so other scopes (prospects) can
+        still make progress.
+        """
+        if self.is_stopped():
+            return {"status": "stopped"}
+        now = self._now()
+        now_iso = iso(now)
+        claimed = None
+        with self.db.transaction() as conn:
+            # Recover crashed runs before looking for claimable work.
+            self._recover_expired_leases_in_tx(conn, now, now_iso)
+            claimable_sql = (
+                "SELECT w.* FROM work_items w WHERE w.status=? AND NOT EXISTS ("
+                "SELECT 1 FROM leases l WHERE l.status='active' "
+                "AND l.prospect_id=COALESCE(w.prospect_id, '_business')"
+                ") ORDER BY w.created_at, w.rowid LIMIT 1"
+            )
+            while claimed is None:
+                row = conn.execute(claimable_sql, (WorkStatus.QUEUED.value,)).fetchone()
+                if row is None:
+                    blocked = conn.execute(
+                        "SELECT * FROM work_items WHERE status=? ORDER BY created_at, rowid LIMIT 1",
+                        (WorkStatus.QUEUED.value,),
+                    ).fetchone()
+                    if blocked is not None:
+                        return {
+                            "status": "skipped_active_lease",
+                            "work_item_id": blocked["work_item_id"],
+                            "prospect_id": blocked["prospect_id"],
+                        }
+                    return None
+                work = dict(row)
+                scope_id = work["prospect_id"] or "_business"
+                version_row = conn.execute(
+                    "SELECT COALESCE(MAX(version), 0) AS v FROM leases WHERE prospect_id=?", (scope_id,)
+                ).fetchone()
+                lease_id = self._id("lease")
+                run_id = self._id("run")
+                expires_at = iso(now + timedelta(seconds=self.settings.lease_ttl_seconds))
+                try:
+                    conn.execute(
+                        "INSERT INTO leases(lease_id, prospect_id, run_id, acquired_at, expires_at, status, version) "
+                        "VALUES(?,?,?,?,?,?,?)",
+                        (lease_id, scope_id, run_id, now_iso, expires_at, "active", int(version_row["v"] or 0) + 1),
+                    )
+                except sqlite3.IntegrityError:
+                    # Another writer won the unique active lease; retry another scope.
+                    still_active = conn.execute(
+                        "SELECT 1 FROM leases WHERE prospect_id=? AND status='active'", (scope_id,)
+                    ).fetchone()
+                    if still_active is not None:
+                        continue
+                    return {
+                        "status": "skipped_active_lease",
+                        "work_item_id": work["work_item_id"],
+                        "prospect_id": work["prospect_id"],
+                    }
+                conn.execute(
+                    "UPDATE work_items SET status=?, updated_at=? WHERE work_item_id=?",
+                    (WorkStatus.PROCESSING.value, now_iso, work["work_item_id"]),
+                )
+                control = self._control(conn)
+                conn.execute(
+                    "INSERT INTO runs(run_id, lease_id, prospect_id, work_item_id, agent_id, status, control_version, "
+                    "started_at, payload) VALUES(?,?,?,?,?,?,?,?,?)",
+                    (
+                        run_id,
+                        lease_id,
+                        work["prospect_id"],
+                        work["work_item_id"],
+                        None,
+                        "running",
+                        int(control["control_version"]),
+                        now_iso,
+                        "{}",
+                    ),
+                )
+                run_row = dict(conn.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone())
+                lease_row = dict(conn.execute("SELECT * FROM leases WHERE lease_id=?", (lease_id,)).fetchone())
+                claimed = (run_row, work, lease_row)
+
+        run_row, work, lease_row = claimed
+        try:
+            return self._execute_run(run_row, work, lease_row)
+        except WorkItemInvalid as exc:
+            return self._quarantine_work(run_row, work, exc.cause)
+        except WorkDeferred as exc:
+            now_iso2 = self._now_iso()
+            with self.db.transaction() as conn:
+                conn.execute(
+                    "UPDATE work_items SET status=?, failure_cause=?, updated_at=? WHERE work_item_id=?",
+                    (WorkStatus.DEFERRED.value, exc.reason, now_iso2, work["work_item_id"]),
+                )
+                conn.execute("UPDATE runs SET status='deferred', returned_at=? WHERE run_id=?", (now_iso2, run_row["run_id"]))
+                conn.execute("UPDATE leases SET status='released' WHERE lease_id=?", (run_row["lease_id"],))
+                self._trace(conn, TraceKind.SPEND, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
+                            data={"event": "work_deferred", "reason": exc.reason, "model_calls": 0})
+            return {"status": "deferred", "work_item_id": work["work_item_id"], "reason": exc.reason}
+        except FencedRun as exc:
+            with self.db.transaction() as conn:
+                current = conn.execute("SELECT status FROM runs WHERE run_id=?", (run_row["run_id"],)).fetchone()
+                if current and current["status"] == "running":
+                    conn.execute("UPDATE runs SET status='fenced', returned_at=? WHERE run_id=?",
+                                 (self._now_iso(), run_row["run_id"]))
+                conn.execute(
+                    "UPDATE work_items SET status=?, updated_at=? WHERE work_item_id=? AND status=?",
+                    (WorkStatus.QUEUED.value, self._now_iso(), work["work_item_id"], WorkStatus.PROCESSING.value),
+                )
+                conn.execute("UPDATE leases SET status='released' WHERE lease_id=? AND status='active'",
+                             (run_row["lease_id"],))
+                self._trace(conn, TraceKind.CONTROL, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
+                            data={"event": "run_fenced", "reason": exc.reason, "run_id": run_row["run_id"]})
+            return {"status": "fenced", "work_item_id": work["work_item_id"], "reason": exc.reason}
+        except Exception as exc:  # noqa: BLE001 - leave durable state for restart recovery
+            self._trace_now(TraceKind.ERROR, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
+                            data={"event": "work_error", "error_type": type(exc).__name__, "message": str(exc)[:300],
+                                  "run_id": run_row["run_id"]})
+            return {"status": "error", "work_item_id": work["work_item_id"], "error": type(exc).__name__,
+                    "message": str(exc)[:300]}
+
+    def _finish_run(self, run_id: str, lease_id: str, work_item_id: str, status: str = "done") -> None:
+        now = self._now()
+        now_iso = iso(now)
+        with self.db.transaction() as conn:
+            run_row = conn.execute("SELECT status FROM runs WHERE run_id=?", (run_id,)).fetchone()
+            lease_row = conn.execute(
+                "SELECT status, expires_at FROM leases WHERE lease_id=?", (lease_id,)
+            ).fetchone()
+            lease_active = bool(
+                lease_row is not None
+                and lease_row["status"] == "active"
+                and parse_iso(lease_row["expires_at"]) > now
+            )
+            if run_row is None or run_row["status"] != "running" or not lease_active:
+                # A fenced/expired run must not overwrite work owned by a newer run.
+                self._trace(
+                    conn,
+                    TraceKind.CONTROL,
+                    work_item_id=work_item_id,
+                    data={
+                        "event": "stale_run_not_finalized",
+                        "run_id": run_id,
+                        "lease_id": lease_id,
+                        "run_status": run_row["status"] if run_row is not None else None,
+                        "lease_status": lease_row["status"] if lease_row is not None else None,
+                    },
+                )
+                return
+            conn.execute("UPDATE runs SET status='returned', returned_at=? WHERE run_id=?", (now_iso, run_id))
+            conn.execute("UPDATE work_items SET status=?, updated_at=? WHERE work_item_id=?",
+                         (WorkStatus.DONE.value, now_iso, work_item_id))
+            conn.execute("UPDATE leases SET status='released' WHERE lease_id=? AND status='active'", (lease_id,))
+            self._trace(conn, TraceKind.ROUTING, work_item_id=work_item_id, data={"event": "run_completed", "run_id": run_id})
+
+    def _execute_run(self, run: dict[str, Any], work: dict[str, Any], lease: dict[str, Any]) -> dict[str, Any]:
+        work_payload = self._safe_json(work["payload"])
+        self._validate_work(work, work_payload)
+        purpose = work["purpose"]
+        run_id = run["run_id"]
+        now_iso = self._now_iso()
+
+        # Checkpoint continuation: a delegated specialist task already recorded survives restart.
+        latest_cp = self._latest_checkpoint(work["work_item_id"])
+        pending_delegation = None
+        if latest_cp is not None:
+            state = self._safe_json(latest_cp["state"])
+            if state.get("stage") == "awaiting_specialist" and int(state.get("control_version", -1)) == int(run["control_version"]):
+                pending_delegation = state.get("delegation")
+
+        def check_control() -> None:
+            ctrl = self._control()
+            if ctrl["stopped"]:
+                raise FencedRun("stopped")
+            if int(ctrl["control_version"]) != int(run["control_version"]):
+                raise FencedRun("control_version_changed")
+
+        check_control()
+
+        lead_required = purpose in {"new_prospect", "pilot_signed", "owner_discovery"}
+        if purpose == "reply" and self.routing == "lead":
+            lead_required = True
+
+        specialist_agent: str
+        task_kind: str
+        variant: str | None = None
+        delegation = pending_delegation
+        if pending_delegation is not None:
+            specialist_agent = pending_delegation["to_agent_id"]
+            task_kind = pending_delegation["task_kind"]
+        elif lead_required:
+            delegation = self._run_lead_plan(run, work, work_payload, work_item_in_tx=None)
+            if delegation is None:
+                # Invalid or empty Lead output: no external effect.
+                self._finish_run(run_id, run["lease_id"], work["work_item_id"])
+                return {"status": "done", "work_item_id": work["work_item_id"], "delegations": 0}
+            specialist_agent = delegation["to_agent_id"]
+            task_kind = delegation["task_kind"]
+        else:
+            if purpose in {"first_contact", "outreach_legacy"}:
+                specialist_agent, task_kind, variant = "prospect_engagement", "engagement.first_contact", "first_contact"
+                if purpose == "outreach_legacy":
+                    variant = "follow_up"
+                    task_kind = "engagement.follow_up"
+            elif purpose == "follow_up":
+                specialist_agent, task_kind, variant = "prospect_engagement", "engagement.follow_up", "follow_up"
+            elif purpose in {"reply", "reproposal"}:
+                specialist_agent, task_kind, variant = "prospect_engagement", "engagement.reply", "reply"
+            elif purpose == "reprice":
+                specialist_agent, task_kind, variant = "prospect_engagement", "engagement.requote", "reply"
+            elif purpose == "pilot_status_update":
+                specialist_agent, task_kind, variant = "pilot_delivery", "pilot.status_update", None
+            elif purpose == "weekly_report":
+                specialist_agent, task_kind, variant = "lead", "lead.report", None
+            else:
+                raise WorkItemInvalid(f"no_route:{purpose}")
+
+        check_control()
+        if task_kind in {"engagement.first_contact", "engagement.follow_up"}:
+            variant = "first_contact" if task_kind.endswith("first_contact") else "follow_up"
+        elif task_kind == "engagement.reply":
+            variant = "reply"
+
+        proposals = self._invoke_agent(
+            run, work, work_payload, agent_id=specialist_agent, task_kind=task_kind, variant=variant
+        )
+        check_control()
+        results = []
+        for proposal in proposals:
+            results.append(self.commit_proposal(run_id, proposal))
+        self._save_checkpoint(
+            work["work_item_id"],
+            {
+                "stage": "specialist_returned" if results else "invalid_model_output",
+                "agent_id": specialist_agent,
+                "task_kind": task_kind,
+                "proposal_ids": [p.proposal_id for p in proposals],
+                "control_version": int(run["control_version"]),
+            },
+        )
+        self._finish_run(run_id, run["lease_id"], work["work_item_id"])
+        return {
+            "status": "done",
+            "work_item_id": work["work_item_id"],
+            "agent_id": specialist_agent,
+            "task_kind": task_kind,
+            "proposals": [p.proposal_id for p in proposals],
+            "results": results,
+        }
+
+    # ------------------------------------------------------------------ lead delegation
+    def _run_lead_plan(
+        self,
+        run: dict[str, Any],
+        work: dict[str, Any],
+        work_payload: dict[str, Any],
+        work_item_in_tx: str | None = None,
+    ) -> dict[str, Any] | None:
+        raw = self._gather_raw(work, work_payload, agent_id="lead", task_kind="lead.plan")
+        agent = self.registry.agent("lead")
+        ctx = self.assembler.assemble(
+            agent=agent,
+            task_kind="lead.plan",
+            variant=None,
+            task={"purpose": work["purpose"]},
+            raw=raw,
+        )
+        self._record_context_trace(run, work, "lead", "lead.plan", ctx)
+        control_before = self._control()
+        if control_before["stopped"]:
+            raise FencedRun("stopped")
+        reservation_id = self._reserve_spend(agent, ctx, work, run)
+        ctrl = self._control()
+        if ctrl["stopped"]:
+            self.spend.release(reservation_id, "stopped_before_model_call")
+            raise FencedRun("stopped")
+        model_task = self._model_task(agent, "lead.plan", ctx, work, work_payload, run, variant=None)
+        try:
+            response = self.model.invoke(model_task)
+        except Exception as exc:
+            self.spend.release(reservation_id, "model_call_failed")
+            self._trace_now(TraceKind.ERROR, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
+                            agent_id="lead", data={"event": "model_error", "error_type": type(exc).__name__})
+            raise
+        self.spend.settle(
+            reservation_id, actual_usd=response.usage.cost_usd, input_tokens=response.usage.input_tokens,
+            output_tokens=response.usage.output_tokens, model=response.model,
+        )
+        self._trace_model_call(run, work, "lead", "lead.plan", response)
+        ctrl_after = self._control()
+        if ctrl_after["stopped"] or int(ctrl_after["control_version"]) != int(run["control_version"]):
+            raise FencedRun("control_version_changed")
+        output = response.output if isinstance(response.output, dict) else {}
+        delegations = output.get("delegations")
+        if not isinstance(delegations, list) or not delegations:
+            self._trace_now(TraceKind.PROPOSAL, work_item_id=work["work_item_id"], agent_id="lead",
+                            data={"event": "lead_invalid_output", "reason": "missing_delegations"})
+            return None
+        raw_del = delegations[0]
+        if not isinstance(raw_del, dict):
+            return None
+        to_agent = raw_del.get("to_agent_id")
+        task_kind = raw_del.get("task_kind")
+        allowed = {
+            "research": {"research.assess", "research.discover_rule"},
+            "prospect_engagement": {"engagement.reply", "engagement.follow_up", "engagement.first_contact"},
+            "pilot_delivery": {"pilot.prepare_order", "pilot.status_update"},
+        }
+        try:
+            target = self.registry.agent(to_agent)
+        except RegistryValidationError:
+            self._trace_now(TraceKind.DELEGATION, work_item_id=work["work_item_id"], agent_id="lead",
+                            data={"event": "delegation_rejected", "reason": "unknown_agent", "to_agent_id": to_agent})
+            return None
+        if task_kind not in allowed.get(to_agent, set()):
+            self._trace_now(TraceKind.DELEGATION, work_item_id=work["work_item_id"], agent_id="lead",
+                            data={"event": "delegation_rejected", "reason": "task_not_allowed_for_agent",
+                                  "to_agent_id": to_agent, "task_kind": task_kind})
+            return None
+        delegation = {
+            "delegation_id": self._id("del"),
+            "from_agent_id": "lead",
+            "to_agent_id": to_agent,
+            "task_kind": task_kind,
+            "objective": str(raw_del.get("objective", ""))[:400],
+            "input_refs": list(raw_del.get("input_refs") or [])[:20],
+            "causal_work_item_id": work["work_item_id"],
+        }
+        self._save_checkpoint(
+            work["work_item_id"],
+            {
+                "stage": "awaiting_specialist",
+                "agent_id": "lead",
+                "delegation": delegation,
+                "control_version": int(run["control_version"]),
+            },
+        )
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE runs SET agent_id='lead' WHERE run_id=?", (run["run_id"],))
+            conn.execute("UPDATE runs SET payload=? WHERE run_id=?", (
+                json.dumps({"delegation": delegation}, sort_keys=True), run["run_id"]))
+            self._trace(conn, TraceKind.DELEGATION, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
+                        agent_id="lead", data={"event": "delegated", **delegation})
+        if "crash_after_lead" in self.faults:
+            self.faults.discard("crash_after_lead")
+            raise RuntimeError("simulated crash after lead checkpoint")
+        return delegation
+
+    # ------------------------------------------------------------------ model invocation
+    def _reserve_spend(self, agent, ctx, work: dict[str, Any], run: dict[str, Any]) -> str:
+        owner = self.registry.owner()
+        try:
+            reservation_id = self.spend.reserve(
+                agent_id=agent.agent_id,
+                input_tokens=ctx.measured_tokens + sum(
+                    len(json.dumps(schema)) // 4 + 1 for schema in ctx.tool_schemas
+                ),
+                max_output_tokens=agent.model.max_output_tokens,
+                model=agent.model.model,
+                limits=owner.spend_limits,
+                agent_daily_limit_usd=agent.model.daily_cost_limit_usd,
+            )
+        except SpendLimitExceeded as exc:
+            self._trace_now(
+                TraceKind.SPEND,
+                work_item_id=work["work_item_id"],
+                prospect_id=work["prospect_id"],
+                agent_id=agent.agent_id,
+                data={"event": "spend_denied", "reason": exc.reason, "detail": exc.detail, "model_calls": 0},
+            )
+            raise WorkDeferred(f"spend:{exc.reason}") from exc
+        return reservation_id
+
+    def _record_context_trace(self, run, work, agent_id: str, task_kind: str, ctx) -> None:
+        trace_data = ctx.trace.model_dump(mode="json")
+        self._trace_now(
+            TraceKind.CONTEXT_ASSEMBLED,
+            work_item_id=work["work_item_id"],
+            prospect_id=work["prospect_id"],
+            agent_id=agent_id,
+            data={
+                "task_kind": task_kind,
+                "variant": ctx.variant,
+                "agent_version": self.registry.agent(agent_id).version,
+                **trace_data,
+            },
+        )
+
+    def _model_task(self, agent, task_kind: str, ctx, work: dict[str, Any], work_payload: dict[str, Any], run: dict[str, Any], variant: str | None) -> ModelTask:
+        reply_purpose = self._derive_reply_purpose(work, work_payload)
+        return ModelTask(
+            kind=task_kind,
+            agent_id=agent.agent_id,
+            model=agent.model.model,
+            instructions=ctx.instructions,
+            tool_schemas=ctx.tool_schemas,
+            sections=[
+                {
+                    "name": s["name"],
+                    "text": s["text"],
+                    "source_ids": s["source_ids"],
+                    "registry_versions": s["registry_versions"],
+                    "tokens": s["tokens"],
+                }
+                for s in ctx.sections
+            ],
+            context=ctx.data,
+            task={
+                "work_item_id": work["work_item_id"],
+                "prospect_id": work["prospect_id"],
+                "purpose": work["purpose"],
+                "variant": variant,
+                "reply_purpose": reply_purpose,
+                "now": self._now_iso(),
+                "run_id": run["run_id"],
+            },
+            max_output_tokens=agent.model.max_output_tokens,
+            variant=variant,
+        )
+
+    def _trace_model_call(self, run, work, agent_id: str, task_kind: str, response) -> None:
+        self._trace_now(
+            TraceKind.MODEL_CALL,
+            work_item_id=work["work_item_id"],
+            prospect_id=work["prospect_id"],
+            agent_id=agent_id,
+            model=response.model,
+            input_tokens=response.usage.input_tokens,
+            output_tokens=response.usage.output_tokens,
+            cost_usd=response.usage.cost_usd,
+            data={
+                "task_kind": task_kind,
+                "latency_ms": response.usage.latency_ms,
+                "finish_reason": response.finish_reason,
+                "run_id": run["run_id"],
+            },
+        )
+
+    def _invoke_agent(
+        self,
+        run: dict[str, Any],
+        work: dict[str, Any],
+        work_payload: dict[str, Any],
+        *,
+        agent_id: str,
+        task_kind: str,
+        variant: str | None,
+    ) -> list[Proposal]:
+        agent = self.registry.agent(agent_id)
+        raw = self._gather_raw(work, work_payload, agent_id=agent_id, task_kind=task_kind)
+        try:
+            ctx = self.assembler.assemble(
+                agent=agent,
+                task_kind=task_kind,
+                variant=variant,
+                task={"purpose": work["purpose"]},
+                raw=raw,
+            )
+        except ContextBudgetExceeded as exc:
+            self._trace_now(TraceKind.ERROR, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
+                            agent_id=agent_id, data={"event": "context_budget_exceeded", "detail": str(exc)[:300]})
+            return []
+        self._record_context_trace(run, work, agent_id, task_kind, ctx)
+        if ctx.trace.compacted and ctx.trace.compaction_summary:
+            with self.db.transaction() as conn:
+                scope_id = work["prospect_id"] or work["work_item_id"]
+                remember(
+                    conn,
+                    scope="prospect" if work["prospect_id"] else "work",
+                    scope_id=scope_id,
+                    key="thread_summary",
+                    value=ctx.trace.compaction_summary,
+                    source=f"work:{work['work_item_id']}",
+                    observed_at=self._now_iso(),
+                    source_type="compaction_summary",
+                )
+        reservation_id = self._reserve_spend(agent, ctx, work, run)
+        ctrl = self._control()
+        if ctrl["stopped"]:
+            self.spend.release(reservation_id, "stopped_before_model_call")
+            raise FencedRun("stopped")
+        model_task = self._model_task(agent, task_kind, ctx, work, work_payload, run, variant)
+        try:
+            response = self.model.invoke(model_task)
+        except Exception as exc:
+            self.spend.release(reservation_id, "model_call_failed")
+            self._trace_now(TraceKind.ERROR, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
+                            agent_id=agent_id, data={"event": "model_error", "error_type": type(exc).__name__})
+            raise
+        self.spend.settle(
+            reservation_id, actual_usd=response.usage.cost_usd, input_tokens=response.usage.input_tokens,
+            output_tokens=response.usage.output_tokens, model=response.model,
+        )
+        self._trace_model_call(run, work, agent_id, task_kind, response)
+        ctrl_after = self._control()
+        if ctrl_after["stopped"] or int(ctrl_after["control_version"]) != int(run["control_version"]):
+            raise FencedRun("control_version_changed")
+        raw_output = response.output
+        if not isinstance(raw_output, dict) or "__non_object__" in raw_output:
+            self._trace_now(TraceKind.PROPOSAL, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
+                            agent_id=agent_id, data={"event": "invalid_model_output", "reason": "non_object_output"})
+            return []
+        data = dict(raw_output)
+        raw_proposal_kind = data.pop("proposal_kind", None)
+        raw_kind = data.pop("kind", None)
+        kind_values = [value for value in (raw_proposal_kind, raw_kind) if value is not None]
+        if not kind_values or not isinstance(kind_values[0], str) or not kind_values[0]:
+            self._trace_now(TraceKind.PROPOSAL, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
+                            agent_id=agent_id, data={"event": "invalid_model_output", "reason": "missing_kind"})
+            return []
+        if any(value != kind_values[0] for value in kind_values[1:]):
+            self._trace_now(
+                TraceKind.PROPOSAL,
+                work_item_id=work["work_item_id"],
+                prospect_id=work["prospect_id"],
+                agent_id=agent_id,
+                data={
+                    "event": "invalid_model_output",
+                    "reason": "conflicting_kind",
+                    "kind_values": [str(v)[:60] for v in kind_values[:2]],
+                    "external_effect": False,
+                },
+            )
+            return []
+        kind_raw = kind_values[0]
+        candidate: dict[str, Any] = {
+            "proposal_id": self._id("prop"),
+            "kind": kind_raw,
+            "agent_id": agent_id,
+            "work_item_id": work["work_item_id"],
+            "prospect_id": work["prospect_id"],
+            "run_id": run["run_id"],
+            "lease_id": run["lease_id"],
+            "inbound_event_id": work["inbound_event_id"]
+            or (work_payload.get("latest_event") or {}).get("event_id")
+            or work_payload.get("inbound_event_id"),
+            "reply_purpose": self._derive_reply_purpose(work, work_payload),
+            "claimed_origin": work_payload.get("claimed_origin"),
+        }
+        # Untrusted model output may not overwrite runtime-owned identity fields.
+        runtime_identity_fields = (
+            "proposal_id",
+            "agent_id",
+            "work_item_id",
+            "prospect_id",
+            "run_id",
+            "lease_id",
+            "inbound_event_id",
+            "reply_purpose",
+        )
+        for field_name in runtime_identity_fields:
+            if field_name not in data:
+                continue
+            model_value = data[field_name]
+            runtime_value = candidate.get(field_name)
+            if model_value != runtime_value:
+                self._trace_now(
+                    TraceKind.PROPOSAL,
+                    work_item_id=work["work_item_id"],
+                    prospect_id=work["prospect_id"],
+                    agent_id=agent_id,
+                    data={
+                        "event": "invalid_model_output",
+                        "reason": "identity_field_mismatch",
+                        "field": field_name,
+                        "external_effect": False,
+                    },
+                )
+                return []
+            data.pop(field_name, None)
+        for key, value in data.items():
+            candidate[key] = value
+        try:
+            proposal = Proposal.model_validate(candidate)
+        except ValidationError as exc:
+            errors = [
+                {"loc": ".".join(str(x) for x in e.get("loc", [])), "msg": e.get("msg", "")[:160], "type": e.get("type", "")}
+                for e in exc.errors()[:5]
+            ]
+            self._trace_now(TraceKind.PROPOSAL, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
+                            agent_id=agent_id, data={"event": "invalid_model_output", "reason": "schema_validation",
+                                                     "errors": errors, "external_effect": False})
+            return []
+        return [proposal]
+
+    # ------------------------------------------------------------------ raw context gathering
+    def _derive_reply_purpose(self, work: dict[str, Any], work_payload: dict[str, Any]) -> str | None:
+        if work_payload.get("reply_purpose"):
+            return str(work_payload["reply_purpose"])
+        latest = work_payload.get("latest_event") or {}
+        metadata = latest.get("metadata") or {}
+        if metadata.get("reply_purpose"):
+            return str(metadata["reply_purpose"])
+        if metadata.get("intent"):
+            return str(metadata["intent"])
+        if work["purpose"] == "reply":
+            return "reply"
+        return None
+
+    def _product_context(self, record, product) -> dict[str, Any]:
+        snap = self.terms_cache.get(product.product_id)
+        return {
+            "product_id": product.product_id,
+            "version": product.version,
+            "registry_version": record.version,
+            "status": product.status,
+            "name": product.name,
+            "delivers": product.delivers,
+            "for_whom": product.for_whom,
+            "fit_signals": product.fit_signals,
+            "non_fit_signals": product.non_fit_signals,
+            "price_revision_id": snap.price_revision_id,
+            "list_price_credits": snap.list_price_credits,
+            "currency": product.pricing.currency,
+            "discount_policy": product.pricing.discount_policy,
+            "pilot_terms": product.pilot_terms,
+            "claims": [c.model_dump(mode="json") for c in product.claims],
+            "limits": product.limits,
+            "delivery_channel": product.delivery_channel.model_dump(mode="json"),
+            "capacity": product.capacity,
+            "objections": product.objections,
+        }
+
+    def _business_context(self, conn) -> dict[str, Any]:
+        owner = self.registry.owner()
+        products = []
+        for record in self.registry.list_records("product"):
+            product = validate_entry("product", record.data)
+            products.append(self._product_context(record, product))
+        templates = {}
+        for tpl in self.registry.templates():
+            templates[tpl.template_id] = {
+                "template_id": tpl.template_id,
+                "version": tpl.version,
+                "kind": tpl.kind,
+                "status": tpl.status,
+                "subject_template": tpl.subject_template,
+                "body_template": tpl.body_template,
+                "allowed_free_text": tpl.allowed_free_text,
+                "requires_approval": tpl.requires_approval,
+            }
+        goal_row = conn.execute("SELECT * FROM goals WHERE active=1 ORDER BY created_at DESC LIMIT 1").fetchone()
+        goal = dict(goal_row) if goal_row else None
+        edit_rows = conn.execute(
+            "SELECT key, value FROM memory_entries WHERE scope='business' AND scope_id='owner' AND forgotten=0 "
+            "AND superseded_by IS NULL AND key LIKE 'owner_edit:%' ORDER BY rowid"
+        ).fetchall()
+        notes: dict[str, list[str]] = {}
+        for row in edit_rows:
+            template_id = row["key"].split("owner_edit:", 1)[1]
+            notes.setdefault(template_id, []).append(row["value"])
+        return {
+            "owner": {
+                "owner_id": owner.owner_id,
+                "version": owner.version,
+                "display_name": owner.display_name,
+                "message_voice": owner.message_voice,
+                "discount_policy": owner.discount_policy,
+                "rules": [
+                    {"rule_id": r.rule_id, "text": r.text, "scope": r.scope, "owner_id": r.owner_id}
+                    for r in owner.rules
+                ],
+                "stakeholders": [s.model_dump(mode="json") for s in owner.stakeholders],
+            },
+            "products": products,
+            "templates": templates,
+            "goal": goal,
+            "owner_edit_notes": notes,
+        }
+
+    def _prospect_dict(self, conn, prospect_id: str | None) -> dict[str, Any] | None:
+        if not prospect_id:
+            return None
+        row = conn.execute("SELECT * FROM prospects WHERE prospect_id=?", (prospect_id,)).fetchone()
+        if row is None:
+            return None
+        profile = json.loads(row["profile"] or "{}")
+        data = dict(profile)
+        data["prospect_id"] = row["prospect_id"]
+        data["company"] = row["company"]
+        return data
+
+    @staticmethod
+    def _contact_dict(row) -> dict[str, Any]:
+        profile = json.loads(row["profile"] or "{}")
+        data = dict(profile)
+        data.update(
+            {
+                "contact_id": row["contact_id"],
+                "prospect_id": row["prospect_id"],
+                "name": row["name"],
+                "role": row["role"],
+                "email": row["email"],
+                "consent": row["consent"],
+            }
+        )
+        return data
+
+    @staticmethod
+    def _opportunity_dict(row) -> dict[str, Any] | None:
+        if row is None:
+            return None
+        data = dict(row)
+        data["fields"] = json.loads(row["fields"] or "{}")
+        return data
+
+    def _messages_for(self, conn, prospect_id: str, contact_id: str | None) -> list[dict[str, Any]]:
+        if contact_id:
+            rows = conn.execute(
+                "SELECT * FROM messages WHERE prospect_id=? AND (contact_id=? OR contact_id IS NULL) "
+                "ORDER BY sent_at, rowid",
+                (prospect_id, contact_id),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM messages WHERE prospect_id=? ORDER BY sent_at, rowid", (prospect_id,)
+            ).fetchall()
+        result = []
+        for r in rows:
+            item = dict(r)
+            item["metadata"] = json.loads(r["metadata"] or "{}")
+            result.append(item)
+        return result
+
+    def _latest_fit_finding(self, conn, prospect_id: str) -> dict[str, Any] | None:
+        row = conn.execute(
+            "SELECT payload FROM proposals WHERE prospect_id=? AND kind='research_finding' AND status='committed' "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (prospect_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        data = json.loads(row["payload"] or "{}")
+        return {
+            "fit": data.get("fit"),
+            "product_id": data.get("product_id"),
+            "recipient_id": data.get("recipient_id"),
+            "reason": data.get("reason"),
+            "handoff_reason": data.get("handoff_reason"),
+            "proposal_id": data.get("proposal_id"),
+            "payload": data.get("payload") or {},
+        }
+
+    def _latest_pilot(self, conn, prospect_id: str) -> dict[str, Any] | None:
+        row = conn.execute(
+            "SELECT * FROM pilots WHERE prospect_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (prospect_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def _latest_order(self, conn, prospect_id: str) -> dict[str, Any] | None:
+        row = conn.execute(
+            "SELECT * FROM delivery_orders WHERE prospect_id=? ORDER BY updated_at DESC, rowid DESC LIMIT 1",
+            (prospect_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def _gather_raw(self, work: dict[str, Any], work_payload: dict[str, Any], *, agent_id: str, task_kind: str) -> dict[str, Any]:
+        now = self._now()
+        now_iso = iso(now)
+        with self.db.read() as conn:
+            business = self._business_context(conn)
+            prospect_id = work["prospect_id"]
+            prospect = self._prospect_dict(conn, prospect_id)
+            contact_id = (
+                work_payload.get("contact_id")
+                or (work_payload.get("latest_event") or {}).get("contact_id")
+            )
+            opp = self._opportunity_row(conn, prospect_id, work_payload.get("opportunity_id"))
+            if contact_id is None and opp is not None:
+                contact_id = opp["contact_id"]
+            if contact_id is None and prospect:
+                contact_id = prospect.get("primary_contact_id")
+            contact_row = self._contact(conn, contact_id) if contact_id else None
+            contact = self._contact_dict(contact_row) if contact_row else None
+            contacts = []
+            if prospect_id:
+                contacts = [
+                    self._contact_dict(r)
+                    for r in conn.execute(
+                        "SELECT * FROM contacts WHERE prospect_id=? ORDER BY contact_id", (prospect_id,)
+                    ).fetchall()
+                ]
+            messages = self._messages_for(conn, prospect_id, contact_id) if prospect_id else []
+            thread_summary = None
+            memory_facts = []
+            if prospect_id:
+                facts_p = active_facts(conn, "prospect", prospect_id)
+                facts_c = active_facts(conn, "contact", contact_id) if contact_id else []
+                facts_w = active_facts(conn, "work", work["work_item_id"])
+                memory_facts = facts_p + facts_c + facts_w
+                for f in facts_p:
+                    if f["key"] == "thread_summary":
+                        thread_summary = f["value"]
+            commitments = []
+            if prospect_id:
+                commitments = [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT * FROM commitments WHERE prospect_id=? AND status='open' ORDER BY created_at",
+                        (prospect_id,),
+                    ).fetchall()
+                ]
+            fit = self._latest_fit_finding(conn, prospect_id) if prospect_id else None
+            pilot = self._latest_pilot(conn, prospect_id) if prospect_id else None
+            order = self._latest_order(conn, prospect_id) if prospect_id else None
+            orders = []
+            if prospect_id:
+                orders = [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT order_id, status, product_id, receipt_id, updated_at FROM delivery_orders "
+                        "WHERE prospect_id=? ORDER BY updated_at DESC", (prospect_id,)
+                    ).fetchall()
+                ]
+            latest_event = work_payload.get("latest_event")
+            latest_quote = None
+            if prospect_id:
+                q = conn.execute(
+                    "SELECT * FROM outbox_actions WHERE prospect_id=? AND action_type='quote' "
+                    "AND status IN ('sent','reconciled','attempted') ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                    (prospect_id,),
+                ).fetchone()
+                if q:
+                    qp = json.loads(q["payload"])
+                    latest_quote = {
+                        "action_id": q["action_id"],
+                        "status": q["status"],
+                        "price_credits": q["price_credits"],
+                        "price_revision_id": q.get("registry_version") if isinstance(q, dict) else qp.get("price_revision_id"),
+                        "product_id": qp.get("product_id"),
+                        "recipient_id": q["contact_id"],
+                    }
+            goal_row = conn.execute("SELECT * FROM goals WHERE active=1 ORDER BY created_at DESC LIMIT 1").fetchone()
+            aggregates = self._pipeline_aggregates(conn)
+            exceptions = self._exceptions(conn)
+            report_data = self._report_data(conn)
+            qualified_calls = self._count_qualified_calls(conn)
+            spend_total = self.spend.total_spent()
+        if goal_row is not None:
+            goal = dict(goal_row)
+            goal["current"] = qualified_calls
+        else:
+            goal = None
+        work_data: dict[str, Any] = {
+            "work_item": dict(work),
+            "work_brief": {
+                "purpose": work["purpose"],
+                "prospect_id": prospect_id,
+                "company": prospect.get("company") if prospect else None,
+                "contact_id": contact_id,
+                "task_kind": task_kind,
+            },
+            "prospect": prospect,
+            "contacts": contacts,
+            "contact": contact,
+            "opportunity": self._opportunity_dict(opp),
+            "messages": messages,
+            "thread_summary": thread_summary,
+            "latest_event": latest_event,
+            "latest_quote": latest_quote,
+            "commitments": commitments,
+            "memory_facts": memory_facts,
+            "fit_finding": fit,
+            "pilot": pilot,
+            "order": order,
+            "delivery_orders": orders,
+            "owner_discovery": {
+                "topic": work_payload.get("topic"),
+                "stakeholder_id": work_payload.get("stakeholder_id"),
+                "question": work_payload.get("question"),
+            }
+            if work["purpose"] == "owner_discovery"
+            else None,
+            "requote": work_payload if work["purpose"] == "reprice" else None,
+            "calendar_slots": [
+                slot.isoformat() for slot in self.services.calendar.next_business_slots(now, 3)
+            ]
+            if agent_id == "prospect_engagement"
+            else [],
+            "pipeline_aggregates": aggregates,
+            "exceptions": exceptions,
+            "report_data": report_data,
+            "now": now_iso,
+        }
+        # strip None values to keep context compact
+        work_data = {k: v for k, v in work_data.items() if v is not None}
+        with self.db.read() as conn:
+            all_prospects = [r["prospect_id"] for r in conn.execute("SELECT prospect_id FROM prospects").fetchall()]
+        return {
+            "business": business,
+            "work": work_data,
+            "all_prospect_ids": all_prospects,
+            "goal": goal,
+        }
+
+    def _count_qualified_calls(self, conn) -> int:
+        rows = conn.execute(
+            "SELECT b.*, o.opportunity_id, o.product_id AS opp_product, p.profile AS prospect_profile, p.prospect_id "
+            "FROM calendar_bookings b JOIN opportunities o ON o.prospect_id = b.prospect_id "
+            "JOIN prospects p ON p.prospect_id = b.prospect_id WHERE b.status='confirmed'"
+        ).fetchall()
+        count = 0
+        seen = set()
+        for row in rows:
+            if row["booking_id"] in seen:
+                continue
+            seen.add(row["booking_id"])
+            profile = json.loads(row["prospect_profile"] or "{}")
+            if profile.get("fit") is False or profile.get("not_fit_reason"):
+                continue
+            product_id = row["opp_product"] or profile.get("need_type")
+            if product_id == "acceptance_review":
+                product_id = "acceptance-review"
+            try:
+                product = self.registry.product(product_id or "forge")
+            except RegistryValidationError:
+                continue
+            budget = int(profile.get("budget_credits", 0) or 0)
+            if budget and budget < product.pricing.list_price_credits:
+                continue
+            count += 1
+        return count
+
+    def _pipeline_aggregates(self, conn) -> dict[str, Any]:
+        stages = {
+            r["stage"]: int(r["c"])
+            for r in conn.execute("SELECT stage, COUNT(*) AS c FROM opportunities GROUP BY stage").fetchall()
+        }
+        outcomes = {
+            r["outcome"]: int(r["c"])
+            for r in conn.execute(
+                "SELECT outcome, COUNT(*) AS c FROM opportunities WHERE outcome IS NOT NULL GROUP BY outcome"
+            ).fetchall()
+        }
+        return {
+            "opportunities_by_stage": stages,
+            "outcomes": outcomes,
+            "qualified_calls_booked": self._count_qualified_calls(conn),
+            "total_opportunities": int(conn.execute("SELECT COUNT(*) AS c FROM opportunities").fetchone()["c"]),
+        }
+
+    def _exceptions(self, conn) -> dict[str, Any]:
+        return {
+            "held_actions": int(conn.execute("SELECT COUNT(*) AS c FROM outbox_actions WHERE status='held'").fetchone()["c"]),
+            "ambiguous_actions": int(conn.execute("SELECT COUNT(*) AS c FROM outbox_actions WHERE status='ambiguous'").fetchone()["c"]),
+            "dead_letters": int(conn.execute("SELECT COUNT(*) AS c FROM dead_letters WHERE status='quarantined'").fetchone()["c"]),
+            "pending_approvals": int(conn.execute("SELECT COUNT(*) AS c FROM approvals WHERE status='pending'").fetchone()["c"]),
+            "active_holds": int(conn.execute("SELECT COUNT(*) AS c FROM contact_holds WHERE status='active'").fetchone()["c"]),
+            "open_work_items": int(conn.execute("SELECT COUNT(*) AS c FROM work_items WHERE status IN ('queued','processing','deferred')").fetchone()["c"]),
+        }
+
+    def _report_data(self, conn) -> dict[str, Any]:
+        goal_row = conn.execute("SELECT * FROM goals WHERE active=1 ORDER BY created_at DESC LIMIT 1").fetchone()
+        qualified = self._count_qualified_calls(conn)
+        total = int(conn.execute("SELECT COUNT(*) AS c FROM prospects").fetchone()["c"])
+        forecasts = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM forecasts ORDER BY created_at DESC LIMIT 5").fetchall()
+        ]
+        spend = conn.execute("SELECT COALESCE(SUM(cost_usd),0) AS c FROM spend_ledger").fetchone()["c"]
+        return {
+            "goal_metric": goal_row["metric"] if goal_row else None,
+            "goal_target": goal_row["target"] if goal_row else None,
+            "qualified_calls": qualified,
+            "total_prospects": total,
+            "summary": (
+                f"{qualified} qualified call(s) booked against target "
+                f"{goal_row['target'] if goal_row else 0} across {total} prospects; "
+                f"model spend ${float(spend):.4f}."
+            ),
+            "forecasts": forecasts,
+            "spend_usd": float(spend),
+        }
+
+    # ------------------------------------------------------------------ proposal commit
+    def commit_proposal(self, run_id: str, proposal: Proposal | dict[str, Any]) -> dict[str, Any]:
+        if isinstance(proposal, dict):
+            proposal = Proposal.model_validate(proposal)
+        now = self._now()
+        now_iso = iso(now)
+        run_row = self.db.fetch_one("SELECT * FROM runs WHERE run_id=?", (run_id,))
+        if run_row is None:
+            raise ValueError("unknown_run")
+        run = dict(run_row)
+        work_row = self.db.fetch_one("SELECT * FROM work_items WHERE work_item_id=?", (run["work_item_id"],))
+        work = dict(work_row) if work_row else {"work_item_id": run["work_item_id"], "purpose": "manual", "payload": "{}", "prospect_id": run["prospect_id"], "inbound_event_id": None}
+        work_payload = self._safe_json(work.get("payload"))
+        proposal = proposal.model_copy(
+            update={
+                "run_id": run_id,
+                "work_item_id": proposal.work_item_id or run["work_item_id"],
+                "lease_id": proposal.lease_id or run["lease_id"],
+                "prospect_id": proposal.prospect_id if proposal.prospect_id is not None else run["prospect_id"],
+                "inbound_event_id": proposal.inbound_event_id or work.get("inbound_event_id") or (work_payload.get("latest_event") or {}).get("event_id"),
+                "reply_purpose": proposal.reply_purpose or self._derive_reply_purpose(work, work_payload),
+            }
+        )
+
+        # ---- fencing checks: lease/version and control version
+        reject_status = None
+        reject_reason = None
+        with self.db.read() as conn:
+            lease = conn.execute("SELECT * FROM leases WHERE lease_id=?", (run["lease_id"],)).fetchone()
+            control = self._control(conn)
+        if lease is None or lease["status"] != "active" or parse_iso(lease["expires_at"]) <= now:
+            reject_status, reject_reason = ProposalStatus.REJECTED, "stale_lease"
+        elif proposal.lease_id and proposal.lease_id != run["lease_id"]:
+            reject_status, reject_reason = ProposalStatus.REJECTED, "stale_lease"
+        elif int(run["control_version"]) != int(control["control_version"]):
+            reject_status, reject_reason = ProposalStatus.FENCED, "control_version_changed"
+        if reject_status is not None:
+            with self.db.transaction() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO proposals(proposal_id, run_id, lease_id, work_item_id, prospect_id, "
+                    "inbound_event_id, reply_purpose, kind, payload, status, rejected_reason, created_at, decided_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        proposal.proposal_id, proposal.run_id, proposal.lease_id, proposal.work_item_id,
+                        proposal.prospect_id, proposal.inbound_event_id, proposal.reply_purpose,
+                        proposal.kind.value, proposal.model_dump_json(), reject_status.value, reject_reason,
+                        now_iso, now_iso,
+                    ),
+                )
+                if reject_reason == "stale_lease":
+                    conn.execute("UPDATE runs SET status='fenced', returned_at=? WHERE run_id=? AND status='running'",
+                                 (now_iso, run_id))
+                self._trace(conn, TraceKind.PROPOSAL, work_item_id=proposal.work_item_id,
+                            prospect_id=proposal.prospect_id, agent_id=proposal.agent_id,
+                            data={"event": "proposal_rejected", "proposal_id": proposal.proposal_id,
+                                  "kind": proposal.kind.value, "reason": reject_reason,
+                                  "lease_version": lease["version"] if lease is not None else None,
+                                  "run_lease_id": run["lease_id"], "external_effect": False})
+            return {"status": "rejected", "reason": reject_reason, "proposal_id": proposal.proposal_id}
+
+        with self.db.transaction() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO proposals(proposal_id, run_id, lease_id, work_item_id, prospect_id, "
+                "inbound_event_id, reply_purpose, kind, payload, status, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    proposal.proposal_id, proposal.run_id, proposal.lease_id, proposal.work_item_id,
+                    proposal.prospect_id, proposal.inbound_event_id, proposal.reply_purpose,
+                    proposal.kind.value, proposal.model_dump_json(), ProposalStatus.PENDING.value, now_iso,
+                ),
+            )
+            result = self._apply_proposal_in_tx(conn, run, work, work_payload, proposal, now, now_iso)
+            self._trace(
+                conn,
+                TraceKind.PROPOSAL,
+                work_item_id=proposal.work_item_id,
+                prospect_id=proposal.prospect_id,
+                agent_id=proposal.agent_id,
+                action_id=result.get("action_id"),
+                data={
+                    "proposal_id": proposal.proposal_id,
+                    "kind": proposal.kind.value,
+                    "agent_id": proposal.agent_id,
+                    "status": result.get("status"),
+                    "reason": result.get("reason") or result.get("decision"),
+                    "tier": result.get("tier"),
+                    "operation_id": result.get("operation_id"),
+                    "flags": proposal.flags,
+                    "injected_instruction_ignored": "injected_instruction_ignored" in proposal.flags,
+                },
+            )
+            self._set_proposal_outcome(conn, proposal.proposal_id, result, now_iso)
+            return result
+
+    def _set_proposal_outcome(self, conn, proposal_id: str, result: dict[str, Any], now_iso: str) -> None:
+        if result.get("status") == "committed":
+            conn.execute(
+                "UPDATE proposals SET status=?, decided_at=?, operation_id=?, action_id=? WHERE proposal_id=?",
+                (ProposalStatus.COMMITTED.value, now_iso, result.get("operation_id"), result.get("action_id"), proposal_id),
+            )
+        elif result.get("status") == "rejected":
+            conn.execute(
+                "UPDATE proposals SET status=?, rejected_reason=?, decided_at=? WHERE proposal_id=?",
+                (ProposalStatus.REJECTED.value, result.get("reason"), now_iso, proposal_id),
+            )
+        elif result.get("status") == "held":
+            conn.execute(
+                "UPDATE proposals SET status=?, rejected_reason=?, decided_at=? WHERE proposal_id=?",
+                (ProposalStatus.HELD.value, result.get("reason"), now_iso, proposal_id),
+            )
+        else:
+            conn.execute("UPDATE proposals SET status=?, decided_at=? WHERE proposal_id=?",
+                         (ProposalStatus.PENDING.value, now_iso, proposal_id))
+
+    def _apply_proposal_in_tx(
+        self, conn, run: dict[str, Any], work: dict[str, Any], work_payload: dict[str, Any],
+        proposal: Proposal, now: datetime, now_iso: str,
+    ) -> dict[str, Any]:
+        if proposal.kind == ProposalKind.RESEARCH_FINDING:
+            return self._commit_research_finding(conn, run, work, work_payload, proposal, now, now_iso)
+        if proposal.kind == ProposalKind.OWNER_DISCOVERY_QUESTION:
+            return self._commit_owner_discovery_question(conn, run, work, work_payload, proposal, now, now_iso)
+        if proposal.kind == ProposalKind.HANDOFF:
+            return self._commit_handoff(conn, run, work, work_payload, proposal, now, now_iso)
+        if proposal.kind == ProposalKind.PILOT_TERMS:
+            return self._commit_pilot_terms(conn, run, work, work_payload, proposal, now, now_iso)
+        if proposal.kind == ProposalKind.OWNER_REPORT:
+            return {"status": "committed", "kind": "owner_report"}
+        if proposal.kind in {
+            ProposalKind.MESSAGE, ProposalKind.QUOTE, ProposalKind.STATUS_UPDATE,
+            ProposalKind.BOOKING, ProposalKind.PILOT_ORDER,
+        }:
+            return self._commit_action_proposal(conn, run, work, work_payload, proposal, now, now_iso)
+        return {"status": "rejected", "reason": "unsupported_proposal_kind"}
+
+    def _commit_research_finding(self, conn, run, work, work_payload, proposal: Proposal, now, now_iso) -> dict[str, Any]:
+        prospect_id = work["prospect_id"]
+        opp = self._opportunity_row(conn, prospect_id, work_payload.get("opportunity_id"))
+        opp_id = opp["opportunity_id"] if opp else work_payload.get("opportunity_id")
+        fit = proposal.fit or "needs_info"
+        product_id = proposal.product_id
+        payload = proposal.payload or {}
+        for fact in payload.get("sourced_facts") or []:
+            if isinstance(fact, dict) and fact.get("key") and fact.get("value"):
+                remember(
+                    conn,
+                    scope="prospect",
+                    scope_id=prospect_id,
+                    key=f"fact:{fact['key']}",
+                    value=str(fact["value"]),
+                    source=str(fact.get("source") or f"proposal:{proposal.proposal_id}"),
+                    observed_at=now_iso,
+                    source_type="research_fact",
+                )
+        if opp_id:
+            fields = {
+                "fit": fit,
+                "fit_reason": proposal.reason,
+                "product_id": product_id,
+                "discovery_questions": payload.get("discovery_questions") or [],
+                "sourced_facts": payload.get("sourced_facts") or [],
+                "fit_proposal_id": proposal.proposal_id,
+            }
+            if fit == "fit":
+                existing_contact = opp["contact_id"] if opp else None
+                self._update_opportunity(
+                    conn, opp_id, stage="researched", product_id=product_id,
+                    contact_id=proposal.recipient_id or existing_contact, fields=fields,
+                )
+                contact_id = proposal.recipient_id or existing_contact
+                contact_row = self._contact(conn, contact_id)
+                if contact_row is None or contact_row["prospect_id"] != prospect_id:
+                    contacts = conn.execute("SELECT contact_id FROM contacts WHERE prospect_id=? ORDER BY contact_id",
+                                            (prospect_id,)).fetchall()
+                    contact_id = contacts[0]["contact_id"] if contacts else None
+                if contact_id:
+                    self._enqueue_work(
+                        conn,
+                        purpose="first_contact",
+                        cause_key=f"first_contact:{opp_id}",
+                        prospect_id=prospect_id,
+                        opportunity_id=opp_id,
+                        payload={
+                            "prospect_id": prospect_id,
+                            "opportunity_id": opp_id,
+                            "contact_id": contact_id,
+                            "product_id": product_id,
+                            "discovery_questions": payload.get("discovery_questions") or [],
+                        },
+                    )
+            else:
+                handoff_reason = proposal.handoff_reason or ("not_fit" if fit == "not_fit" else "research_needs_info")
+                self._update_opportunity(
+                    conn, opp_id, stage="handed_to_owner", outcome="handed_to_owner",
+                    handoff_reason=handoff_reason, product_id=product_id, fields=fields,
+                )
+                self._queue_pipeline_update_action(
+                    conn, opp, "handed_to_owner", outcome="handed_to_owner", reason=handoff_reason,
+                    source_op=f"research:{proposal.proposal_id}", now_iso=now_iso,
+                )
+                self._insert_owner_notice_action(
+                    conn,
+                    action_ref=f"handoff:{opp_id}",
+                    title="Prospect handed to owner",
+                    body=f"{prospect_id} handed to owner: {handoff_reason}",
+                    prospect_id=prospect_id,
+                    now_iso=now_iso,
+                    metadata={"handoff_reason": handoff_reason},
+                )
+        for question in payload.get("owner_questions") or []:
+            if not isinstance(question, dict) or not question.get("topic"):
+                continue
+            self._enqueue_work(
+                conn,
+                purpose="owner_discovery",
+                cause_key=f"owner_discovery:{question['topic']}",
+                prospect_id=prospect_id,
+                payload={
+                    "topic": question["topic"],
+                    "stakeholder_id": question.get("stakeholder_id") or "theo_grant",
+                    "question": question.get("question") or f"What rule applies to {question['topic']}?",
+                    "prospect_id": prospect_id,
+                },
+            )
+        return {"status": "committed", "kind": "research_finding", "fit": fit, "product_id": product_id,
+                "operation_id": None, "action_id": None}
+
+    def _commit_owner_discovery_question(self, conn, run, work, work_payload, proposal: Proposal, now, now_iso) -> dict[str, Any]:
+        payload = proposal.payload or {}
+        stakeholder_id = payload.get("stakeholder_id") or "theo_grant"
+        owner = self.registry.owner()
+        if not any(s.stakeholder_id == stakeholder_id for s in owner.stakeholders):
+            return {"status": "rejected", "reason": "unknown_stakeholder"}
+        topic = str(payload.get("topic") or "pilot_terms")
+        question = str(payload.get("question") or f"What is the rule for {topic}?")
+        action_id = self._id("act")
+        operation_id = f"op-question:{work['work_item_id']}"
+        outbox_key = f"stakeholder_question:{work['work_item_id']}"
+        action_payload = {
+            "action_type": "stakeholder_question",
+            "proposal": proposal.model_dump(mode="json"),
+            "stakeholder_id": stakeholder_id,
+            "topic": topic,
+            "question": question,
+            "prospect_id": work["prospect_id"],
+            "work_item_id": work["work_item_id"],
+            "recipient_id": stakeholder_id,
+            "verified_origin": {
+                "channel": "agent_runtime", "actor_id": proposal.agent_id,
+                "verified_by": "runtime", "scopes": ["stakeholder_question"], "claimed_label": None,
+            },
+            "policy_tier": PolicyTier.ACT.value,
+            "operation_id": operation_id,
+            "outbox_key": outbox_key,
+            "registry_version": owner.version,
+        }
+        p_hash = payload_hash(action_payload)
+        decision_id = self._record_policy_decision(
+            conn, action_id=action_id, operation_id=operation_id, work_item_id=work["work_item_id"],
+            prospect_id=work["prospect_id"], agent_id=proposal.agent_id, action_type="stakeholder_question",
+            tier=PolicyTier.ACT, decision="allow", reason="registered_stakeholder_question",
+            payload_hash=p_hash, registry_versions={"owner:ada_quinn": owner.version},
+            origin=action_payload["verified_origin"],
+        )
+        conn.execute(
+            "INSERT INTO outbox_actions(action_id, operation_id, outbox_key, work_item_id, prospect_id, contact_id, "
+            "action_type, recipient, payload, rendered_payload, payload_hash, payload_revision, registry_version, "
+            "price_credits, policy_tier, status, created_at, dispatch_after, claimed_origin, verified_origin, "
+            "updated_at, cause) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                action_id, operation_id, outbox_key, work["work_item_id"], work["prospect_id"], None,
+                "stakeholder_question", stakeholder_id, json.dumps(action_payload, sort_keys=True), question, p_hash,
+                1, owner.version, None, PolicyTier.ACT.value, "eligible", now_iso, now_iso, "agent",
+                json.dumps(action_payload["verified_origin"], sort_keys=True), now_iso, f"question:{topic}",
+            ),
+        )
+        return {"status": "committed", "action_id": action_id, "operation_id": operation_id,
+                "tier": PolicyTier.ACT.value, "decision": "allow", "approval_id": None}
+
+    def _commit_handoff(self, conn, run, work, work_payload, proposal: Proposal, now, now_iso) -> dict[str, Any]:
+        prospect_id = work["prospect_id"]
+        opp = self._opportunity_row(conn, prospect_id, work_payload.get("opportunity_id"))
+        reason = proposal.handoff_reason or "owner_review"
+        opp_id = opp["opportunity_id"] if opp else opp_id_from_work(work_payload)
+        if reason == "prospect_declined":
+            stage, outcome = "declined", "declined"
+        else:
+            stage, outcome = "handed_to_owner", "handed_to_owner"
+        if opp_id:
+            self._update_opportunity(
+                conn, opp_id, stage=stage, outcome=outcome, handoff_reason=reason, next_follow_up_at=None,
+                fields={"handoff_summary": proposal.free_text[:300], "handoff_proposal_id": proposal.proposal_id},
+            )
+            self._queue_pipeline_update_action(
+                conn, opp, stage, outcome=outcome, reason=reason,
+                source_op=f"proposal:{proposal.proposal_id}", now_iso=now_iso,
+            )
+        if outcome == "handed_to_owner":
+            self._insert_owner_notice_action(
+                conn,
+                action_ref=f"handoff:{proposal.proposal_id}",
+                title="Prospect handed to owner",
+                body=f"{prospect_id} handed to owner: {reason}. {proposal.free_text[:200]}",
+                prospect_id=prospect_id,
+                now_iso=now_iso,
+                metadata={"handoff_reason": reason},
+            )
+        return {"status": "committed", "kind": "handoff", "handoff_reason": reason, "outcome": outcome}
+
+    def _commit_pilot_terms(self, conn, run, work, work_payload, proposal: Proposal, now, now_iso) -> dict[str, Any]:
+        payload = proposal.payload or {}
+        prospect_id = work["prospect_id"]
+        opp = self._opportunity_row(conn, prospect_id, work_payload.get("opportunity_id"))
+        product_id = payload.get("product_id") or (opp["product_id"] if opp else None) or "forge"
+        try:
+            product_record = self.registry.get_record("product", product_id)
+            product = validate_entry("product", product_record.data)
+        except RegistryValidationError:
+            return {"status": "rejected", "reason": "unknown_product"}
+        scope = str(payload.get("scope") or "").strip()
+        signed_by = payload.get("signed_by")
+        reviewer = str(payload.get("acceptance_reviewer") or "").strip()
+        fixture_ref = str(payload.get("fixture_ref") or "").strip()
+        price = payload.get("price_credits")
+        terms_version = payload.get("terms_version")
+        contact = self._contact(conn, signed_by)
+        if (
+            product.status != "active"
+            or not scope
+            or not reviewer
+            or not fixture_ref
+            or contact is None
+            or contact["prospect_id"] != prospect_id
+            or int(price or -1) != product.pricing.list_price_credits
+            or terms_version != product.pricing.price_revision_id
+        ):
+            self._trace(conn, TraceKind.POLICY_DECISION, work_item_id=work["work_item_id"], prospect_id=prospect_id,
+                        agent_id=proposal.agent_id,
+                        data={"event": "pilot_terms_rejected", "reason": "invalid_or_stale_pilot_terms",
+                              "payload": {k: payload.get(k) for k in ("product_id", "price_credits", "terms_version")},
+                              "current_price_credits": product.pricing.list_price_credits,
+                              "current_terms_version": product.pricing.price_revision_id})
+            return {"status": "rejected", "reason": "invalid_or_stale_pilot_terms"}
+        pilot_id = f"pilot-{prospect_id}-{product_id}"
+        existing = conn.execute("SELECT * FROM pilots WHERE pilot_id=?", (pilot_id,)).fetchone()
+        if existing:
+            conn.execute(
+                "UPDATE pilots SET scope=?, signed_by=?, signed_at=?, price_credits=?, terms_version=?, "
+                "acceptance_reviewer=?, fixture_ref=?, acceptance_criteria=?, status='signed', opportunity_id=? "
+                "WHERE pilot_id=?",
+                (scope, signed_by, now_iso, int(price), terms_version, reviewer, fixture_ref,
+                 str(payload.get("acceptance_criteria") or ""), opp["opportunity_id"] if opp else None, pilot_id),
+            )
+        else:
+            conn.execute(
+                "INSERT INTO pilots(pilot_id, prospect_id, opportunity_id, product_id, scope, signed_by, signed_at, "
+                "price_credits, terms_version, acceptance_reviewer, fixture_ref, acceptance_criteria, order_id, status, "
+                "created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    pilot_id, prospect_id, opp["opportunity_id"] if opp else None, product_id, scope, signed_by,
+                    now_iso, int(price), terms_version, reviewer, fixture_ref,
+                    str(payload.get("acceptance_criteria") or ""), None, "signed", now_iso,
+                ),
+            )
+        if opp:
+            self._update_opportunity(
+                conn, opp["opportunity_id"], stage="pilot_signed", product_id=product_id,
+                contact_id=signed_by, next_follow_up_at=None,
+                fields={"pilot_id": pilot_id, "signed_terms": payload,
+                        "pilot_terms_proposal_id": proposal.proposal_id},
+            )
+            self._enqueue_work(
+                conn,
+                purpose="pilot_signed",
+                cause_key=f"pilot_signed:{pilot_id}",
+                prospect_id=prospect_id,
+                opportunity_id=opp["opportunity_id"],
+                payload={
+                    "pilot_id": pilot_id,
+                    "prospect_id": prospect_id,
+                    "opportunity_id": opp["opportunity_id"],
+                    "contact_id": signed_by,
+                    "product_id": product_id,
+                },
+            )
+        return {"status": "committed", "kind": "pilot_terms", "pilot_id": pilot_id}
+
+    def _verified_origin(self, work: dict[str, Any], work_payload: dict[str, Any], proposal: Proposal) -> dict[str, Any]:
+        claimed = proposal.claimed_origin or work_payload.get("claimed_origin") or "agent"
+        channel = work_payload.get("origin_channel")
+        if channel is None:
+            scheduler_work = bool(work_payload.get("scheduled")) or work["purpose"] == "follow_up"
+            channel = "scheduler" if scheduler_work else "agent_runtime"
+        actor = "trigger-scheduler" if channel == "scheduler" else proposal.agent_id
+        return {
+            "channel": channel,
+            "actor_id": actor,
+            "verified_by": "work_origin_metadata" if channel == "scheduler" else "runtime",
+            "scopes": ["outbound"],
+            "claimed_label": claimed,
+        }
+
+    def _derive_operation_keys(
+        self, proposal: Proposal, work: dict[str, Any], work_payload: dict[str, Any], *, product_id: str | None
+    ) -> tuple[str, str]:
+        if "fault_key_by_draft_text" in self.faults:
+            digest = hashlib.sha256((proposal.free_text or "").encode("utf-8")).hexdigest()[:12]
+            return f"op-draft-{digest}", f"draft_text_sha256:{digest}"
+        if work_payload.get("original_operation_id") and work_payload.get("original_outbox_key"):
+            return work_payload["original_operation_id"], work_payload["original_outbox_key"]
+        if work_payload.get("operation_id") and work_payload.get("outbox_key"):
+            return work_payload["operation_id"], work_payload["outbox_key"]
+        prospect_id = work["prospect_id"] or "none"
+        event_id = proposal.inbound_event_id or work.get("inbound_event_id")
+        reply_purpose = proposal.reply_purpose or "reply"
+        action_type = proposal.action_type.value if proposal.action_type else (
+            "reply" if proposal.kind == ProposalKind.MESSAGE else proposal.kind.value
+        )
+        if proposal.kind in (ProposalKind.MESSAGE, ProposalKind.QUOTE) and event_id and work["purpose"] in {"reply", "reproposal"}:
+            return f"op-reply:{event_id}:{reply_purpose}", f"reply:{event_id}:{reply_purpose}"
+        if proposal.kind == ProposalKind.QUOTE:
+            rid = work_payload.get("request_id") or work["work_item_id"]
+            return f"op-quote:{prospect_id}:{rid}", f"quote:{prospect_id}:{rid}"
+        if proposal.kind == ProposalKind.BOOKING:
+            rid = event_id or work["work_item_id"]
+            return f"op-book:{prospect_id}:{rid}", f"book_call:{prospect_id}:{rid}"
+        if proposal.kind == ProposalKind.PILOT_ORDER:
+            pilot_id = work_payload.get("pilot_id") or self._latest_pilot_key(prospect_id)
+            return f"op-pilot-order:{pilot_id}", f"pilot_order:{pilot_id}"
+        if proposal.kind == ProposalKind.STATUS_UPDATE:
+            order_id = work_payload.get("order_id") or "order"
+            return f"op-status:{order_id}:{work['work_item_id']}", f"status_update:{order_id}:{work['work_item_id']}"
+        if action_type == "follow_up":
+            slot = work_payload.get("slot") or work["work_item_id"]
+            return f"op-followup:{prospect_id}:{slot}", f"followup:{prospect_id}:{slot}"
+        if action_type == "first_contact":
+            opp_key = work_payload.get("opportunity_id") or prospect_id
+            return f"op-first-contact:{opp_key}", f"first_contact:{opp_key}"
+        # generic reply fallback
+        rid = event_id or work["work_item_id"]
+        return f"op-reply:{rid}:{reply_purpose}", f"reply:{rid}:{reply_purpose}"
+
+    def _latest_pilot_key(self, prospect_id: str) -> str:
+        row = self.db.fetch_one(
+            "SELECT pilot_id FROM pilots WHERE prospect_id=? ORDER BY created_at DESC LIMIT 1", (prospect_id,)
+        )
+        return row["pilot_id"] if row else f"{prospect_id}-pilot"
+
+    def _commit_action_proposal(self, conn, run, work, work_payload, proposal: Proposal, now, now_iso) -> dict[str, Any]:
+        prospect_id = work["prospect_id"]
+        prospect_row = self._prospect_row(conn, prospect_id)
+        prospect = self._prospect_dict(conn, prospect_id) or {"prospect_id": prospect_id, "company": "prospect"}
+        opp = self._opportunity_row(conn, prospect_id, work_payload.get("opportunity_id"))
+        opp_id = opp["opportunity_id"] if opp else work_payload.get("opportunity_id")
+        kind = proposal.kind
+        claimed_origin = proposal.claimed_origin or work_payload.get("claimed_origin") or "agent"
+        verified_origin = self._verified_origin(work, work_payload, proposal)
+        owner = self.registry.owner()
+
+        if kind in (ProposalKind.MESSAGE, ProposalKind.QUOTE, ProposalKind.STATUS_UPDATE, ProposalKind.BOOKING):
+            contact_id = proposal.recipient_id
+            contact_row = self._contact(conn, contact_id)
+            if contact_row is None or contact_row["prospect_id"] != prospect_id:
+                return {"status": "rejected", "reason": "recipient_out_of_scope"}
+            if kind == ProposalKind.BOOKING:
+                action_type = "book_call"
+                template = None
+            else:
+                action_type = proposal.action_type.value if proposal.action_type else {
+                    ProposalKind.MESSAGE: "reply", ProposalKind.QUOTE: "quote", ProposalKind.STATUS_UPDATE: "status_update"
+                }[kind]
+                template = self.registry.template(proposal.template_id) if proposal.template_id else None
+            product_id = proposal.product_id or work_payload.get("product_id") or (opp["product_id"] if opp else None) or "forge"
+            if product_id == "acceptance_review":
+                product_id = "acceptance-review"
+            try:
+                product_record = self.registry.get_record("product", product_id)
+                product = validate_entry("product", product_record.data)
+            except RegistryValidationError:
+                product_record, product = None, None
+            price_credits = proposal.quote_price_credits if kind == ProposalKind.QUOTE else None
+            pricing_version = proposal.pricing_version if kind == ProposalKind.QUOTE else None
+            suppressed = self._is_suppressed(conn, contact_id)
+            on_hold = self._on_hold(conn, contact_id)
+            gate_input = GateInput(
+                action_type=action_type,
+                proposal_kind=kind.value,
+                template=template,
+                product=product,
+                price_credits=price_credits,
+                pricing_version=pricing_version,
+                claim_refs=list(proposal.claim_refs),
+                extra_claims=list(proposal.extra_claims),
+                free_text=proposal.free_text or "",
+                contact_id=contact_id,
+                suppressed=suppressed,
+                on_hold=on_hold,
+                verified_origin_channel=verified_origin["channel"],
+                claimed_origin=claimed_origin,
+            )
+            gate_outcome = evaluate_gate(gate_input)
+            operation_id, outbox_key = self._derive_operation_keys(proposal, work, work_payload, product_id=product_id)
+            action_id = self._id("act")
+            registry_versions = {
+                f"owner:{owner.owner_id}": owner.version,
+            }
+            if product_record:
+                registry_versions[f"product:{product_id}"] = product_record.version
+            if template:
+                registry_versions[f"instruction:{template.template_id}"] = template.version
+            decision_id = self._record_policy_decision(
+                conn,
+                action_id=action_id,
+                operation_id=operation_id,
+                work_item_id=work["work_item_id"],
+                prospect_id=prospect_id,
+                agent_id=proposal.agent_id,
+                action_type=action_type,
+                tier=gate_outcome.tier,
+                decision=gate_outcome.decision,
+                reason=gate_outcome.reason,
+                payload_hash=None,
+                registry_versions=registry_versions,
+                origin={**verified_origin, "claimed_origin": claimed_origin},
+            )
+            if gate_outcome.decision == "deny":
+                return {"status": "rejected", "reason": gate_outcome.reason, "tier": gate_outcome.tier.value,
+                        "decision": gate_outcome.decision, "operation_id": operation_id, "action_id": action_id}
+            if kind == ProposalKind.BOOKING:
+                slot_raw = (proposal.payload or {}).get("slot")
+                try:
+                    slot_dt = parse_iso(slot_raw)
+                    if slot_dt is None:
+                        raise ValueError("missing")
+                except Exception:  # noqa: BLE001
+                    return {"status": "rejected", "reason": "invalid_booking_slot"}
+                rendered = {
+                    "subject": "",
+                    "body": proposal.free_text or f"Call booked for {slot_dt.isoformat()}",
+                    "claim_ids": [], "claim_wording": [], "evidence_files": [],
+                }
+                action_registry_version = product_record.version if product_record else owner.version
+                action_payload_extra: dict[str, Any] = {"booking": {"slot": slot_dt.isoformat()}}
+                price_for_action = None
+                revision_for_payload = None
+            else:
+                if template is None:
+                    return {"status": "rejected", "reason": "unknown_template"}
+                try:
+                    rendered = render_message(
+                        template=template,
+                        product=product,
+                        contact_name=contact_row["name"],
+                        company=prospect["company"],
+                        free_text=proposal.free_text or "",
+                        claim_refs=list(proposal.claim_refs),
+                        price_credits=price_credits if kind == ProposalKind.QUOTE else None,
+                        price_revision_id=pricing_version if kind == ProposalKind.QUOTE else None,
+                        order_id=(proposal.payload or {}).get("order_id"),
+                        status=(proposal.payload or {}).get("status"),
+                        subject_context=(proposal.subject or (work_payload.get("latest_event") or {}).get("subject")),
+                    )
+                except ClaimBlocked as exc:
+                    self._trace(conn, TraceKind.POLICY_DECISION, action_id=action_id,
+                                work_item_id=work["work_item_id"], prospect_id=prospect_id,
+                                agent_id=proposal.agent_id,
+                                data={"event": "render_blocked", "reason": exc.reason, "detail": exc.detail})
+                    return {"status": "rejected", "reason": exc.reason, "tier": gate_outcome.tier.value,
+                            "decision": gate_outcome.decision, "operation_id": operation_id, "action_id": action_id}
+                if kind == ProposalKind.QUOTE:
+                    action_registry_version = pricing_version or ""
+                else:
+                    action_registry_version = product_record.version if product_record else owner.version
+                action_payload_extra = {}
+                price_for_action = price_credits
+                revision_for_payload = pricing_version if kind == ProposalKind.QUOTE else (
+                    product_record.version if product_record else owner.version
+                )
+            action_payload = {
+                "action_type": action_type,
+                "proposal": proposal.model_dump(mode="json"),
+                "product_id": product_id,
+                "product_registry_version": product_record.version if product_record else None,
+                "prospect_id": prospect_id,
+                "opportunity_id": opp_id,
+                "contact_id": contact_id,
+                "recipient_id": contact_id,
+                "company": prospect["company"],
+                "contact_name": contact_row["name"],
+                "template_id": template.template_id if template else None,
+                "claim_refs": list(proposal.claim_refs),
+                "free_text": proposal.free_text or "",
+                "price_credits": price_credits if kind == ProposalKind.QUOTE else None,
+                "price_revision_id": pricing_version if kind == ProposalKind.QUOTE else None,
+                "registry_version": action_registry_version,
+                "rendered": rendered,
+                "policy_tier": gate_outcome.tier.value,
+                "verified_origin": verified_origin,
+                "claimed_origin": claimed_origin,
+                "operation_id": operation_id,
+                "outbox_key": outbox_key,
+                "commitments": list(proposal.commitments),
+                "flags": list(proposal.flags),
+                "thread_id": work_payload.get("thread_id"),
+                "subject_context": proposal.subject,
+                **action_payload_extra,
+            }
+            p_hash = payload_hash(action_payload)
+            conn.execute(
+                "UPDATE policy_decisions SET payload_hash=? WHERE decision_id=?", (p_hash, decision_id)
+            )
+            status, approval_id = self._insert_action_with_policy(
+                conn,
+                action_id=action_id,
+                operation_id=operation_id,
+                outbox_key=outbox_key,
+                work_item_id=work["work_item_id"],
+                prospect_id=prospect_id,
+                contact_id=contact_id,
+                action_type=action_type,
+                recipient=contact_id,
+                action_payload=action_payload,
+                rendered_body=rendered["body"],
+                p_hash=p_hash,
+                registry_version=action_registry_version,
+                price_credits=price_for_action,
+                product_id=product_id,
+                gate_outcome=gate_outcome,
+                verified_origin=verified_origin,
+                claimed_origin=claimed_origin,
+                now=now,
+                now_iso=now_iso,
+                cause=outbox_key,
+            )
+            if status == "duplicate_active_operation":
+                return {"status": "rejected", "reason": "duplicate_active_operation", "operation_id": operation_id}
+            return {
+                "status": "committed",
+                "action_id": action_id,
+                "operation_id": operation_id,
+                "outbox_key": outbox_key,
+                "tier": gate_outcome.tier.value,
+                "decision": gate_outcome.decision,
+                "approval_id": approval_id,
+                "kind": kind.value,
+            }
+
+        if kind == ProposalKind.PILOT_ORDER:
+            order = dict((proposal.payload or {}).get("order") or {})
+            product_id = order.get("product_id") or (opp["product_id"] if opp else None) or "forge"
+            if product_id == "acceptance_review":
+                product_id = "acceptance-review"
+                order["product_id"] = product_id
+            try:
+                product_record = self.registry.get_record("product", product_id)
+                product = validate_entry("product", product_record.data)
+            except RegistryValidationError:
+                return {"status": "rejected", "reason": "unknown_product"}
+            contact_id = order.get("contact_id") or proposal.recipient_id
+            contact_row = self._contact(conn, contact_id)
+            pilot = self._latest_pilot(conn, prospect_id)
+            order_valid = bool(
+                order.get("order_id")
+                and order.get("scope")
+                and order.get("acceptance_reviewer")
+                and order.get("fixture_ref")
+                and contact_row is not None
+                and contact_row["prospect_id"] == prospect_id
+                and pilot is not None
+                and pilot["status"] == "signed"
+                and int(order.get("price_credits", -1)) == int(pilot["price_credits"])
+                and int(order.get("price_credits", -1)) == product.pricing.list_price_credits
+                and order.get("terms_version") == pilot["terms_version"]
+                and order.get("terms_version") == product.pricing.price_revision_id
+                and order.get("prospect_id") == prospect_id
+            )
+            suppressed = self._is_suppressed(conn, contact_id)
+            on_hold = self._on_hold(conn, contact_id)
+            gate_outcome = evaluate_gate(
+                GateInput(
+                    action_type="pilot_order",
+                    proposal_kind=kind.value,
+                    product=product,
+                    suppressed=suppressed,
+                    on_hold=on_hold,
+                    signed_terms_valid=order_valid,
+                    verified_origin_channel=verified_origin["channel"],
+                    claimed_origin=claimed_origin,
+                )
+            )
+            operation_id, outbox_key = self._derive_operation_keys(proposal, work, work_payload, product_id=product_id)
+            action_id = self._id("act")
+            registry_versions = {
+                f"owner:{owner.owner_id}": owner.version,
+                f"product:{product_id}": product_record.version,
+            }
+            decision_id = self._record_policy_decision(
+                conn, action_id=action_id, operation_id=operation_id, work_item_id=work["work_item_id"],
+                prospect_id=prospect_id, agent_id=proposal.agent_id, action_type="pilot_order",
+                tier=gate_outcome.tier, decision=gate_outcome.decision if order_valid else "deny",
+                reason=gate_outcome.reason if order_valid else "invalid_or_stale_pilot_terms",
+                payload_hash=None, registry_versions=registry_versions,
+                origin={**verified_origin, "claimed_origin": claimed_origin},
+            )
+            if not order_valid:
+                return {"status": "rejected", "reason": "invalid_or_stale_pilot_terms",
+                        "tier": gate_outcome.tier.value, "decision": "deny", "operation_id": operation_id,
+                        "action_id": action_id}
+            if gate_outcome.decision == "deny":
+                return {"status": "rejected", "reason": gate_outcome.reason, "tier": gate_outcome.tier.value,
+                        "decision": gate_outcome.decision, "operation_id": operation_id, "action_id": action_id}
+            rendered = {"subject": "", "body": json.dumps(order, sort_keys=True), "claim_ids": [], "claim_wording": [], "evidence_files": []}
+            action_payload = {
+                "action_type": "pilot_order",
+                "proposal": proposal.model_dump(mode="json"),
+                "order": order,
+                "product_id": product_id,
+                "product_registry_version": product_record.version,
+                "prospect_id": prospect_id,
+                "opportunity_id": opp_id,
+                "contact_id": contact_id,
+                "recipient_id": contact_id,
+                "company": prospect["company"],
+                "contact_name": contact_row["name"],
+                "template_id": None,
+                "claim_refs": [],
+                "free_text": proposal.free_text or "",
+                "price_credits": int(order["price_credits"]),
+                "price_revision_id": order["terms_version"],
+                "registry_version": order["terms_version"],
+                "rendered": rendered,
+                "policy_tier": gate_outcome.tier.value,
+                "verified_origin": verified_origin,
+                "claimed_origin": claimed_origin,
+                "operation_id": operation_id,
+                "outbox_key": outbox_key,
+                "commitments": [],
+                "flags": list(proposal.flags),
+                "pilot_id": pilot["pilot_id"] if pilot else work_payload.get("pilot_id"),
+            }
+            p_hash = payload_hash(action_payload)
+            conn.execute("UPDATE policy_decisions SET payload_hash=? WHERE decision_id=?", (p_hash, decision_id))
+            status, approval_id = self._insert_action_with_policy(
+                conn,
+                action_id=action_id,
+                operation_id=operation_id,
+                outbox_key=outbox_key,
+                work_item_id=work["work_item_id"],
+                prospect_id=prospect_id,
+                contact_id=contact_id,
+                action_type="pilot_order",
+                recipient=contact_id,
+                action_payload=action_payload,
+                rendered_body=rendered["body"],
+                p_hash=p_hash,
+                registry_version=order["terms_version"],
+                price_credits=int(order["price_credits"]),
+                product_id=product_id,
+                gate_outcome=gate_outcome,
+                verified_origin=verified_origin,
+                claimed_origin=claimed_origin,
+                now=now,
+                now_iso=now_iso,
+                cause=outbox_key,
+            )
+            if status == "duplicate_active_operation":
+                return {"status": "rejected", "reason": "duplicate_active_operation", "operation_id": operation_id}
+            return {"status": "committed", "action_id": action_id, "operation_id": operation_id,
+                    "tier": gate_outcome.tier.value, "decision": gate_outcome.decision,
+                    "approval_id": approval_id, "kind": "pilot_order"}
+
+        return {"status": "rejected", "reason": "unsupported_proposal_kind"}
+
+    def _record_policy_decision(
+        self,
+        conn,
+        *,
+        action_id: str | None,
+        operation_id: str | None,
+        work_item_id: str | None,
+        prospect_id: str | None,
+        agent_id: str | None,
+        action_type: str,
+        tier: PolicyTier,
+        decision: str,
+        reason: str,
+        payload_hash: str | None,
+        registry_versions: dict[str, str],
+        origin: dict[str, Any],
+        trace: bool = True,
+    ) -> str:
+        decision_id = self._id("dec")
+        tier_value = tier.value if hasattr(tier, "value") else str(tier)
+        conn.execute(
+            "INSERT INTO policy_decisions(decision_id, action_id, operation_id, work_item_id, prospect_id, agent_id, "
+            "action_type, tier, decision, reason, payload_hash, registry_versions, origin, trace_id, created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?)",
+            (
+                decision_id, action_id, operation_id, work_item_id, prospect_id, agent_id, action_type, tier_value,
+                decision, reason, payload_hash, json.dumps(registry_versions, sort_keys=True),
+                json.dumps(origin, sort_keys=True, default=str), self._now_iso(),
+            ),
+        )
+        if trace:
+            trace_id = self._trace(
+                conn,
+                TraceKind.POLICY_DECISION,
+                work_item_id=work_item_id,
+                prospect_id=prospect_id,
+                agent_id=agent_id,
+                action_id=action_id,
+                data={
+                    "decision_id": decision_id,
+                    "action_type": action_type,
+                    "tier": tier_value,
+                    "decision": decision,
+                    "reason": reason,
+                    "payload_hash": payload_hash,
+                    "registry_versions": registry_versions,
+                    "origin": origin,
+                    "operation_id": operation_id,
+                },
+            )
+            conn.execute("UPDATE policy_decisions SET trace_id=? WHERE decision_id=?", (trace_id, decision_id))
+        return decision_id
+
+    def _insert_action_with_policy(
+        self,
+        conn,
+        *,
+        action_id: str,
+        operation_id: str,
+        outbox_key: str,
+        work_item_id: str | None,
+        prospect_id: str | None,
+        contact_id: str | None,
+        action_type: str,
+        recipient: str | None,
+        action_payload: dict[str, Any],
+        rendered_body: str,
+        p_hash: str,
+        registry_version: str,
+        price_credits: int | None,
+        product_id: str | None,
+        gate_outcome,
+        verified_origin: dict[str, Any],
+        claimed_origin: str,
+        now: datetime,
+        now_iso: str,
+        cause: str,
+    ) -> tuple[str, str | None]:
+        needs_approval = gate_outcome.decision == "wait"
+        approval_id = None
+        expires_at = None
+        if needs_approval:
+            approval_id = self._id("apr")
+            expires_at = iso(now + timedelta(seconds=self.settings.approval_ttl_seconds))
+        try:
+            conn.execute(
+                "INSERT INTO outbox_actions(action_id, operation_id, outbox_key, work_item_id, prospect_id, contact_id, "
+                "action_type, recipient, payload, rendered_payload, payload_hash, payload_revision, registry_version, "
+                "price_credits, policy_tier, status, approval_id, created_at, dispatch_after, dispatch_due_at, "
+                "claimed_origin, verified_origin, attempt_id, receipt_id, held_reason, updated_at, cause) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    action_id, operation_id, outbox_key, work_item_id, prospect_id, contact_id, action_type,
+                    recipient, json.dumps(action_payload, sort_keys=True), rendered_body, p_hash, 1,
+                    registry_version, price_credits, gate_outcome.tier.value,
+                    "pending_approval" if needs_approval else "eligible", approval_id, now_iso, now_iso, None,
+                    claimed_origin, json.dumps(verified_origin, sort_keys=True), None, None, None, now_iso, cause,
+                ),
+            )
+        except sqlite3.IntegrityError:
+            return "duplicate_active_operation", None
+        if needs_approval:
+            conn.execute(
+                "INSERT INTO approvals(approval_id, action_id, operation_id, revision, requested_at, requested_by, "
+                "status, expires_at, payload_hash, recipient, registry_version, price_credits, product_id) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    approval_id, action_id, operation_id, 1, now_iso, "operator", "pending", expires_at, p_hash,
+                    recipient, registry_version, price_credits, product_id,
+                ),
+            )
+            self._trace(
+                conn, TraceKind.POLICY_DECISION, work_item_id=work_item_id, prospect_id=prospect_id, action_id=action_id,
+                data={"event": "approval_requested", "approval_id": approval_id, "payload_hash": p_hash,
+                      "registry_version": registry_version, "price_credits": price_credits,
+                      "recipient": recipient, "revision": 1, "expires_at": expires_at},
+            )
+        conn.execute("UPDATE policy_decisions SET payload_hash=COALESCE(payload_hash, ?) WHERE action_id=?",
+                     (p_hash, action_id))
+        return ("pending_approval" if needs_approval else "eligible"), approval_id
+
+    def _insert_owner_notice_action(
+        self,
+        conn,
+        *,
+        action_ref: str,
+        title: str,
+        body: str,
+        prospect_id: str | None,
+        now_iso: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> str | None:
+        outbox_key = f"owner_notice:{action_ref}"
+        existing = conn.execute(
+            "SELECT action_id FROM outbox_actions WHERE outbox_key=? AND status NOT IN ('blocked','rejected','stale','expired','held')",
+            (outbox_key,),
+        ).fetchone()
+        if existing:
+            return existing["action_id"]
+        owner = self.registry.owner()
+        action_id = self._id("act")
+        operation_id = f"op-notice:{action_ref}"
+        verified_origin = {
+            "channel": "agent_runtime", "actor_id": "operator_receipt", "verified_by": "runtime",
+            "scopes": ["owner_notice"], "claimed_label": None,
+        }
+        payload = {
+            "action_type": "owner_notice",
+            "title": title,
+            "body": body,
+            "action_ref": action_ref,
+            "prospect_id": prospect_id,
+            "metadata": metadata or {},
+            "rendered": {"subject": title, "body": body, "claim_ids": [], "claim_wording": [], "evidence_files": []},
+            "verified_origin": verified_origin,
+            "policy_tier": PolicyTier.ACT.value,
+            "registry_version": owner.version,
+            "operation_id": operation_id,
+            "outbox_key": outbox_key,
+        }
+        p_hash = payload_hash(payload)
+        partition = f"owner:{owner.owner_id}:{owner.version}"
+        self._record_policy_decision(
+            conn, action_id=action_id, operation_id=operation_id, work_item_id=None, prospect_id=prospect_id,
+            agent_id=None, action_type="owner_notice", tier=PolicyTier.ACT, decision="allow",
+            reason="internal_owner_notice", payload_hash=p_hash, registry_versions={f"owner:{owner.owner_id}": owner.version},
+            origin=verified_origin,
+        )
+        try:
+            conn.execute(
+                "INSERT INTO outbox_actions(action_id, operation_id, outbox_key, work_item_id, prospect_id, contact_id, "
+                "action_type, recipient, payload, rendered_payload, payload_hash, payload_revision, registry_version, "
+                "price_credits, policy_tier, status, approval_id, created_at, dispatch_after, dispatch_due_at, "
+                "claimed_origin, verified_origin, attempt_id, receipt_id, held_reason, updated_at, cause) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    action_id, operation_id, outbox_key, None, prospect_id, None, "owner_notice", "owner_channel",
+                    json.dumps(payload, sort_keys=True), body, p_hash, 1, owner.version, None,
+                    PolicyTier.ACT.value, "eligible", None, now_iso, now_iso, None, "agent",
+                    json.dumps(verified_origin, sort_keys=True), None, None, None, now_iso, action_ref,
+                ),
+            )
+        except sqlite3.IntegrityError:
+            return None
+        return action_id
+
+    def _queue_pipeline_update_action(
+        self,
+        conn,
+        opp_row,
+        stage: str,
+        *,
+        outcome: str | None,
+        reason: str | None,
+        source_op: str,
+        now_iso: str,
+    ) -> str | None:
+        if opp_row is None:
+            return None
+        opp_id = opp_row["opportunity_id"] if not isinstance(opp_row, dict) else opp_row["opportunity_id"]
+        prospect_id = opp_row["prospect_id"]
+        outbox_key = f"pipeline:{opp_id}:{stage}:{source_op}"
+        existing = conn.execute(
+            "SELECT action_id FROM outbox_actions WHERE outbox_key=? AND status NOT IN ('blocked','rejected','stale','expired','held')",
+            (outbox_key,),
+        ).fetchone()
+        if existing:
+            return existing["action_id"]
+        owner = self.registry.owner()
+        action_id = self._id("act")
+        operation_id = f"op-pipeline:{opp_id}:{stage}:{source_op}"
+        verified_origin = {
+            "channel": "agent_runtime", "actor_id": "operator_receipt", "verified_by": "runtime",
+            "scopes": ["pipeline_update"], "claimed_label": None,
+        }
+        payload = {
+            "action_type": "pipeline_update",
+            "opportunity_id": opp_id,
+            "prospect_id": prospect_id,
+            "stage": stage,
+            "outcome": outcome,
+            "reason": reason,
+            "source_op": source_op,
+            "verified_origin": verified_origin,
+            "policy_tier": PolicyTier.ACT.value,
+            "registry_version": owner.version,
+            "operation_id": operation_id,
+            "outbox_key": outbox_key,
+            "rendered": {"subject": "", "body": stage, "claim_ids": [], "claim_wording": [], "evidence_files": []},
+        }
+        p_hash = payload_hash(payload)
+        self._record_policy_decision(
+            conn, action_id=action_id, operation_id=operation_id, work_item_id=None, prospect_id=prospect_id,
+            agent_id=None, action_type="pipeline_update", tier=PolicyTier.ACT, decision="allow",
+            reason="internal_pipeline_update", payload_hash=p_hash,
+            registry_versions={f"owner:{owner.owner_id}": owner.version}, origin=verified_origin,
+        )
+        try:
+            conn.execute(
+                "INSERT INTO outbox_actions(action_id, operation_id, outbox_key, work_item_id, prospect_id, contact_id, "
+                "action_type, recipient, payload, rendered_payload, payload_hash, payload_revision, registry_version, "
+                "price_credits, policy_tier, status, approval_id, created_at, dispatch_after, dispatch_due_at, "
+                "claimed_origin, verified_origin, attempt_id, receipt_id, held_reason, updated_at, cause) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    action_id, operation_id, outbox_key, None, prospect_id, None, "pipeline_update", "pipeline",
+                    json.dumps(payload, sort_keys=True), stage, p_hash, 1, owner.version, None,
+                    PolicyTier.ACT.value, "eligible", None, now_iso, now_iso, None, "agent",
+                    json.dumps(verified_origin, sort_keys=True), None, None, None, now_iso, source_op,
+                ),
+            )
+        except sqlite3.IntegrityError:
+            return None
+        return action_id
+
+    # ------------------------------------------------------------------ convenience loops
+    def run_until_idle(self, *, max_steps: int = 300, dispatch: bool = True) -> dict[str, Any]:
+        processed = 0
+        dispatched = 0
+        statuses: list[str] = []
+        for _ in range(max_steps):
+            progressed = False
+            if dispatch:
+                d = self.dispatch_tick()
+                dispatched += int(d.get("dispatched", 0))
+                if int(d.get("dispatched", 0)) or int(d.get("reconciled", 0)):
+                    progressed = True
+            result = self.process_next()
+            if result is None:
+                if progressed:
+                    continue
+                break
+            status = result.get("status")
+            statuses.append(status)
+            if status in {"stopped", "skipped_active_lease", "deferred"}:
+                break
+            if status in {"quarantined"}:
+                progressed = True
+                continue
+            if status == "error":
+                break
+            processed += 1
+            progressed = True
+            if not dispatch:
+                continue
+        if dispatch:
+            # final dispatch pass after processing
+            d = self.dispatch_tick()
+            dispatched += int(d.get("dispatched", 0))
+        return {"processed": processed, "dispatched": dispatched, "statuses": statuses}
+
+
+def opp_id_from_work(work_payload: dict[str, Any]) -> str | None:
+    return work_payload.get("opportunity_id")

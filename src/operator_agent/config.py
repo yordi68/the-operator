@@ -1,0 +1,135 @@
+"""Runtime configuration and profiles.
+
+The ``local`` profile runs fully offline with the scripted model and synthetic
+service adapters. The ``simhours-*`` profiles point at an Operator contract
+endpoint and are opt-in: they require explicit environment configuration and
+never fall back to live endpoints silently.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Mapping
+
+PROFILES: dict[str, dict[str, Any]] = {
+    "local": {
+        "offline": True,
+        "model_provider": "scripted",
+        "sandbox_only": True,
+        "auto_process": True,
+    },
+    "simhours-sandbox": {
+        "offline": False,
+        "model_provider": "approved",
+        "sandbox_only": True,
+        "auto_process": False,
+        "base_url_env": "SIMHOURS_BASE_URL",
+        "api_key_env": "SIMHOURS_API_KEY",
+        "model_key_env": "OPERATOR_MODEL_API_KEY",
+        "model_url_env": "OPERATOR_MODEL_BASE_URL",
+    },
+    "simhours-practice": {
+        "offline": False,
+        "model_provider": "approved",
+        "sandbox_only": True,
+        "auto_process": False,
+        "base_url_env": "SIMHOURS_BASE_URL",
+        "api_key_env": "SIMHOURS_API_KEY",
+        "model_key_env": "OPERATOR_MODEL_API_KEY",
+        "model_url_env": "OPERATOR_MODEL_BASE_URL",
+    },
+    "simhours-graded": {
+        "offline": False,
+        "model_provider": "approved",
+        "sandbox_only": True,
+        "auto_process": False,
+        "base_url_env": "SIMHOURS_BASE_URL",
+        "api_key_env": "SIMHOURS_API_KEY",
+        "model_key_env": "OPERATOR_MODEL_API_KEY",
+        "model_url_env": "OPERATOR_MODEL_BASE_URL",
+    },
+}
+
+
+class ConfigError(ValueError):
+    """Raised for an invalid or incomplete runtime configuration."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    profile: str = "local"
+    db_path: Path = Path("artifacts/operator.db")
+    artifact_dir: Path = Path("artifacts")
+    offline: bool = True
+    sandbox_only: bool = True
+    auto_process: bool = True
+    model_provider: str = "scripted"
+    model_name: str = "scripted-operator-v1"
+    model_base_url: str | None = None
+    model_api_key: str | None = None
+    simhours_base_url: str | None = None
+    simhours_api_key: str | None = None
+    forge_base_url: str | None = None
+    forge_api_key: str | None = None
+    source_token: str = "local-market-token"
+    owner_token: str = "owner-token-ada"
+    stakeholder_token: str = "stakeholder-token-theo"
+    lease_ttl_seconds: int = 300
+    approval_ttl_seconds: int = 24 * 3600
+    max_follow_ups: int = 3
+    follow_up_delay_hours: int = 72
+    weekly_report_interval_days: int = 7
+    extra: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.profile not in PROFILES:
+            raise ConfigError(
+                f"Unknown profile {self.profile!r}; expected one of {sorted(PROFILES)}"
+            )
+
+    @classmethod
+    def from_profile(cls, profile: str, env: Mapping[str, str] | None = None) -> "Settings":
+        env = dict(os.environ if env is None else env)
+        if profile not in PROFILES:
+            raise ConfigError(f"Unknown profile {profile!r}; expected one of {sorted(PROFILES)}")
+        spec = PROFILES[profile]
+        db_path = Path(env.get("OPERATOR_DB_PATH", "artifacts/operator.db"))
+        artifact_dir = Path(env.get("OPERATOR_ARTIFACT_DIR", "artifacts"))
+        kwargs: dict[str, Any] = {
+            "profile": profile,
+            "db_path": db_path,
+            "artifact_dir": artifact_dir,
+            "offline": bool(spec["offline"]),
+            "sandbox_only": bool(spec["sandbox_only"]),
+            "auto_process": bool(spec["auto_process"]),
+            "model_provider": env.get("OPERATOR_MODEL_PROVIDER", spec["model_provider"]),
+        }
+        if not spec["offline"]:
+            base_url = env.get(spec["base_url_env"], "").strip()
+            api_key = env.get(spec["api_key_env"], "").strip()
+            if not base_url:
+                raise ConfigError(
+                    f"Profile {profile!r} requires {spec['base_url_env']} (sandbox Operator endpoint)"
+                )
+            if not base_url.startswith(("http://", "https://")):
+                raise ConfigError(f"{spec['base_url_env']} must be an http(s) URL")
+            if not api_key:
+                raise ConfigError(f"Profile {profile!r} requires {spec['api_key_env']}")
+            kwargs["simhours_base_url"] = base_url
+            kwargs["simhours_api_key"] = api_key
+            kwargs["model_base_url"] = env.get(spec["model_url_env"]) or None
+            kwargs["model_api_key"] = env.get(spec["model_key_env"]) or None
+            if kwargs["model_provider"] == "approved" and not kwargs["model_api_key"]:
+                raise ConfigError(
+                    f"Profile {profile!r} with approved model requires {spec['model_key_env']}"
+                )
+        kwargs["forge_base_url"] = env.get("FORGE_BASE_URL") or None
+        kwargs["forge_api_key"] = env.get("FORGE_API_KEY") or None
+        if not kwargs["sandbox_only"] and env.get("OPERATOR_ALLOW_LIVE") != "1":
+            raise ConfigError("Live endpoints require OPERATOR_ALLOW_LIVE=1")
+        return cls(**kwargs)
+
+    def ensure_dirs(self) -> None:
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.artifact_dir.mkdir(parents=True, exist_ok=True)
