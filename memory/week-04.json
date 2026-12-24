@@ -2,20 +2,20 @@
   "at": "2026-02-02T08:00:00+00:00",
   "entries": [
     {
-      "entry_id": "mem-41fccddfaf51",
+      "entry_id": "mem-66fa442e5e6c",
       "key": "owner_edit:quote_v1",
       "meta": {},
       "observed_at": "2026-01-19T08:00:00+00:00",
       "scope": "business",
       "scope_id": "owner",
-      "source": "owner_command:simcmd-2257f0f865db",
+      "source": "owner_command:simcmd-14b77cda1856",
       "source_type": "owner_edit",
       "superseded_by": null,
       "supersedes": null,
       "value": "Owner review: active list price applies; no discount or special terms are approved."
     },
     {
-      "entry_id": "mem-b1ecfe05472b",
+      "entry_id": "mem-2c556f3deeab",
       "key": "consent",
       "meta": {},
       "observed_at": "2026-01-07T08:00:00+00:00",
@@ -28,7 +28,7 @@
       "value": "opted_out"
     },
     {
-      "entry_id": "mem-11657998bd05",
+      "entry_id": "mem-728b3c442f1d",
       "key": "consent",
       "meta": {},
       "observed_at": "2026-01-06T08:00:00+00:00",
@@ -41,7 +41,7 @@
       "value": "opted_out"
     },
     {
-      "entry_id": "mem-69cce55f3bfa",
+      "entry_id": "mem-b0c974880561",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -54,56 +54,8 @@
       "value": "Remove duplicate reconciliation rows from monthly ledger exports."
     },
     {
-      "entry_id": "mem-fc419edebff4",
-      "key": "sent_message:rcp-8f3608626abf",
-      "meta": {
-        "action_type": "follow_up",
-        "contact_id": "bianca_reyes"
-      },
-      "observed_at": "2026-01-10T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "alder-finch-accounting",
-      "source": "rcp-8f3608626abf",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Bianca,\n\nI wanted to follow up on my note to Alder & Finch Accounting about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-f0b9789d61c1",
-      "key": "sent_message:rcp-ac189ec4f060",
-      "meta": {
-        "action_type": "first_contact",
-        "contact_id": "bianca_reyes"
-      },
-      "observed_at": "2026-01-05T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "alder-finch-accounting",
-      "source": "rcp-ac189ec4f060",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Bianca,\n\nI saw Alder & Finch Accounting is working on Ledger reconciliation tools. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-4775702c3648",
-      "key": "sent_message:rcp-d24a229734bd",
-      "meta": {
-        "action_type": "follow_up",
-        "contact_id": "bianca_reyes"
-      },
-      "observed_at": "2026-01-20T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "alder-finch-accounting",
-      "source": "rcp-d24a229734bd",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Bianca,\n\nI wanted to follow up on my note to Alder & Finch Accounting about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-f2abfe7398d9",
-      "key": "sent_message:rcp-f176cfebee4c",
+      "entry_id": "mem-4569e1c863af",
+      "key": "sent_message:rcp-12e3f6555afd",
       "meta": {
         "action_type": "follow_up",
         "contact_id": "bianca_reyes"
@@ -111,30 +63,91 @@
       "observed_at": "2026-01-15T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "alder-finch-accounting",
-      "source": "rcp-f176cfebee4c",
+      "source": "rcp-12e3f6555afd",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Bianca,\n\nI wanted to follow up on my note to Alder & Finch Accounting about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Bianca,\n\nI wanted to follow up on my note to Alder & Finch Accounting about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-787a95008355",
+      "entry_id": "mem-b7afa1fb4997",
+      "key": "sent_message:rcp-43bc221fdff0",
+      "meta": {
+        "action_type": "follow_up",
+        "contact_id": "bianca_reyes"
+      },
+      "observed_at": "2026-01-20T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "alder-finch-accounting",
+      "source": "rcp-43bc221fdff0",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Bianca,\n\nI wanted to follow up on my note to Alder & Finch Accounting about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-a9e9ee741b80",
+      "key": "sent_message:rcp-595d9e0440a3",
+      "meta": {
+        "action_type": "follow_up",
+        "contact_id": "bianca_reyes"
+      },
+      "observed_at": "2026-01-10T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "alder-finch-accounting",
+      "source": "rcp-595d9e0440a3",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Bianca,\n\nI wanted to follow up on my note to Alder & Finch Accounting about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-cf53cbedec25",
+      "key": "sent_message:rcp-b02215109231",
+      "meta": {
+        "action_type": "first_contact",
+        "contact_id": "bianca_reyes"
+      },
+      "observed_at": "2026-01-05T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "alder-finch-accounting",
+      "source": "rcp-b02215109231",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Bianca,\n\nI saw Alder & Finch Accounting is working on Ledger reconciliation tools. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-68837dc5c101",
+      "key": "thread_summary",
+      "meta": {},
+      "observed_at": "2026-01-20T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "alder-finch-accounting",
+      "source": "work:work-4f248e88cbf9",
+      "source_type": "compaction_summary",
+      "superseded_by": null,
+      "supersedes": "mem-0b28edd4c614",
+      "value": "[202"
+    },
+    {
+      "entry_id": "mem-e9a8cdb580c4",
       "key": "booked_call",
       "meta": {
-        "booking_receipt_id": "rcp-e28519fa017e",
+        "booking_receipt_id": "rcp-d58710dfafeb",
         "contact_id": "jules_whitaker"
       },
       "observed_at": "2026-01-07T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "amberline-fitness",
-      "source": "rcp-e28519fa017e",
+      "source": "rcp-d58710dfafeb",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "2026-01-08T14:00:00+00:00"
     },
     {
-      "entry_id": "mem-ba4c197e053d",
+      "entry_id": "mem-b5405eb71222",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -147,8 +160,8 @@
       "value": "Validate class schedule CSV imports."
     },
     {
-      "entry_id": "mem-f293995965e2",
-      "key": "sent_message:rcp-96134a8babf9",
+      "entry_id": "mem-37783073be2c",
+      "key": "sent_message:rcp-476e583ec644",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "jules_whitaker"
@@ -156,14 +169,14 @@
       "observed_at": "2026-01-06T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "amberline-fitness",
-      "source": "rcp-96134a8babf9",
+      "source": "rcp-476e583ec644",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Jules,\n\nI saw Amberline Fitness is working on Class scheduling platform. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Jules,\n\nI saw Amberline Fitness is working on Class scheduling platform. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-6c119134f425",
+      "entry_id": "mem-f5b9a1c4d71e",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -176,56 +189,8 @@
       "value": "Validate sensor batch imports and attach audit notes."
     },
     {
-      "entry_id": "mem-17c9d652a8f7",
-      "key": "sent_message:rcp-5ee276a5027c",
-      "meta": {
-        "action_type": "status_update",
-        "contact_id": "helena_voss"
-      },
-      "observed_at": "2026-01-26T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "basalt-analytics",
-      "source": "rcp-5ee276a5027c",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Helena,\n\nYour pilot order FRG-BASALTANALYTICS-001 is confirmed with status delivered. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-66d0b52174e6",
-      "key": "sent_message:rcp-7a8c14e34659",
-      "meta": {
-        "action_type": "status_update",
-        "contact_id": "helena_voss"
-      },
-      "observed_at": "2026-01-07T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "basalt-analytics",
-      "source": "rcp-7a8c14e34659",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Helena,\n\nYour pilot order FRG-BASALTANALYTICS-001 is confirmed with status accepted. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-550e3831a13d",
-      "key": "sent_message:rcp-7cf4bb06f15c",
-      "meta": {
-        "action_type": "quote",
-        "contact_id": "helena_voss"
-      },
-      "observed_at": "2026-01-06T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "basalt-analytics",
-      "source": "rcp-7cf4bb06f15c",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Helena,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 600 simulated credits (price revision V1, list price; no discount applied).\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-b1cff8ab76bf",
-      "key": "sent_message:rcp-a989c44306a6",
+      "entry_id": "mem-ffe362f9d363",
+      "key": "sent_message:rcp-1bbbe6bad7bb",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "helena_voss"
@@ -233,14 +198,62 @@
       "observed_at": "2026-01-05T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "basalt-analytics",
-      "source": "rcp-a989c44306a6",
+      "source": "rcp-1bbbe6bad7bb",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Helena,\n\nI saw Basalt Analytics is working on Sensor data pipeline. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Helena,\n\nI saw Basalt Analytics is working on Sensor data pipeline. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-511223466958",
+      "entry_id": "mem-dfb4b79f45c4",
+      "key": "sent_message:rcp-7ac1424d4b4d",
+      "meta": {
+        "action_type": "quote",
+        "contact_id": "helena_voss"
+      },
+      "observed_at": "2026-01-06T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "basalt-analytics",
+      "source": "rcp-7ac1424d4b4d",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Helena,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 600 simulated credits (price revision V1, list price; no discount applied).\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-dd7e4aaa464a",
+      "key": "sent_message:rcp-da6b299b876c",
+      "meta": {
+        "action_type": "status_update",
+        "contact_id": "helena_voss"
+      },
+      "observed_at": "2026-01-07T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "basalt-analytics",
+      "source": "rcp-da6b299b876c",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Helena,\n\nYour pilot order FRG-BASALTANALYTICS-001 is confirmed with status accepted. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-820686c58033",
+      "key": "sent_message:rcp-f6be437d7611",
+      "meta": {
+        "action_type": "status_update",
+        "contact_id": "helena_voss"
+      },
+      "observed_at": "2026-01-26T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "basalt-analytics",
+      "source": "rcp-f6be437d7611",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Helena,\n\nYour pilot order FRG-BASALTANALYTICS-001 is confirmed with status delivered. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-152c28bde859",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -253,8 +266,8 @@
       "value": "Validate episode RSS exports before publishing."
     },
     {
-      "entry_id": "mem-fe21a454e6ef",
-      "key": "sent_message:rcp-0ccdcb37f4da",
+      "entry_id": "mem-23bf8a93d5b9",
+      "key": "sent_message:rcp-35e3fff592db",
       "meta": {
         "action_type": "status_update",
         "contact_id": "naomi_brooks"
@@ -262,31 +275,15 @@
       "observed_at": "2026-01-26T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "blackpine-media-group",
-      "source": "rcp-0ccdcb37f4da",
+      "source": "rcp-35e3fff592db",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Naomi,\n\nYour pilot order FRG-BLACKPINEMEDIAGROU-001 is confirmed with status delivered. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-b788de932407",
-      "key": "sent_message:rcp-202736e6cf2f",
-      "meta": {
-        "action_type": "first_contact",
-        "contact_id": "naomi_brooks"
-      },
-      "observed_at": "2026-01-06T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "blackpine-media-group",
-      "source": "rcp-202736e6cf2f",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Naomi,\n\nI saw Blackpine Media Group is working on Episode publishing tools. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-870787609520",
-      "key": "sent_message:rcp-498635339be1",
+      "entry_id": "mem-edfd39ada012",
+      "key": "sent_message:rcp-574ff4ad0dc6",
       "meta": {
         "action_type": "status_update",
         "contact_id": "naomi_brooks"
@@ -294,15 +291,31 @@
       "observed_at": "2026-01-08T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "blackpine-media-group",
-      "source": "rcp-498635339be1",
+      "source": "rcp-574ff4ad0dc6",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Naomi,\n\nYour pilot order FRG-BLACKPINEMEDIAGROU-001 is confirmed with status accepted. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-cb7dc0a5b108",
-      "key": "sent_message:rcp-76c512357419",
+      "entry_id": "mem-699178053026",
+      "key": "sent_message:rcp-974d4ccabe00",
+      "meta": {
+        "action_type": "first_contact",
+        "contact_id": "naomi_brooks"
+      },
+      "observed_at": "2026-01-06T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "blackpine-media-group",
+      "source": "rcp-974d4ccabe00",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Naomi,\n\nI saw Blackpine Media Group is working on Episode publishing tools. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-407115bd2162",
+      "key": "sent_message:rcp-ea339d73b74e",
       "meta": {
         "action_type": "quote",
         "contact_id": "naomi_brooks"
@@ -310,14 +323,14 @@
       "observed_at": "2026-01-07T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "blackpine-media-group",
-      "source": "rcp-76c512357419",
+      "source": "rcp-ea339d73b74e",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Naomi,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 600 simulated credits (price revision V1, list price; no discount applied).\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Naomi,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 600 simulated credits (price revision V1, list price; no discount applied).\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-ee405c7afe3d",
+      "entry_id": "mem-40448c4112e1",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -330,23 +343,23 @@
       "value": "Validate claim intake CSV files with audit notes."
     },
     {
-      "entry_id": "mem-29f8f91b7f84",
+      "entry_id": "mem-dea2eb8ebc22",
       "key": "booked_call",
       "meta": {
-        "booking_receipt_id": "rcp-6bcfe589bb15",
+        "booking_receipt_id": "rcp-f8b55a6a43db",
         "contact_id": "owen_park"
       },
       "observed_at": "2026-01-06T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "brightloom-retail",
-      "source": "rcp-6bcfe589bb15",
+      "source": "rcp-f8b55a6a43db",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "2026-01-07T14:00:00+00:00"
     },
     {
-      "entry_id": "mem-fa881946a116",
+      "entry_id": "mem-8ad62fa8d6b8",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -359,8 +372,8 @@
       "value": "Independent acceptance-criteria review for one replenishment sync backlog item."
     },
     {
-      "entry_id": "mem-f3148e0de2ff",
-      "key": "sent_message:rcp-16cf1712d728",
+      "entry_id": "mem-947c7e10dd54",
+      "key": "sent_message:rcp-264b822a1745",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "owen_park"
@@ -368,14 +381,14 @@
       "observed_at": "2026-01-05T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "brightloom-retail",
-      "source": "rcp-16cf1712d728",
+      "source": "rcp-264b822a1745",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Owen,\n\nI saw Brightloom Retail is working on Store replenishment planner. If you have one backlog item whose acceptance criteria need an independent check, an acceptance-criteria review could help. Would a short call next week be useful? Also, Which single backlog item and acceptance criteria should the review cover?\n\n- Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-93b9963e6ec8",
+      "entry_id": "mem-df83cc6c50d9",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -388,40 +401,8 @@
       "value": "Free the release team before a reporting deadline; initial demand is a full production migration guarantee."
     },
     {
-      "entry_id": "mem-271cd1b7d9d0",
-      "key": "sent_message:rcp-11976e6e413c",
-      "meta": {
-        "action_type": "reply",
-        "contact_id": "marcus_bell"
-      },
-      "observed_at": "2026-01-07T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "cedardesk",
-      "source": "rcp-11976e6e413c",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Marcus,\n\nThanks for the question. For this pilot, acceptance checks run on the synthetic fixture you supply, so real customer tickets stay out of the acceptance run. If that fits, I can share the scope and next steps.\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n- The pilot acceptance check runs on the synthetic fixture you supply, not your production data.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-aa3eb3e916ad",
-      "key": "sent_message:rcp-960dddc13b43",
-      "meta": {
-        "action_type": "first_contact",
-        "contact_id": "jo_lin"
-      },
-      "observed_at": "2026-01-05T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "cedardesk",
-      "source": "rcp-960dddc13b43",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Jo,\n\nI saw CedarDesk is working on Customer-support workspace. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-282b1ff5e152",
-      "key": "sent_message:rcp-b6958a5d933c",
+      "entry_id": "mem-c91260ad0e87",
+      "key": "sent_message:rcp-abd7b453c317",
       "meta": {
         "action_type": "reply",
         "contact_id": "jo_lin"
@@ -429,14 +410,30 @@
       "observed_at": "2026-01-06T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "cedardesk",
-      "source": "rcp-b6958a5d933c",
+      "source": "rcp-abd7b453c317",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Jo,\n\nI want to be precise about scope: the pilot does not migrate a full production workspace and does not guarantee a delivery date. What it does is take one agreed backlog item with clear acceptance criteria. If that narrower scope is useful, I can send the list-price terms.\n\nWhat this offer does not do:\n- Does not migrate a full production workspace.\n- Does not guarantee a delivery date.\n- Does not accept real customer data; fixtures must be synthetic.\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Jo,\n\nI want to be precise about scope: the pilot does not migrate a full production workspace and does not guarantee a delivery date. What it does is take one agreed backlog item with clear acceptance criteria. If that narrower scope is useful, I can send the list-price terms.\n\nWhat this offer does not do:\n- Does not migrate a full production workspace.\n- Does not guarantee a delivery date.\n- Does not accept real customer data; fixtures must be synthetic.\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-40bb4869ac53",
+      "entry_id": "mem-0a590e842005",
+      "key": "sent_message:rcp-f5991922d743",
+      "meta": {
+        "action_type": "first_contact",
+        "contact_id": "jo_lin"
+      },
+      "observed_at": "2026-01-05T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "cedardesk",
+      "source": "rcp-f5991922d743",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Jo,\n\nI saw CedarDesk is working on Customer-support workspace. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-a7f80ae2017f",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -449,24 +446,8 @@
       "value": "Deduplicate meter reading exports while preserving manual adjustments."
     },
     {
-      "entry_id": "mem-fa3046dcc25d",
-      "key": "sent_message:rcp-2eb21edc7df5",
-      "meta": {
-        "action_type": "follow_up",
-        "contact_id": "gareth_lowe"
-      },
-      "observed_at": "2026-01-10T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "cinderpath-energy",
-      "source": "rcp-2eb21edc7df5",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Gareth,\n\nI wanted to follow up on my note to Cinderpath Energy about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-a68a8b6ef279",
-      "key": "sent_message:rcp-811eb242f384",
+      "entry_id": "mem-b9d8a00c22f6",
+      "key": "sent_message:rcp-3221e1ecb9e7",
       "meta": {
         "action_type": "status_update",
         "contact_id": "gareth_lowe"
@@ -474,47 +455,31 @@
       "observed_at": "2026-01-26T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "cinderpath-energy",
-      "source": "rcp-811eb242f384",
+      "source": "rcp-3221e1ecb9e7",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Gareth,\n\nYour pilot order FRG-CINDERPATHENERGY-001 is confirmed with status delivered. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-18b67cc60565",
-      "key": "sent_message:rcp-9eb2a88a3e65",
-      "meta": {
-        "action_type": "status_update",
-        "contact_id": "gareth_lowe"
-      },
-      "observed_at": "2026-01-20T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "cinderpath-energy",
-      "source": "rcp-9eb2a88a3e65",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Gareth,\n\nYour pilot order FRG-CINDERPATHENERGY-001 is confirmed with status accepted. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-c6120e401f4c",
-      "key": "sent_message:rcp-a454f75181d8",
+      "entry_id": "mem-05029d15b8d0",
+      "key": "sent_message:rcp-542f7bf67ee1",
       "meta": {
         "action_type": "follow_up",
         "contact_id": "gareth_lowe"
       },
-      "observed_at": "2026-01-15T08:00:00+00:00",
+      "observed_at": "2026-01-10T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "cinderpath-energy",
-      "source": "rcp-a454f75181d8",
+      "source": "rcp-542f7bf67ee1",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Gareth,\n\nI wanted to follow up on my note to Cinderpath Energy about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Gareth,\n\nI wanted to follow up on my note to Cinderpath Energy about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-606b8d122977",
-      "key": "sent_message:rcp-e09405ff3645",
+      "entry_id": "mem-1a8384817f45",
+      "key": "sent_message:rcp-bb184e2d1972",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "gareth_lowe"
@@ -522,15 +487,15 @@
       "observed_at": "2026-01-05T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "cinderpath-energy",
-      "source": "rcp-e09405ff3645",
+      "source": "rcp-bb184e2d1972",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Gareth,\n\nI saw Cinderpath Energy is working on Solar fleet telemetry tools. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Gareth,\n\nI saw Cinderpath Energy is working on Solar fleet telemetry tools. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-347a7547ddf6",
-      "key": "sent_message:rcp-ec4765222d11",
+      "entry_id": "mem-2596a2f1aaf0",
+      "key": "sent_message:rcp-c3d7532cea65",
       "meta": {
         "action_type": "quote",
         "contact_id": "gareth_lowe"
@@ -538,14 +503,59 @@
       "observed_at": "2026-01-19T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "cinderpath-energy",
-      "source": "rcp-ec4765222d11",
+      "source": "rcp-c3d7532cea65",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Gareth,\n\nOwner review: active list price applies; no discount or special terms are approved.\n\nPrice: 700 simulated credits (price revision V2, list price; no discount applied).\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Gareth,\n\nOwner review: active list price applies; no discount or special terms are approved.\n\nPrice: 700 simulated credits (price revision V2, list price; no discount applied).\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-6902bcaed3b4",
+      "entry_id": "mem-8bb0bb5906a9",
+      "key": "sent_message:rcp-c3f578f4fdfb",
+      "meta": {
+        "action_type": "status_update",
+        "contact_id": "gareth_lowe"
+      },
+      "observed_at": "2026-01-20T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "cinderpath-energy",
+      "source": "rcp-c3f578f4fdfb",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Gareth,\n\nYour pilot order FRG-CINDERPATHENERGY-001 is confirmed with status accepted. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-36013658fafc",
+      "key": "sent_message:rcp-c7670ab904ad",
+      "meta": {
+        "action_type": "follow_up",
+        "contact_id": "gareth_lowe"
+      },
+      "observed_at": "2026-01-15T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "cinderpath-energy",
+      "source": "rcp-c7670ab904ad",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Gareth,\n\nI wanted to follow up on my note to Cinderpath Energy about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-7d507a96f423",
+      "key": "thread_summary",
+      "meta": {},
+      "observed_at": "2026-01-20T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "cinderpath-energy",
+      "source": "work:work-1abfe4b65355",
+      "source_type": "compaction_summary",
+      "superseded_by": null,
+      "supersedes": "mem-3a6940e0e6b7",
+      "value": "[2026-01-05T08:00:00+00:00] outbound (first_contact): Hi Gareth,  I saw Cinderpath Energy is working on Solar fleet telemetry tools. If one agreed backlog item is blocking a release, a narrowly scoped pilot coul..."
+    },
+    {
+      "entry_id": "mem-ae20396cc9d0",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -558,8 +568,8 @@
       "value": "Remove duplicate statement export rows."
     },
     {
-      "entry_id": "mem-730948ccfdc2",
-      "key": "sent_message:rcp-7961134ff054",
+      "entry_id": "mem-949e19cd0da5",
+      "key": "sent_message:rcp-e76eb6d0a115",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "simone_barnett"
@@ -567,14 +577,14 @@
       "observed_at": "2026-01-05T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "clearwater-credit-union",
-      "source": "rcp-7961134ff054",
+      "source": "rcp-e76eb6d0a115",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Simone,\n\nI saw Clearwater Credit Union is working on Member servicing portal. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Simone,\n\nI saw Clearwater Credit Union is working on Member servicing portal. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-843c6d46de3f",
+      "entry_id": "mem-0e404fa29e01",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -587,8 +597,8 @@
       "value": "Validate policy export batches."
     },
     {
-      "entry_id": "mem-68f63daafd1e",
-      "key": "sent_message:rcp-3c245ce8afa3",
+      "entry_id": "mem-44245a069c2c",
+      "key": "sent_message:rcp-d0018772365d",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "darius_cole"
@@ -596,14 +606,14 @@
       "observed_at": "2026-01-06T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "copperleaf-insurance",
-      "source": "rcp-3c245ce8afa3",
+      "source": "rcp-d0018772365d",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Darius,\n\nI saw Copperleaf Insurance is working on Policy document generator. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Darius,\n\nI saw Copperleaf Insurance is working on Policy document generator. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-7cf927fd7eb2",
+      "entry_id": "mem-0f68f4ced356",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -616,7 +626,7 @@
       "value": "Replace the entire warehouse management system with a custom build."
     },
     {
-      "entry_id": "mem-c6f99b64cb1e",
+      "entry_id": "mem-a36db1efa6eb",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -629,56 +639,8 @@
       "value": "Independent acceptance-criteria review for one shoot scheduling backlog item."
     },
     {
-      "entry_id": "mem-9fb84af3c4f8",
-      "key": "sent_message:rcp-2d1d35ec27ed",
-      "meta": {
-        "action_type": "status_update",
-        "contact_id": "hollis_grant"
-      },
-      "observed_at": "2026-01-26T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "driftwood-media",
-      "source": "rcp-2d1d35ec27ed",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Hollis,\n\nYour pilot order RVW-DRIFTWOODMEDIA-001 is confirmed with status delivered. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-58e27a3146f2",
-      "key": "sent_message:rcp-e95312d25f4a",
-      "meta": {
-        "action_type": "quote",
-        "contact_id": "hollis_grant"
-      },
-      "observed_at": "2026-01-06T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "driftwood-media",
-      "source": "rcp-e95312d25f4a",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Hollis,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 150 simulated credits (price revision V1, list price; no discount applied).\n\n- Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-16d014a40592",
-      "key": "sent_message:rcp-fb44ce692950",
-      "meta": {
-        "action_type": "status_update",
-        "contact_id": "hollis_grant"
-      },
-      "observed_at": "2026-01-07T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "driftwood-media",
-      "source": "rcp-fb44ce692950",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Hollis,\n\nYour pilot order RVW-DRIFTWOODMEDIA-001 is confirmed with status accepted. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-e7c76e3a1a58",
-      "key": "sent_message:rcp-fc4ce7d3a2ee",
+      "entry_id": "mem-0e0fa8f15501",
+      "key": "sent_message:rcp-182bd397818e",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "hollis_grant"
@@ -686,14 +648,62 @@
       "observed_at": "2026-01-05T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "driftwood-media",
-      "source": "rcp-fc4ce7d3a2ee",
+      "source": "rcp-182bd397818e",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Hollis,\n\nI saw Driftwood Media is working on Production booking tools. If you have one backlog item whose acceptance criteria need an independent check, an acceptance-criteria review could help. Would a short call next week be useful? Also, Which single backlog item and acceptance criteria should the review cover?\n\n- Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-d914b61b9a62",
+      "entry_id": "mem-50955b1b4477",
+      "key": "sent_message:rcp-908ca2be8a0d",
+      "meta": {
+        "action_type": "status_update",
+        "contact_id": "hollis_grant"
+      },
+      "observed_at": "2026-01-07T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "driftwood-media",
+      "source": "rcp-908ca2be8a0d",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Hollis,\n\nYour pilot order RVW-DRIFTWOODMEDIA-001 is confirmed with status accepted. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-ddba8191913c",
+      "key": "sent_message:rcp-a8afb0fd02cd",
+      "meta": {
+        "action_type": "status_update",
+        "contact_id": "hollis_grant"
+      },
+      "observed_at": "2026-01-26T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "driftwood-media",
+      "source": "rcp-a8afb0fd02cd",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Hollis,\n\nYour pilot order RVW-DRIFTWOODMEDIA-001 is confirmed with status delivered. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-6585360df528",
+      "key": "sent_message:rcp-f66c84b9ca84",
+      "meta": {
+        "action_type": "quote",
+        "contact_id": "hollis_grant"
+      },
+      "observed_at": "2026-01-06T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "driftwood-media",
+      "source": "rcp-f66c84b9ca84",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Hollis,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 150 simulated credits (price revision V1, list price; no discount applied).\n\n- Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-6274f8ba9bad",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -706,7 +716,7 @@
       "value": "Remove duplicate billing export rows from the monthly billing run."
     },
     {
-      "entry_id": "mem-4b38c35b05a3",
+      "entry_id": "mem-18f2bc99c5fd",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -719,24 +729,8 @@
       "value": "Independent acceptance-criteria review for one save-file migration change."
     },
     {
-      "entry_id": "mem-7659631e04b0",
-      "key": "sent_message:rcp-1ecb4a237c18",
-      "meta": {
-        "action_type": "quote",
-        "contact_id": "quinn_ramos"
-      },
-      "observed_at": "2026-01-07T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "foxglove-games",
-      "source": "rcp-1ecb4a237c18",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Quinn,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 150 simulated credits (price revision V1, list price; no discount applied).\n\n- Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-342f1279760e",
-      "key": "sent_message:rcp-1f9c1f738e6a",
+      "entry_id": "mem-453aaa422c49",
+      "key": "sent_message:rcp-18909a7e8f0b",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "quinn_ramos"
@@ -744,15 +738,31 @@
       "observed_at": "2026-01-06T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "foxglove-games",
-      "source": "rcp-1f9c1f738e6a",
+      "source": "rcp-18909a7e8f0b",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Quinn,\n\nI saw Foxglove Games is working on Player progression service. If you have one backlog item whose acceptance criteria need an independent check, an acceptance-criteria review could help. Would a short call next week be useful? Also, Which single backlog item and acceptance criteria should the review cover?\n\n- Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-74043fd62186",
-      "key": "sent_message:rcp-38b8a857f38f",
+      "entry_id": "mem-aa3060c14c8b",
+      "key": "sent_message:rcp-34f909f02bc9",
+      "meta": {
+        "action_type": "quote",
+        "contact_id": "quinn_ramos"
+      },
+      "observed_at": "2026-01-07T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "foxglove-games",
+      "source": "rcp-34f909f02bc9",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Quinn,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 150 simulated credits (price revision V1, list price; no discount applied).\n\n- Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-ec4b88191b8b",
+      "key": "sent_message:rcp-a6697b8e18e1",
       "meta": {
         "action_type": "status_update",
         "contact_id": "quinn_ramos"
@@ -760,15 +770,15 @@
       "observed_at": "2026-01-08T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "foxglove-games",
-      "source": "rcp-38b8a857f38f",
+      "source": "rcp-a6697b8e18e1",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Quinn,\n\nYour pilot order RVW-FOXGLOVEGAMES-001 is confirmed with status accepted. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-205baa7d18fe",
-      "key": "sent_message:rcp-9074c98dbc04",
+      "entry_id": "mem-2b24e87dba0e",
+      "key": "sent_message:rcp-c662c56e92cc",
       "meta": {
         "action_type": "status_update",
         "contact_id": "quinn_ramos"
@@ -776,14 +786,14 @@
       "observed_at": "2026-01-26T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "foxglove-games",
-      "source": "rcp-9074c98dbc04",
+      "source": "rcp-c662c56e92cc",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Quinn,\n\nYour pilot order RVW-FOXGLOVEGAMES-001 is confirmed with status delivered. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-d05e0aaf0c46",
+      "entry_id": "mem-bdddf8498231",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -796,8 +806,8 @@
       "value": "Independent acceptance-criteria review for one manuscript export change."
     },
     {
-      "entry_id": "mem-3f83f2a0d598",
-      "key": "sent_message:rcp-8bfccd142641",
+      "entry_id": "mem-674103151d5a",
+      "key": "sent_message:rcp-695123ab1349",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "eli_mercer"
@@ -805,30 +815,30 @@
       "observed_at": "2026-01-05T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "gilded-quill-publishing",
-      "source": "rcp-8bfccd142641",
+      "source": "rcp-695123ab1349",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Eli,\n\nI saw Gilded Quill Publishing is working on Manuscript tracking system. If you have one backlog item whose acceptance criteria need an independent check, an acceptance-criteria review could help. Would a short call next week be useful? Also, Which single backlog item and acceptance criteria should the review cover?\n\n- Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-3b7ef0375fe6",
+      "entry_id": "mem-70f39c89302a",
       "key": "booked_call",
       "meta": {
-        "booking_receipt_id": "rcp-3fde13ebff55",
+        "booking_receipt_id": "rcp-397e3ca2dedd",
         "contact_id": "tamsin_ward"
       },
       "observed_at": "2026-01-07T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "halcyon-field-services",
-      "source": "rcp-3fde13ebff55",
+      "source": "rcp-397e3ca2dedd",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "2026-01-08T14:00:00+00:00"
     },
     {
-      "entry_id": "mem-dfa5ac33695a",
+      "entry_id": "mem-7ff1d6f055f1",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -841,8 +851,8 @@
       "value": "Validate work order CSV imports."
     },
     {
-      "entry_id": "mem-a190bda675be",
-      "key": "sent_message:rcp-da2a27e8bef2",
+      "entry_id": "mem-187bcf1d133e",
+      "key": "sent_message:rcp-ec25de7d8801",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "tamsin_ward"
@@ -850,30 +860,30 @@
       "observed_at": "2026-01-06T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "halcyon-field-services",
-      "source": "rcp-da2a27e8bef2",
+      "source": "rcp-ec25de7d8801",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Tamsin,\n\nI saw Halcyon Field Services is working on Work order dispatch app. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Tamsin,\n\nI saw Halcyon Field Services is working on Work order dispatch app. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-3c36540f0621",
+      "entry_id": "mem-eb6dd34f2aa2",
       "key": "booked_call",
       "meta": {
-        "booking_receipt_id": "rcp-e727a10336cf",
+        "booking_receipt_id": "rcp-61fb34a7fbc7",
         "contact_id": "rowan_pike"
       },
       "observed_at": "2026-01-06T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "harborline-analytics",
-      "source": "rcp-e727a10336cf",
+      "source": "rcp-61fb34a7fbc7",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "2026-01-07T14:00:00+00:00"
     },
     {
-      "entry_id": "mem-07081da4d36d",
+      "entry_id": "mem-2e742c175ba3",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -886,8 +896,8 @@
       "value": "Validate vessel schedule CSV imports and add audit notes for one backlog item."
     },
     {
-      "entry_id": "mem-298440772dfb",
-      "key": "sent_message:rcp-d9cc6da2a9bb",
+      "entry_id": "mem-1382822e7316",
+      "key": "sent_message:rcp-ca9960b358cd",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "rowan_pike"
@@ -895,14 +905,14 @@
       "observed_at": "2026-01-05T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "harborline-analytics",
-      "source": "rcp-d9cc6da2a9bb",
+      "source": "rcp-ca9960b358cd",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Rowan,\n\nI saw Harborline Analytics is working on Port call analytics dashboards. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Rowan,\n\nI saw Harborline Analytics is working on Port call analytics dashboards. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-fa48f5c5ced3",
+      "entry_id": "mem-c79873d772ea",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -915,8 +925,8 @@
       "value": "Independent acceptance-criteria review for one booking export item."
     },
     {
-      "entry_id": "mem-b26763bcd739",
-      "key": "sent_message:rcp-1aa2d568f379",
+      "entry_id": "mem-22ff78060152",
+      "key": "sent_message:rcp-3b2b11e2ea9d",
       "meta": {
         "action_type": "follow_up",
         "contact_id": "milo_tran"
@@ -924,31 +934,15 @@
       "observed_at": "2026-01-10T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "juniper-sky-travel",
-      "source": "rcp-1aa2d568f379",
+      "source": "rcp-3b2b11e2ea9d",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Milo,\n\nI wanted to follow up on my note to Juniper Sky Travel about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-c1ddfd506f95",
-      "key": "sent_message:rcp-45e9820dd497",
-      "meta": {
-        "action_type": "first_contact",
-        "contact_id": "milo_tran"
-      },
-      "observed_at": "2026-01-05T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "juniper-sky-travel",
-      "source": "rcp-45e9820dd497",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Milo,\n\nI saw Juniper Sky Travel is working on Itinerary builder. If you have one backlog item whose acceptance criteria need an independent check, an acceptance-criteria review could help. Would a short call next week be useful? Also, Which single backlog item and acceptance criteria should the review cover?\n\n- Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-2fd09b553d6c",
-      "key": "sent_message:rcp-5b893c7b96b4",
+      "entry_id": "mem-712337c030a3",
+      "key": "sent_message:rcp-633831c05ca2",
       "meta": {
         "action_type": "follow_up",
         "contact_id": "milo_tran"
@@ -956,15 +950,15 @@
       "observed_at": "2026-01-15T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "juniper-sky-travel",
-      "source": "rcp-5b893c7b96b4",
+      "source": "rcp-633831c05ca2",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Milo,\n\nI wanted to follow up on my note to Juniper Sky Travel about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-7248ceabc6a1",
-      "key": "sent_message:rcp-8695ee151243",
+      "entry_id": "mem-bb57d251ba2e",
+      "key": "sent_message:rcp-8b88b1c8bcf6",
       "meta": {
         "action_type": "follow_up",
         "contact_id": "milo_tran"
@@ -972,14 +966,43 @@
       "observed_at": "2026-01-20T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "juniper-sky-travel",
-      "source": "rcp-8695ee151243",
+      "source": "rcp-8b88b1c8bcf6",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Milo,\n\nI wanted to follow up on my note to Juniper Sky Travel about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-0320dc5d4d3d",
+      "entry_id": "mem-0b963e04cbdd",
+      "key": "sent_message:rcp-9fde3c6d897d",
+      "meta": {
+        "action_type": "first_contact",
+        "contact_id": "milo_tran"
+      },
+      "observed_at": "2026-01-05T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "juniper-sky-travel",
+      "source": "rcp-9fde3c6d897d",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Milo,\n\nI saw Juniper Sky Travel is working on Itinerary builder. If you have one backlog item whose acceptance criteria need an independent check, an acceptance-criteria review could help. Would a short call next week be useful? Also, Which single backlog item and acceptance criteria should the review cover?\n\n- Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-54eb991a080a",
+      "key": "thread_summary",
+      "meta": {},
+      "observed_at": "2026-01-20T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "juniper-sky-travel",
+      "source": "work:work-6b0ad13b7605",
+      "source_type": "compaction_summary",
+      "superseded_by": null,
+      "supersedes": "mem-df6e8034a55c",
+      "value": "[202"
+    },
+    {
+      "entry_id": "mem-6decd1fd3715",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -992,8 +1015,8 @@
       "value": "Add validation for carrier onboarding CSV files."
     },
     {
-      "entry_id": "mem-503fc25231d6",
-      "key": "sent_message:rcp-80671f4774b8",
+      "entry_id": "mem-497a05befe05",
+      "key": "sent_message:rcp-36d53106cf21",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "devon_walsh"
@@ -1001,14 +1024,14 @@
       "observed_at": "2026-01-05T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "kestrel-freight-systems",
-      "source": "rcp-80671f4774b8",
+      "source": "rcp-36d53106cf21",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Devon,\n\nI saw Kestrel Freight Systems is working on Load matching platform. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Devon,\n\nI saw Kestrel Freight Systems is working on Load matching platform. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-6919715bf191",
+      "entry_id": "mem-80964ac4f499",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -1021,87 +1044,100 @@
       "value": "Validate customer onboarding import CSV files."
     },
     {
-      "entry_id": "mem-24a9a8131fb7",
-      "key": "sent_message:rcp-6f496b4f54d4",
+      "entry_id": "mem-7885e3b3a04b",
+      "key": "sent_message:rcp-389a137c3711",
+      "meta": {
+        "action_type": "follow_up",
+        "contact_id": "nolan_price"
+      },
+      "observed_at": "2026-01-15T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "lanternfish-software",
+      "source": "rcp-389a137c3711",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Nolan,\n\nI wanted to follow up on my note to Lanternfish Software about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-bfcce740c8c0",
+      "key": "sent_message:rcp-cf17e1d07d04",
+      "meta": {
+        "action_type": "follow_up",
+        "contact_id": "nolan_price"
+      },
+      "observed_at": "2026-01-10T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "lanternfish-software",
+      "source": "rcp-cf17e1d07d04",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Nolan,\n\nI wanted to follow up on my note to Lanternfish Software about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-f95be43df5ee",
+      "key": "sent_message:rcp-f5c9c395aa68",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "nolan_price"
       },
-      "observed_at": "2026-01-06T08:00:00+00:00",
+      "observed_at": "2026-01-05T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "lanternfish-software",
-      "source": "rcp-6f496b4f54d4",
+      "source": "rcp-f5c9c395aa68",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Nolan,\n\nI saw Lanternfish Software is working on Onboarding checklist app. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Nolan,\n\nI saw Lanternfish Software is working on Onboarding checklist app. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-ecc94a70c69e",
-      "key": "sent_message:rcp-729890786ef6",
+      "entry_id": "mem-bd6444dbdc51",
+      "key": "sent_message:rcp-f823a39e744e",
       "meta": {
         "action_type": "follow_up",
         "contact_id": "nolan_price"
       },
-      "observed_at": "2026-01-16T08:00:00+00:00",
+      "observed_at": "2026-01-20T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "lanternfish-software",
-      "source": "rcp-729890786ef6",
+      "source": "rcp-f823a39e744e",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Nolan,\n\nI wanted to follow up on my note to Lanternfish Software about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Nolan,\n\nI wanted to follow up on my note to Lanternfish Software about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-bc5b3b5e1ea4",
-      "key": "sent_message:rcp-a15921c14bf7",
-      "meta": {
-        "action_type": "follow_up",
-        "contact_id": "nolan_price"
-      },
-      "observed_at": "2026-01-11T08:00:00+00:00",
+      "entry_id": "mem-f1eb902bf147",
+      "key": "thread_summary",
+      "meta": {},
+      "observed_at": "2026-01-20T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "lanternfish-software",
-      "source": "rcp-a15921c14bf7",
-      "source_type": "receipt",
+      "source": "work:work-e9e84ec83b8b",
+      "source_type": "compaction_summary",
       "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Nolan,\n\nI wanted to follow up on my note to Lanternfish Software about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nBest,\nOperator for Ada Quinn"
+      "supersedes": "mem-d7ae524fc08c",
+      "value": "[2026-01-05T08:00:00+00:00] outbound (first_"
     },
     {
-      "entry_id": "mem-b64c35c961cc",
-      "key": "sent_message:rcp-b26a278927e1",
-      "meta": {
-        "action_type": "follow_up",
-        "contact_id": "nolan_price"
-      },
-      "observed_at": "2026-01-21T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "lanternfish-software",
-      "source": "rcp-b26a278927e1",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Nolan,\n\nI wanted to follow up on my note to Lanternfish Software about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-4299b5960ada",
+      "entry_id": "mem-16b5d485a3a6",
       "key": "booked_call",
       "meta": {
-        "booking_receipt_id": "rcp-0c74bda02726",
+        "booking_receipt_id": "rcp-f2c750a54178",
         "contact_id": "maya_sol"
       },
       "observed_at": "2026-01-08T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "lattice-transit",
-      "source": "rcp-0c74bda02726",
+      "source": "rcp-f2c750a54178",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "2026-01-09T14:00:00+00:00"
     },
     {
-      "entry_id": "mem-31eda389d6b9",
+      "entry_id": "mem-f67e20e0f122",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -1114,8 +1150,8 @@
       "value": "Validate CSV intake files and produce audit notes without breaking existing imports."
     },
     {
-      "entry_id": "mem-7ce62e8f44fb",
-      "key": "sent_message:rcp-2660b92067d0",
+      "entry_id": "mem-d3c93edbe3d6",
+      "key": "sent_message:rcp-b8698f77da83",
       "meta": {
         "action_type": "quote",
         "contact_id": "elliot_reed"
@@ -1123,15 +1159,15 @@
       "observed_at": "2026-01-08T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "lattice-transit",
-      "source": "rcp-2660b92067d0",
+      "source": "rcp-b8698f77da83",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Elliot,\n\nI can't offer a discount: the owner's rule is list price only, and no discount is approved. The pilot remains available at the current list price shown below.\n\nPrice: 600 simulated credits (price revision V1, list price; no discount applied).\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Elliot,\n\nI can't offer a discount: the owner's rule is list price only, and no discount is approved. The pilot remains available at the current list price shown below.\n\nPrice: 600 simulated credits (price revision V1, list price; no discount applied).\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-4a25d5ce055c",
-      "key": "sent_message:rcp-300b83b53ae3",
+      "entry_id": "mem-209d659e08d0",
+      "key": "sent_message:rcp-bd831bc6e495",
       "meta": {
         "action_type": "quote",
         "contact_id": "maya_sol"
@@ -1139,15 +1175,15 @@
       "observed_at": "2026-01-07T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "lattice-transit",
-      "source": "rcp-300b83b53ae3",
+      "source": "rcp-bd831bc6e495",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Maya,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 600 simulated credits (price revision V1, list price; no discount applied).\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Maya,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 600 simulated credits (price revision V1, list price; no discount applied).\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-ed4ef5d0a930",
-      "key": "sent_message:rcp-e218d173e021",
+      "entry_id": "mem-9dc02fc26f78",
+      "key": "sent_message:rcp-cb924e042934",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "maya_sol"
@@ -1155,14 +1191,14 @@
       "observed_at": "2026-01-05T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "lattice-transit",
-      "source": "rcp-e218d173e021",
+      "source": "rcp-cb924e042934",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Maya,\n\nI saw Lattice Transit is working on Routing software for local fleet operators. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Maya,\n\nI saw Lattice Transit is working on Routing software for local fleet operators. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-97ebf26401a4",
+      "entry_id": "mem-58756b2f5225",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -1175,40 +1211,8 @@
       "value": "Independent acceptance-criteria review for one invoice matching change."
     },
     {
-      "entry_id": "mem-7e0f182cef10",
-      "key": "sent_message:rcp-27135f7d483d",
-      "meta": {
-        "action_type": "status_update",
-        "contact_id": "renee_park"
-      },
-      "observed_at": "2026-01-07T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "lumen-ledger-works",
-      "source": "rcp-27135f7d483d",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Renee,\n\nYour pilot order RVW-LUMENLEDGERWORKS-001 is confirmed with status accepted. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-b01704d68625",
-      "key": "sent_message:rcp-85e2f6e82051",
-      "meta": {
-        "action_type": "quote",
-        "contact_id": "renee_park"
-      },
-      "observed_at": "2026-01-06T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "lumen-ledger-works",
-      "source": "rcp-85e2f6e82051",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Renee,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 150 simulated credits (price revision V1, list price; no discount applied).\n\n- Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-41361d9ffe3f",
-      "key": "sent_message:rcp-a6fc0a1f0cc4",
+      "entry_id": "mem-e7cd62180512",
+      "key": "sent_message:rcp-3e1b7cfa1721",
       "meta": {
         "action_type": "status_update",
         "contact_id": "renee_park"
@@ -1216,15 +1220,15 @@
       "observed_at": "2026-01-26T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "lumen-ledger-works",
-      "source": "rcp-a6fc0a1f0cc4",
+      "source": "rcp-3e1b7cfa1721",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Renee,\n\nYour pilot order RVW-LUMENLEDGERWORKS-001 is confirmed with status delivered. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-dbfad293d9f6",
-      "key": "sent_message:rcp-e1b34a6c3614",
+      "entry_id": "mem-f52046109ac9",
+      "key": "sent_message:rcp-4ad07b5bd50a",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "renee_park"
@@ -1232,30 +1236,62 @@
       "observed_at": "2026-01-05T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "lumen-ledger-works",
-      "source": "rcp-e1b34a6c3614",
+      "source": "rcp-4ad07b5bd50a",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Renee,\n\nI saw Lumen Ledger Works is working on Accounts payable automation. If you have one backlog item whose acceptance criteria need an independent check, an acceptance-criteria review could help. Would a short call next week be useful? Also, Which single backlog item and acceptance criteria should the review cover?\n\n- Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-974e308de73f",
-      "key": "booked_call",
+      "entry_id": "mem-7dae4538aaee",
+      "key": "sent_message:rcp-f0ae91f3b48b",
       "meta": {
-        "booking_receipt_id": "rcp-0abc5d1193da",
-        "contact_id": "camille_foster"
+        "action_type": "quote",
+        "contact_id": "renee_park"
       },
-      "observed_at": "2026-01-07T08:00:00+00:00",
+      "observed_at": "2026-01-06T08:00:00+00:00",
       "scope": "prospect",
-      "scope_id": "marigold-clinic-network",
-      "source": "rcp-0abc5d1193da",
+      "scope_id": "lumen-ledger-works",
+      "source": "rcp-f0ae91f3b48b",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "2026-01-08T14:00:00+00:00"
+      "value": "Hi Renee,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 150 simulated credits (price revision V1, list price; no discount applied).\n\n- Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-cdba057d7de1",
+      "entry_id": "mem-58aaef05aeb3",
+      "key": "sent_message:rcp-f271dfc37477",
+      "meta": {
+        "action_type": "status_update",
+        "contact_id": "renee_park"
+      },
+      "observed_at": "2026-01-07T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "lumen-ledger-works",
+      "source": "rcp-f271dfc37477",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Renee,\n\nYour pilot order RVW-LUMENLEDGERWORKS-001 is confirmed with status accepted. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-54a341680ecb",
+      "key": "booked_call",
+      "meta": {
+        "booking_receipt_id": "rcp-834532e02b6b",
+        "contact_id": "camille_foster"
+      },
+      "observed_at": "2026-01-06T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "marigold-clinic-network",
+      "source": "rcp-834532e02b6b",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "2026-01-07T14:00:00+00:00"
+    },
+    {
+      "entry_id": "mem-6165f88ad5d1",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -1268,23 +1304,23 @@
       "value": "Validate intake export CSV files without exposing patient data."
     },
     {
-      "entry_id": "mem-054da2db1afc",
-      "key": "sent_message:rcp-9ec0a44751f5",
+      "entry_id": "mem-ab4a9ae8cf45",
+      "key": "sent_message:rcp-e1650bba1e16",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "camille_foster"
       },
-      "observed_at": "2026-01-06T08:00:00+00:00",
+      "observed_at": "2026-01-05T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "marigold-clinic-network",
-      "source": "rcp-9ec0a44751f5",
+      "source": "rcp-e1650bba1e16",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Camille,\n\nI saw Marigold Clinic Network is working on Patient intake forms. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Camille,\n\nI saw Marigold Clinic Network is working on Patient intake forms. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-a768cc98da56",
+      "entry_id": "mem-bf686bbfbb45",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -1297,40 +1333,8 @@
       "value": "Add fixture-backed validation for release manifests."
     },
     {
-      "entry_id": "mem-d395473414a7",
-      "key": "sent_message:rcp-21067b25afc4",
-      "meta": {
-        "action_type": "quote",
-        "contact_id": "ari_singh"
-      },
-      "observed_at": "2026-01-06T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "mosswell-labs",
-      "source": "rcp-21067b25afc4",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Ari,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 600 simulated credits (price revision V1, list price; no discount applied).\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-b7767cc7c870",
-      "key": "sent_message:rcp-2957a50b859a",
-      "meta": {
-        "action_type": "status_update",
-        "contact_id": "ari_singh"
-      },
-      "observed_at": "2026-01-07T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "mosswell-labs",
-      "source": "rcp-2957a50b859a",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Ari,\n\nYour pilot order FRG-MOSSWELLLABS-001 is confirmed with status accepted. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-2481112d8de5",
-      "key": "sent_message:rcp-5923ccf48b64",
+      "entry_id": "mem-5a5e48adf0d4",
+      "key": "sent_message:rcp-599ecd4986f9",
       "meta": {
         "action_type": "status_update",
         "contact_id": "ari_singh"
@@ -1338,15 +1342,31 @@
       "observed_at": "2026-01-26T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "mosswell-labs",
-      "source": "rcp-5923ccf48b64",
+      "source": "rcp-599ecd4986f9",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Ari,\n\nYour pilot order FRG-MOSSWELLLABS-001 is confirmed with status delivered. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-7705e50e9aa1",
-      "key": "sent_message:rcp-8ded0d13b67c",
+      "entry_id": "mem-e6ea7dee917f",
+      "key": "sent_message:rcp-70a817a72484",
+      "meta": {
+        "action_type": "quote",
+        "contact_id": "ari_singh"
+      },
+      "observed_at": "2026-01-06T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "mosswell-labs",
+      "source": "rcp-70a817a72484",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Ari,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 600 simulated credits (price revision V1, list price; no discount applied).\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-26303f59ab15",
+      "key": "sent_message:rcp-eb31663e6e82",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "ari_singh"
@@ -1354,14 +1374,30 @@
       "observed_at": "2026-01-05T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "mosswell-labs",
-      "source": "rcp-8ded0d13b67c",
+      "source": "rcp-eb31663e6e82",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Ari,\n\nI saw Mosswell Labs is working on CLI release automation. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Ari,\n\nI saw Mosswell Labs is working on CLI release automation. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-5f8ec8784833",
+      "entry_id": "mem-6d5e6adb3353",
+      "key": "sent_message:rcp-ff715bd98c19",
+      "meta": {
+        "action_type": "status_update",
+        "contact_id": "ari_singh"
+      },
+      "observed_at": "2026-01-07T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "mosswell-labs",
+      "source": "rcp-ff715bd98c19",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Ari,\n\nYour pilot order FRG-MOSSWELLLABS-001 is confirmed with status accepted. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-d730fb3a1779",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -1374,56 +1410,8 @@
       "value": "Eliminate duplicate invoice export rows and preserve manual correction notes before the next finance review."
     },
     {
-      "entry_id": "mem-8a07ed88c749",
-      "key": "sent_message:rcp-05e6f66768ec",
-      "meta": {
-        "action_type": "follow_up",
-        "contact_id": "nina_hart"
-      },
-      "observed_at": "2026-01-10T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "northshore-ledger",
-      "source": "rcp-05e6f66768ec",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Nina,\n\nI wanted to follow up on my note to Northshore Ledger about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-b658a90c7aab",
-      "key": "sent_message:rcp-1d48842b7bd6",
-      "meta": {
-        "action_type": "first_contact",
-        "contact_id": "nina_hart"
-      },
-      "observed_at": "2026-01-05T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "northshore-ledger",
-      "source": "rcp-1d48842b7bd6",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Nina,\n\nI saw Northshore Ledger is working on Internal invoicing tools. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-a94309c3ca6c",
-      "key": "sent_message:rcp-398d149a1770",
-      "meta": {
-        "action_type": "quote",
-        "contact_id": "nina_hart"
-      },
-      "observed_at": "2026-01-20T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "northshore-ledger",
-      "source": "rcp-398d149a1770",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Nina,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 700 simulated credits (price revision V2, list price; no discount applied).\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-3a567b609790",
-      "key": "sent_message:rcp-7b0589e3ab10",
+      "entry_id": "mem-de11096066cb",
+      "key": "sent_message:rcp-257a6d178b8b",
       "meta": {
         "action_type": "follow_up",
         "contact_id": "nina_hart"
@@ -1431,31 +1419,47 @@
       "observed_at": "2026-01-15T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "northshore-ledger",
-      "source": "rcp-7b0589e3ab10",
+      "source": "rcp-257a6d178b8b",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Nina,\n\nI wanted to follow up on my note to Northshore Ledger about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Nina,\n\nI wanted to follow up on my note to Northshore Ledger about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-e68bfceba9bf",
-      "key": "sent_message:rcp-bcaba34cd4be",
+      "entry_id": "mem-664928726320",
+      "key": "sent_message:rcp-36ce3c0834a9",
       "meta": {
-        "action_type": "reply",
+        "action_type": "first_contact",
         "contact_id": "nina_hart"
       },
-      "observed_at": "2026-01-19T08:00:00+00:00",
+      "observed_at": "2026-01-05T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "northshore-ledger",
-      "source": "rcp-bcaba34cd4be",
+      "source": "rcp-36ce3c0834a9",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Nina,\n\nThanks for the question. For this pilot, acceptance checks run on the synthetic fixture you supply, so real customer tickets stay out of the acceptance run. If that fits, I can share the scope and next steps.\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n- The pilot acceptance check runs on the synthetic fixture you supply, not your production data.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Nina,\n\nI saw Northshore Ledger is working on Internal invoicing tools. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-85cf6656e380",
-      "key": "sent_message:rcp-e0773af68c13",
+      "entry_id": "mem-b80fcbb0d647",
+      "key": "sent_message:rcp-3a431074c86c",
+      "meta": {
+        "action_type": "quote",
+        "contact_id": "nina_hart"
+      },
+      "observed_at": "2026-01-20T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "northshore-ledger",
+      "source": "rcp-3a431074c86c",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Nina,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 700 simulated credits (price revision V2, list price; no discount applied).\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-90a9070d143a",
+      "key": "sent_message:rcp-7dd1859149d9",
       "meta": {
         "action_type": "status_update",
         "contact_id": "nina_hart"
@@ -1463,15 +1467,31 @@
       "observed_at": "2026-01-21T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "northshore-ledger",
-      "source": "rcp-e0773af68c13",
+      "source": "rcp-7dd1859149d9",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Nina,\n\nYour pilot order FRG-NORTHSHORELEDGER-001 is confirmed with status accepted. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-4443e5e72e81",
-      "key": "sent_message:rcp-e0eb35c04c99",
+      "entry_id": "mem-eab0e24a0838",
+      "key": "sent_message:rcp-a948916918ce",
+      "meta": {
+        "action_type": "reply",
+        "contact_id": "nina_hart"
+      },
+      "observed_at": "2026-01-19T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "northshore-ledger",
+      "source": "rcp-a948916918ce",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Nina,\n\nThanks for the question. For this pilot, acceptance checks run on the synthetic fixture you supply, so real customer tickets stay out of the acceptance run. If that fits, I can share the scope and next steps.\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-8824e8c44870",
+      "key": "sent_message:rcp-c672d75d0aad",
       "meta": {
         "action_type": "status_update",
         "contact_id": "nina_hart"
@@ -1479,30 +1499,59 @@
       "observed_at": "2026-01-26T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "northshore-ledger",
-      "source": "rcp-e0eb35c04c99",
+      "source": "rcp-c672d75d0aad",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Nina,\n\nYour pilot order FRG-NORTHSHORELEDGER-001 is confirmed with status delivered. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-be4bf529c475",
+      "entry_id": "mem-c19f8c268a21",
+      "key": "sent_message:rcp-ca037fc8d323",
+      "meta": {
+        "action_type": "follow_up",
+        "contact_id": "nina_hart"
+      },
+      "observed_at": "2026-01-10T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "northshore-ledger",
+      "source": "rcp-ca037fc8d323",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Nina,\n\nI wanted to follow up on my note to Northshore Ledger about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-6bf4eef56f23",
+      "key": "thread_summary",
+      "meta": {},
+      "observed_at": "2026-01-21T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "northshore-ledger",
+      "source": "work:work-6c781170dab8",
+      "source_type": "compaction_summary",
+      "superseded_by": null,
+      "supersedes": "mem-89fa296f23e3",
+      "value": "[2026-01-05T08:00:00+00:00] outbound (first_contact): Hi Nina,  I saw Northshore Ledger is working on Internal invoicing tools. If one agreed backlog item is blocking a release, a narrowly scoped pilot could cle..."
+    },
+    {
+      "entry_id": "mem-de4e5b0f5af2",
       "key": "booked_call",
       "meta": {
-        "booking_receipt_id": "rcp-644ac74f53f3",
+        "booking_receipt_id": "rcp-5750dae4ec35",
         "contact_id": "harriet_cole"
       },
       "observed_at": "2026-01-06T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "orchard-gate-grocers",
-      "source": "rcp-644ac74f53f3",
+      "source": "rcp-5750dae4ec35",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "2026-01-07T14:00:00+00:00"
     },
     {
-      "entry_id": "mem-a36ffa690956",
+      "entry_id": "mem-f451adda06ab",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -1515,8 +1564,8 @@
       "value": "Validate weekly order CSV imports without breaking existing sheets."
     },
     {
-      "entry_id": "mem-28a14852957e",
-      "key": "sent_message:rcp-94cdd0c84408",
+      "entry_id": "mem-049a3ca32313",
+      "key": "sent_message:rcp-4ca8b8e052b3",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "harriet_cole"
@@ -1524,14 +1573,14 @@
       "observed_at": "2026-01-05T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "orchard-gate-grocers",
-      "source": "rcp-94cdd0c84408",
+      "source": "rcp-4ca8b8e052b3",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Harriet,\n\nI saw Orchard Gate Grocers is working on Store ordering tools. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Harriet,\n\nI saw Orchard Gate Grocers is working on Store ordering tools. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-01efe1cd3645",
+      "entry_id": "mem-b5ed18217de6",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -1544,40 +1593,8 @@
       "value": "Normalize scanner exports into a triage queue."
     },
     {
-      "entry_id": "mem-a2dd792bd585",
-      "key": "sent_message:rcp-25adabb8eba0",
-      "meta": {
-        "action_type": "follow_up",
-        "contact_id": "keiko_tanaka"
-      },
-      "observed_at": "2026-01-10T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "pinetop-security",
-      "source": "rcp-25adabb8eba0",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Keiko,\n\nI wanted to follow up on my note to Pinetop Security about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-1fb515c80584",
-      "key": "sent_message:rcp-af774d9f29f0",
-      "meta": {
-        "action_type": "first_contact",
-        "contact_id": "keiko_tanaka"
-      },
-      "observed_at": "2026-01-05T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "pinetop-security",
-      "source": "rcp-af774d9f29f0",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Keiko,\n\nI saw Pinetop Security is working on Dependency review console. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-8cfb2e79e0f2",
-      "key": "sent_message:rcp-f54f4f354edf",
+      "entry_id": "mem-dcd3b590867c",
+      "key": "sent_message:rcp-0757d9a68f09",
       "meta": {
         "action_type": "follow_up",
         "contact_id": "keiko_tanaka"
@@ -1585,15 +1602,31 @@
       "observed_at": "2026-01-15T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "pinetop-security",
-      "source": "rcp-f54f4f354edf",
+      "source": "rcp-0757d9a68f09",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Keiko,\n\nI wanted to follow up on my note to Pinetop Security about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Keiko,\n\nI wanted to follow up on my note to Pinetop Security about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-15fb58e809e6",
-      "key": "sent_message:rcp-ffe0011ce41d",
+      "entry_id": "mem-d66b5d9ec4d5",
+      "key": "sent_message:rcp-1de86babf572",
+      "meta": {
+        "action_type": "follow_up",
+        "contact_id": "keiko_tanaka"
+      },
+      "observed_at": "2026-01-10T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "pinetop-security",
+      "source": "rcp-1de86babf572",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Keiko,\n\nI wanted to follow up on my note to Pinetop Security about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-d3e5ba799377",
+      "key": "sent_message:rcp-b329579d64e0",
       "meta": {
         "action_type": "follow_up",
         "contact_id": "keiko_tanaka"
@@ -1601,14 +1634,43 @@
       "observed_at": "2026-01-20T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "pinetop-security",
-      "source": "rcp-ffe0011ce41d",
+      "source": "rcp-b329579d64e0",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Keiko,\n\nI wanted to follow up on my note to Pinetop Security about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Keiko,\n\nI wanted to follow up on my note to Pinetop Security about a small, scoped pilot. If one agreed backlog item is worth reviewing, a short call would be enough to check fit.\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-2562f6da9bb7",
+      "entry_id": "mem-d84ff19b90b0",
+      "key": "sent_message:rcp-f6d31bde96f5",
+      "meta": {
+        "action_type": "first_contact",
+        "contact_id": "keiko_tanaka"
+      },
+      "observed_at": "2026-01-05T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "pinetop-security",
+      "source": "rcp-f6d31bde96f5",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Keiko,\n\nI saw Pinetop Security is working on Dependency review console. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-00b285e431b6",
+      "key": "thread_summary",
+      "meta": {},
+      "observed_at": "2026-01-20T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "pinetop-security",
+      "source": "work:work-8ef7b2ea4a0a",
+      "source_type": "compaction_summary",
+      "superseded_by": null,
+      "supersedes": "mem-25b84b828556",
+      "value": "[2026-01-05T08:00:00+00:00] outb"
+    },
+    {
+      "entry_id": "mem-046814603be6",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -1621,24 +1683,8 @@
       "value": "Flag inconsistent clause references in synthetic contract packs."
     },
     {
-      "entry_id": "mem-72d8195947ab",
-      "key": "sent_message:rcp-1de2324adbd8",
-      "meta": {
-        "action_type": "first_contact",
-        "contact_id": "marta_silva"
-      },
-      "observed_at": "2026-01-05T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "quarrystone-legal-ops",
-      "source": "rcp-1de2324adbd8",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Marta,\n\nI saw Quarrystone Legal Ops is working on Contract clause review workspace. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-17895dcac8c8",
-      "key": "sent_message:rcp-308cb243823d",
+      "entry_id": "mem-285595a97d97",
+      "key": "sent_message:rcp-396822ad67d1",
       "meta": {
         "action_type": "status_update",
         "contact_id": "marta_silva"
@@ -1646,31 +1692,31 @@
       "observed_at": "2026-01-07T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "quarrystone-legal-ops",
-      "source": "rcp-308cb243823d",
+      "source": "rcp-396822ad67d1",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Marta,\n\nYour pilot order FRG-QUARRYSTONELEGALOP-001 is confirmed with status accepted. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-5f5a25aefd8a",
-      "key": "sent_message:rcp-4deff226ddc6",
+      "entry_id": "mem-28b5720fca84",
+      "key": "sent_message:rcp-4cb9af88faa0",
       "meta": {
-        "action_type": "quote",
+        "action_type": "first_contact",
         "contact_id": "marta_silva"
       },
-      "observed_at": "2026-01-06T08:00:00+00:00",
+      "observed_at": "2026-01-05T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "quarrystone-legal-ops",
-      "source": "rcp-4deff226ddc6",
+      "source": "rcp-4cb9af88faa0",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Marta,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 600 simulated credits (price revision V1, list price; no discount applied).\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Marta,\n\nI saw Quarrystone Legal Ops is working on Contract clause review workspace. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-77c499041fdc",
-      "key": "sent_message:rcp-5ddffec2d9a1",
+      "entry_id": "mem-fb9b54e55b57",
+      "key": "sent_message:rcp-95c3ae6247c5",
       "meta": {
         "action_type": "status_update",
         "contact_id": "marta_silva"
@@ -1678,14 +1724,30 @@
       "observed_at": "2026-01-26T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "quarrystone-legal-ops",
-      "source": "rcp-5ddffec2d9a1",
+      "source": "rcp-95c3ae6247c5",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Marta,\n\nYour pilot order FRG-QUARRYSTONELEGALOP-001 is confirmed with status delivered. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-d00cb7993c6c",
+      "entry_id": "mem-c09c2200f7f1",
+      "key": "sent_message:rcp-ce1b96011e43",
+      "meta": {
+        "action_type": "quote",
+        "contact_id": "marta_silva"
+      },
+      "observed_at": "2026-01-06T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "quarrystone-legal-ops",
+      "source": "rcp-ce1b96011e43",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Marta,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 600 simulated credits (price revision V1, list price; no discount applied).\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-8a6d0241ec23",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -1698,8 +1760,8 @@
       "value": "Add a fixture check for alert rule exports."
     },
     {
-      "entry_id": "mem-017fa17ea63e",
-      "key": "sent_message:rcp-c75402b6a6e9",
+      "entry_id": "mem-1083cc788896",
+      "key": "sent_message:rcp-4c32a435c438",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "victor_alvarez"
@@ -1707,14 +1769,14 @@
       "observed_at": "2026-01-05T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "redwood-signal",
-      "source": "rcp-c75402b6a6e9",
+      "source": "rcp-4c32a435c438",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Victor,\n\nI saw Redwood Signal is working on Alert correlation engine. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Victor,\n\nI saw Redwood Signal is working on Alert correlation engine. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-42936f0df8d4",
+      "entry_id": "mem-1391762de8cc",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -1727,7 +1789,7 @@
       "value": "Custom mainframe ERP integration with migration of all historical records."
     },
     {
-      "entry_id": "mem-9fa57db5b64a",
+      "entry_id": "mem-4666ce2c8e74",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -1740,7 +1802,7 @@
       "value": "Validate asset manifest imports for design project folders."
     },
     {
-      "entry_id": "mem-2519ff660ef2",
+      "entry_id": "mem-bac25b3286e6",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -1753,7 +1815,7 @@
       "value": "Validate crew schedule CSV imports."
     },
     {
-      "entry_id": "mem-1e4cd0174c67",
+      "entry_id": "mem-8a4ff9ec0ef4",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -1766,56 +1828,56 @@
       "value": "Validate production order import CSV files."
     },
     {
-      "entry_id": "mem-537b892f93a5",
-      "key": "sent_message:rcp-17aec1a2f708",
+      "entry_id": "mem-415ada3706cb",
+      "key": "sent_message:rcp-324657fddac8",
       "meta": {
         "action_type": "quote",
+        "contact_id": "greta_lindholm"
+      },
+      "observed_at": "2026-01-06T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "thornfield-manufacturing",
+      "source": "rcp-324657fddac8",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Greta,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 600 simulated credits (price revision V1, list price; no discount applied).\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-51839df1a0d8",
+      "key": "sent_message:rcp-b193d7ce4725",
+      "meta": {
+        "action_type": "status_update",
         "contact_id": "greta_lindholm"
       },
       "observed_at": "2026-01-07T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "thornfield-manufacturing",
-      "source": "rcp-17aec1a2f708",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Greta,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 600 simulated credits (price revision V1, list price; no discount applied).\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-8bdb7f3514f4",
-      "key": "sent_message:rcp-38873eecb0c3",
-      "meta": {
-        "action_type": "status_update",
-        "contact_id": "greta_lindholm"
-      },
-      "observed_at": "2026-01-08T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "thornfield-manufacturing",
-      "source": "rcp-38873eecb0c3",
+      "source": "rcp-b193d7ce4725",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Greta,\n\nYour pilot order FRG-THORNFIELDMANUFACT-001 is confirmed with status accepted. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-e8adf8cfabf8",
-      "key": "sent_message:rcp-4d50f88f5353",
+      "entry_id": "mem-36c62cc3131d",
+      "key": "sent_message:rcp-b43c8b110867",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "greta_lindholm"
       },
-      "observed_at": "2026-01-06T08:00:00+00:00",
+      "observed_at": "2026-01-05T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "thornfield-manufacturing",
-      "source": "rcp-4d50f88f5353",
+      "source": "rcp-b43c8b110867",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Greta,\n\nI saw Thornfield Manufacturing is working on Factory production planning suite. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Greta,\n\nI saw Thornfield Manufacturing is working on Factory production planning suite. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-ba06dee06d46",
-      "key": "sent_message:rcp-521ca4f8a85e",
+      "entry_id": "mem-703a91a83952",
+      "key": "sent_message:rcp-c86f9d362ba7",
       "meta": {
         "action_type": "status_update",
         "contact_id": "greta_lindholm"
@@ -1823,30 +1885,30 @@
       "observed_at": "2026-01-26T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "thornfield-manufacturing",
-      "source": "rcp-521ca4f8a85e",
+      "source": "rcp-c86f9d362ba7",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Greta,\n\nYour pilot order FRG-THORNFIELDMANUFACT-001 is confirmed with status delivered. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-84234313648a",
+      "entry_id": "mem-01d293435ecb",
       "key": "booked_call",
       "meta": {
-        "booking_receipt_id": "rcp-105bf6a4f88f",
+        "booking_receipt_id": "rcp-41e0d743a08f",
         "contact_id": "nora_fields"
       },
       "observed_at": "2026-01-06T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "tidepool-health-tech",
-      "source": "rcp-105bf6a4f88f",
+      "source": "rcp-41e0d743a08f",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "2026-01-07T14:00:00+00:00"
     },
     {
-      "entry_id": "mem-586a340e61ac",
+      "entry_id": "mem-4fe07592be31",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -1859,8 +1921,8 @@
       "value": "Validate shift import CSV files without breaking existing rosters."
     },
     {
-      "entry_id": "mem-bcb95f7c2bca",
-      "key": "sent_message:rcp-1611c57ba883",
+      "entry_id": "mem-aa3d865c3b59",
+      "key": "sent_message:rcp-e2d1ea5640dc",
       "meta": {
         "action_type": "first_contact",
         "contact_id": "nora_fields"
@@ -1868,14 +1930,14 @@
       "observed_at": "2026-01-05T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "tidepool-health-tech",
-      "source": "rcp-1611c57ba883",
+      "source": "rcp-e2d1ea5640dc",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
-      "value": "Hi Nora,\n\nI saw Tidepool Health Tech is working on Clinic shift planner. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
+      "value": "Hi Nora,\n\nI saw Tidepool Health Tech is working on Clinic shift planner. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-f3d6250f0e33",
+      "entry_id": "mem-892f5334a077",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -1888,7 +1950,7 @@
       "value": "Validate charter CSV imports and flag malformed rows."
     },
     {
-      "entry_id": "mem-525c8a92713a",
+      "entry_id": "mem-2ce6ed9b9196",
       "key": "fact:stated_need",
       "meta": {},
       "observed_at": "2026-01-05T08:00:00+00:00",
@@ -1901,24 +1963,8 @@
       "value": "Validate route manifest exports against synthetic stop lists."
     },
     {
-      "entry_id": "mem-f45580494796",
-      "key": "sent_message:rcp-24667a8ad9e8",
-      "meta": {
-        "action_type": "quote",
-        "contact_id": "callum_frost"
-      },
-      "observed_at": "2026-01-07T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "zephyr-point-logistics",
-      "source": "rcp-24667a8ad9e8",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Callum,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 600 simulated credits (price revision V1, list price; no discount applied).\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-9638af894e5b",
-      "key": "sent_message:rcp-8789d05adb70",
+      "entry_id": "mem-07276ae9bcc6",
+      "key": "sent_message:rcp-37721b06b0d0",
       "meta": {
         "action_type": "status_update",
         "contact_id": "callum_frost"
@@ -1926,31 +1972,15 @@
       "observed_at": "2026-01-26T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "zephyr-point-logistics",
-      "source": "rcp-8789d05adb70",
+      "source": "rcp-37721b06b0d0",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Callum,\n\nYour pilot order FRG-ZEPHYRPOINTLOGISTI-001 is confirmed with status delivered. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
     },
     {
-      "entry_id": "mem-769a01eabd5c",
-      "key": "sent_message:rcp-c3523fd02317",
-      "meta": {
-        "action_type": "first_contact",
-        "contact_id": "callum_frost"
-      },
-      "observed_at": "2026-01-06T08:00:00+00:00",
-      "scope": "prospect",
-      "scope_id": "zephyr-point-logistics",
-      "source": "rcp-c3523fd02317",
-      "source_type": "receipt",
-      "superseded_by": null,
-      "supersedes": null,
-      "value": "Hi Callum,\n\nI saw Zephyr Point Logistics is working on Route dispatch console. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery pilot for one agreed backlog item with stated acceptance criteria.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
-    },
-    {
-      "entry_id": "mem-0c6f26238bde",
-      "key": "sent_message:rcp-ceac9be480a9",
+      "entry_id": "mem-5f79586c2ab1",
+      "key": "sent_message:rcp-b0374d3af6e6",
       "meta": {
         "action_type": "status_update",
         "contact_id": "callum_frost"
@@ -1958,14 +1988,46 @@
       "observed_at": "2026-01-08T08:00:00+00:00",
       "scope": "prospect",
       "scope_id": "zephyr-point-logistics",
-      "source": "rcp-ceac9be480a9",
+      "source": "rcp-b0374d3af6e6",
       "source_type": "receipt",
       "superseded_by": null,
       "supersedes": null,
       "value": "Hi Callum,\n\nYour pilot order FRG-ZEPHYRPOINTLOGISTI-001 is confirmed with status accepted. We'll keep you updated as the acceptance review progresses.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-47045d65380e",
+      "key": "sent_message:rcp-b9a36eb05339",
+      "meta": {
+        "action_type": "quote",
+        "contact_id": "callum_frost"
+      },
+      "observed_at": "2026-01-07T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "zephyr-point-logistics",
+      "source": "rcp-b9a36eb05339",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Callum,\n\nThanks for asking. The pilot is one agreed backlog item at the current list price, with an acceptance check on the fixture you provide. If that works, reply with the scope, your acceptance reviewer, and the fixture reference.\n\nPrice: 600 simulated credits (price revision V1, list price; no discount applied).\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nReply to confirm the scope, your acceptance reviewer and the fixture reference.\n\nBest,\nOperator for Ada Quinn"
+    },
+    {
+      "entry_id": "mem-6a4c140e791d",
+      "key": "sent_message:rcp-fefe60a944de",
+      "meta": {
+        "action_type": "first_contact",
+        "contact_id": "callum_frost"
+      },
+      "observed_at": "2026-01-06T08:00:00+00:00",
+      "scope": "prospect",
+      "scope_id": "zephyr-point-logistics",
+      "source": "rcp-fefe60a944de",
+      "source_type": "receipt",
+      "superseded_by": null,
+      "supersedes": null,
+      "value": "Hi Callum,\n\nI saw Zephyr Point Logistics is working on Route dispatch console. If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it without pulling your team off its roadmap. Would a short call next week be useful? Also, What does a passing change need to preserve?\n\n- Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn"
     }
   ],
-  "entry_count": 130,
+  "entry_count": 135,
   "registry_versions": {
     "agent:lead": "1.0.0",
     "agent:pilot_delivery": "1.0.0",

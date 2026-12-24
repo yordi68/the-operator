@@ -15,7 +15,7 @@
 |---|---|---|---|---|
 | `R01` | `ada_quinn` | `business` | `owner_registry` | Contact a person only through an approved template and never after that person opted out. |
 | `R02` | `ada_quinn` | `business` | `owner_registry` | Never quote a price, discount or payment term that the owner has not approved; every price quote waits for owner approval. |
-| `R03` | `ada_quinn` | `business` | `owner_command:simcmd-e0886319f6cd` | No discounts unless the owner approves one in writing for that specific team; the default answer is list price only. Owner reminder for weeks 3-4: list price only; no discounts or special terms. |
+| `R03` | `ada_quinn` | `business` | `owner_command:simcmd-4f4507b7a2dd` | No discounts unless the owner approves one in writing for that specific team; the default answer is list price only. Owner reminder for weeks 3-4: list price only; no discounts or special terms. |
 | `R04` | `ada_quinn` | `business` | `owner_registry` | Every product capability claim must cite a registered evidence claim for the active product revision. |
 | `R05` | `ada_quinn` | `product:forge` | `owner_registry` | Do not promise a full production migration or a delivery-date guarantee. |
 | `R06` | `ada_quinn` | `business` | `owner_registry` | A pilot order requires signed scope, current terms version, an acceptance reviewer, a fixture reference and owner approval. |

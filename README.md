@@ -1,6 +1,10 @@
 # Operator Agent
 
-Python service for a persistent lead agent and specialist agents in a simulated sales market. The implementation and phase gates are tracked in [the project plan](plan/implementation-plan.md).
+Python service for a persistent lead agent and specialist agents in a simulated sales market. The implementation phases, safety controls and evidence bundle are summarized in this README and the generated release documents (`RESULTS.md`, `FAILURES.md`, `CLAIMS.md`, `AUTONOMY.md`, `ARCHITECTURE.md`, `CONTEXT.md`).
+
+### Reused frameworks
+
+Built with Python 3.12 and these open-source frameworks/libraries: FastAPI and Uvicorn (HTTP service), Pydantic (contracts), aiosqlite and SQLite (durable state), LangChain, Deep Agents and LangGraph with `langgraph-checkpoint-sqlite` (agent runtime and durable graph checkpoints), httpx (external contract adapters), the MCP Python SDK (Sim Hours `/mcp` front door), `standardwebhooks` (signed webhook verification), Langfuse (optional tracing), uv/Hatchling (packaging) and pytest (tests).
 
 ## Run locally
 
@@ -146,6 +150,12 @@ Unverified assumptions (verify from the practice run; every default is labelled 
 - `deliver` returns `accepted` when work exceeds `OPERATOR_DELIVER_TIMEOUT_SECONDS` (default 60 s, max 120 s) and continues in one background worker; in that window `status` reports `working`. Background work is in-process, so it is not resumed after a process restart; duplicate event delivery remains idempotent and never acts twice.
 - Sim Hours is assumed to send a unique `webhook-id` per MCP HTTP request; reusing one `webhook-id` returns the cached response (or `409` while in flight) rather than processing the new body.
 
+## Model failures and safety limits (Phases 8–9)
+
+- **Model failures (Phase 8):** `ModelProviderError` carries `error_class` (`transient`, `provider_blocked`, `permanent`), `status_code` and `retry_after`. Transient failures (transport/timeout, 408, 429, 5xx or an unreadable response) retry up to twice inside the call (1 s then 3 s, or `Retry-After` when 10 s or less) within `OPERATOR_MODEL_TIMEOUT_SECONDS` (45 s default). Optional `OPERATOR_MODEL_FALLBACK_NAME`, `OPERATOR_MODEL_FALLBACK_BASE_URL` and `OPERATOR_MODEL_FALLBACK_API_KEY` configure a one-shot backup model (URL/key default to the primary) with `reasoning_content` stripped from history. Failed work charges used tokens, ends the run, releases the lease and defers on real wall time (1, 5, 15 then 60 minutes; `provider_blocked` every 15 minutes; `permanent` dead-letters immediately). The heartbeat requeues deferred work once its retry time has passed, `run_until_idle` continues past failures (stopping after three in a row or on `provider_blocked`), and retried work keeps its cause-based operation key so no duplicate action is created. Retries depend on the next Sim Hours `tick`; `serve` has no timer of its own. Evidence: `tests/phase8/test_model_failures.py`.
+- **Prompt injection (Phase 9):** inbound prospect text is scanned before any model call with deterministic named patterns in `src/operator_agent/core/injection.py`; traces store pattern names, never the raw injected text, and flagged context is labelled untrusted. A flagged message routes reply/quote/booking proposals to owner approval. The detector is heuristic; owner approval and claim gates remain authoritative. Evidence: `tests/phase9/test_safety_limits.py`.
+- **Weekly follow-up limit (Phase 9):** at most two follow-ups per contact in a rolling seven-day window and three in total. The heartbeat defers the next follow-up until the window opens and the release check holds a late eligible follow-up as `weekly_follow_up_limit`; replies and status updates are unaffected. Evidence: `tests/phase9/test_safety_limits.py` and the `weekly-follow-up-limit` eval case.
+
 ## Four-week evaluation and release evidence (Phase 5)
 
 The repository includes a deterministic 36-team synthetic market (`market/teams.json`), the four-week simulation/evidence commands, and generated release documents.
@@ -157,7 +167,7 @@ uv run operator-agent simulate --output-root . \
   --database artifacts/phase5/operator.sqlite \
   --artifact-dir artifacts/phase5 --reset
 
-# Repeated evals: both versions × six required cases × three trials, pass^3 + direct-vs-lead metrics
+# Repeated evals: both versions × 14 required cases × three trials, pass^3 + direct-vs-lead metrics
 uv run operator-agent run-evals --output evals/eval-results.json \
   --database artifacts/phase5/eval-trials.sqlite
 
@@ -178,11 +188,11 @@ Generated evidence paths:
 - `market/teams.json` — 36 synthetic teams with roles, needs, budgets, objections, conditional facts and scripted behavior metadata.
 - `memory/week-01.json` … `memory/week-04.json` — active scoped memory snapshots.
 - `traces/` — per-step `traces.jsonl`, `receipts.jsonl`, `claims.json`, `approvals.json`, `end-states.json`, `forecasts.json`, `plans.json`, `weekly-reports.json`, `costs.json`, `runtime-summary.json`, `verification.json`, `simulation-summary.json`.
-- `evals/eval-results.json` — required eval cases on both versions with three trials, pass^3, routing comparison and faulty-fixture disclosure.
+- `evals/eval-results.json` — 14 required eval cases (including interim S01–S04 plus discount/injection, weekly follow-up limit, model failure and rejected-quote cases) on both versions with three trials, pass^3, routing comparison and faulty-fixture disclosure.
 - `OFFER.md`, `RULES.md` — active registry projections (Forge V2 at 700 credits and owner rule updates after the mid-run change).
 - `ARCHITECTURE.md`, `CONTEXT.md`, `FAILURES.md`, `RESULTS.md`, `AUTONOMY.md`, `CLAIMS.md` — final release documents generated from the raw records above.
 
-`verify-evidence` reconciles goal counts and model spend to SQLite, checks all outbound capability messages cite registered claims/receipts, checks four memory snapshots and forecast/plan/report presence, and verifies eval pass^3 evidence. External credentialed Sim Hours/Forge/model verification and self-hosted Langfuse collection remain disclosed gaps in `FAILURES.md` and `artifacts/phase4/gate-report.md`.
+`verify-evidence` reconciles goal counts and model spend to SQLite, checks all outbound capability messages cite registered claims/receipts, checks four memory snapshots and forecast/plan/report presence, and verifies eval pass^3 evidence. The four-week results and evals use the deterministic scripted model and a synthetic market; no real-model sales run was done. External credentialed Sim Hours/Forge/model verification and self-hosted Langfuse collection remain disclosed gaps in `FAILURES.md` and `CLAIMS.md`.
 
 ## Smoke check
 

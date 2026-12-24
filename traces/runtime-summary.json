@@ -1,47 +1,47 @@
 {
   "approval_counts": {
     "approved": 24,
-    "rejected": 2,
+    "rejected": 3,
     "stale": 1,
     "superseded": 1
   },
   "at": "2026-02-02T08:00:00+00:00",
   "delivery_order_count": 11,
   "extra": {
-    "baseline_forecast_id": "fc-5b663f1138a9",
+    "baseline_forecast_id": "fc-2e2c629a9459",
     "delivery_status_updates": 11,
     "first_activity_at": "2026-01-05T08:00:00+00:00",
     "market_events": 42,
     "market_team_count": 36,
     "midrun_change": {
       "edit_result": {
-        "action_id": "act-8cf595c4299c",
-        "approval_id": "apr-d2757e75350f",
-        "payload_hash": "sha256:f019dc1aad31bafd1e61c59bc43320c35af855d875be34ec377245083c51922d",
+        "action_id": "act-b9123e59e95c",
+        "approval_id": "apr-7d83f0d5775a",
+        "payload_hash": "sha256:8fd133b6e9c749dda845f50be8ca772633459a7837a117c1083f1d3d912b5b0e",
         "revision": 2,
         "status": "applied"
       },
-      "edited_action_id": "act-8cf595c4299c",
+      "edited_action_id": "act-b9123e59e95c",
       "owner_edit_marker": "Owner review: active list price applies; no discount or special terms are approved.",
       "plan_result": {
         "adjustment": "Owner review at day 14: 8 qualified call(s) observed; Forge V2 list price 700 credits active; keep list-price discipline and prioritize in-budget teams for the remainder.",
-        "plan_id": "plan-89ec9930000d",
+        "plan_id": "plan-c078b15c0f2c",
         "plan_ref": "weeks-3-4-owner-review",
         "status": "applied"
       },
       "rule_result": {
         "effective_at": "2026-01-19T08:00:00+00:00",
         "invalidated_actions": [
-          "act-24198a5743e7"
+          "act-8f44b7828197"
         ],
         "owner_registry_version": "1.1.0",
         "rule_id": "R03",
         "status": "applied"
       }
     },
-    "midrun_forecast_id": "fc-4fa9f2bd6b54",
+    "midrun_forecast_id": "fc-60e7db9b19c8",
     "owner_approvals": 24,
-    "owner_refusals": 2,
+    "owner_refusals": 3,
     "simulation_end": "2026-02-02T08:00:00+00:00",
     "simulation_start": "2026-01-05T08:00:00+00:00",
     "weekly_snapshots": [
@@ -59,7 +59,7 @@
       "created_at": "2026-01-19T08:00:00+00:00",
       "error": -2.0,
       "evaluated_at": "2026-02-02T08:00:00+00:00",
-      "forecast_id": "fc-4fa9f2bd6b54",
+      "forecast_id": "fc-60e7db9b19c8",
       "outcome": 8.0,
       "plan_ref": "weeks-3-4-owner-review",
       "predicted": 10.0,
@@ -82,22 +82,22 @@
   "label": "phase5-four-week-simulation",
   "outbox_counts": {
     "held": 1,
-    "rejected": 2,
-    "sent": 173
+    "rejected": 3,
+    "sent": 172
   },
   "plans": [
     {
       "adjustment": "Owner review at day 14: 8 qualified call(s) observed; Forge V2 list price 700 credits active; keep list-price discipline and prioritize in-budget teams for the remainder.",
       "created_at": "2026-01-19T08:00:00+00:00",
       "metric": "qualified_calls_booked",
-      "plan_id": "plan-89ec9930000d",
+      "plan_id": "plan-c078b15c0f2c",
       "plan_ref": "weeks-3-4-owner-review",
       "target": 7.0
     }
   ],
   "profile": "local",
   "proposal_count": 159,
-  "receipt_count": 173,
+  "receipt_count": 172,
   "registry_versions": {
     "agent:lead": "1.0.0",
     "agent:pilot_delivery": "1.0.0",
@@ -113,5 +113,5 @@
     "product:acceptance-review": "1.0.0",
     "product:forge": "1.1.0"
   },
-  "total_spend_usd": 1.192548
+  "total_spend_usd": 1.157988
 }

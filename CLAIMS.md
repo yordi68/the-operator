@@ -14,26 +14,36 @@ Product claims below are projections of the active registry evidence entries. Sy
 
 ## Known gaps
 
-- `acceptance-review` (`review-c1`, `review-c2`) is an owner-authored service definition, not demonstrated by any run. The delivery harness at `ce587deb24794380ece0c5af12597490be9d3b13` has no acceptance-review implementation, tests, fixture intake or run data; `pinned_commit` is `owner-definition`, not a commit. Its claims remain marked `VERIFIED (true)` in the registry, so the owner decides whether to mark them unverified or keep them as definitions.
-- `forge-c1` is **PARTLY** supported. The harness accepts one client request/order and gates a decision-module release against a discovered mold, but has no explicit backlog-item or client-stated acceptance-criteria input, no arbitrary application source generator, and the deterministic template is clinic-style only; Run 2 used the legacy deterministic Halden handler and legacy gate/examiner rows, not the newer generic runtime/codegen/behavioral gate.
-- `forge-c2` is **PARTLY** supported. Release-gate behavioral checks run on synthetic local probes or practice-reset state, not a client-supplied fixture field. They are deterministic, not an independent LLM examiner or full live-product/live-world proof; Harbor R1/R3 and unknown/non-appointment mold rules are uncovered; Run 2 recorded no behavioral_checks rows and no model_calls rows, and cost was not measured.
-- `forge-c3` is **PARTLY** supported. Accepted changes have release records, release notes and separately recorded check rows, but there is no per-change receipt and release notes do not record files changed or checks run. Run 2's 14 checks are legacy gate/examiner rows; release commit SHAs were not verified against remote product repositories by the exporter.
-- No measured live-model cost or quality is claimed. Evidence is pinned to harness commit `ce587deb24794380ece0c5af12597490be9d3b13`; Run 2 artifacts cover the archived workspace only and do not include the unseen Friday client run.
+- Real-model sales run not done: the four-week results and evals use the deterministic scripted model, not a real provider.
+- Sim Hours untested against the real service: no live endpoint, assignment connection or webhook registration was exercised.
+- Market tool names guessed: `src/operator_agent/simhours_mcp/world_mapping.py` defaults are unverified until captured from a practice `tools/list` and mapped with `SIMHOURS_WORLD_TOOLS_JSON`.
+- Injection detector is heuristic: `src/operator_agent/core/injection.py` matches named text patterns and cannot catch every paraphrase; owner approval and policy gates remain authoritative.
+- Retries depend on `tick`: `serve` has no internal timer, so deferred model failures are requeued only on the next Sim Hours `tick`/heartbeat.
+
+## Product claim evidence limits
+
+- `acceptance-review` (`review-c1`, `review-c2`) is an owner-authored service definition, not demonstrated by any run; `pinned_commit` is `owner-definition`, not a commit. The registry marks these claims `VERIFIED (true)`, so the owner decides whether to treat them as definitions or mark them unverified.
+- `forge-c1` is **PARTLY** supported: the harness accepts one client request/order and gates a decision-module release against a discovered mold, but has no explicit backlog-item/acceptance-criteria input or arbitrary application source generator; recorded Run 2 evidence used the legacy deterministic Halden handler and legacy gate/examiner rows.
+- `forge-c2` is **PARTLY** supported: release-gate behavioral checks run deterministically on synthetic local probes or practice-reset state, not a client-supplied fixture field, and are not an independent LLM examiner or live-product proof.
+- `forge-c3` is **PARTLY** supported: accepted changes have release records, release notes and separately recorded checks, but there is no per-change receipt and release notes do not record files changed or checks run; release commit SHAs were not verified against remote repositories by the exporter.
+- No measured live-model cost or quality is claimed. Evidence is pinned to harness commit `ce587deb24794380ece0c5af12597490be9d3b13`; recorded Run 2 artifacts cover the archived workspace only and do not include an unseen client run.
 
 ## System claims
 
 | Claim | Evidence | Status |
 |---|---|---|
 | Model output never directly creates external effects; proposals pass policy/approval and receipt-backed dispatch. | `src/operator_agent/worker/service.py`, `worker/dispatch.py`, `core/policy.py`; Phase 1–4 tests | Local verified |
-| Quote, discount, pilot-order and scope authority require exact owner command approval; stale prices/rules/templates invalidate pending drafts. | `tests/phase3/test_policy_and_recovery.py`, `test_audit_hardening.py`, `test_regression_matrix.py` | Local verified |
+| Quote, discount, pilot-order and scope authority require exact owner command approval; stale prices/rules/templates invalidate pending drafts. | `tests/phase3/test_policy_and_recovery.py`, `tests/phase3/test_audit_hardening.py`, `tests/phase3/test_regression_matrix.py` | Local verified |
 | Duplicate deliveries and retry/restart reconcile to one effect using stable operation/order ids. | `tests/phase3/test_regression_matrix.py`, `tests/phase4/test_http_adapters.py` | Local fixture verified; live sandbox pending |
-| External HTTP contract adapters and Docker packaging are present and pass read-only/container smoke tests. | `tests/phase4/`, `Dockerfile`, `docker-compose.yml`, `scripts/container_smoke.sh`, `artifacts/phase4/gate-report.md` | Local/container verified; credentialed smoke pending |
+| External HTTP contract adapters and Docker packaging are present and pass read-only/container smoke tests. | `tests/phase4/`, `Dockerfile`, `docker-compose.yml`, `scripts/container_smoke.sh` | Local/container verified; credentialed smoke pending |
 | Four-week synthetic evaluation exports weekly memory, traces, receipts, costs and repeated evals. | `memory/`, `traces/`, `evals/eval-results.json`, `RESULTS.md` | Local synthetic verified |
-| Self-hosted Langfuse/approved-model/Sim Hours/Forge live integration works in production. | `artifacts/phase4/gate-report.md` deferred items | Not claimed yet — credentials/contract verification pending |
+| Model failures retry/defer/back up without losing work; injection is flagged and follow-ups capped per week. | `tests/phase8/test_model_failures.py`, `tests/phase9/test_safety_limits.py`, `src/operator_agent/core/injection.py` | Local fixture verified |
+| Self-hosted Langfuse/approved-model/Sim Hours/Forge live integration works in production. | Not in tracked evidence; credentialed checks pending | Not claimed yet — credentials/contract verification pending |
 
 ## Not claimed
 
 - No claim that a live Sim Hours/Forge sandbox or real customer data was contacted.
+- No claim that a real model performed a sales run.
 - No claim that a historical pre-fix build was evaluated; the faulty baseline is an explicit fixture.
 - No claim of production model quality/cost outside the scripted deterministic model.
 

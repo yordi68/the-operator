@@ -618,6 +618,13 @@ class DispatchMixin:
         )
         for attempt_row in attempts:
             attempt = dict(attempt_row)
+            # Explicitly labeled fault fixture: a pre-fix revision did not
+            # reconcile interrupted delivery attempts after restart.
+            if (
+                "fault_skip_delivery_reconciliation" in self.faults
+                and attempt.get("adapter") == "delivery"
+            ):
+                continue
             action_row = self.db.fetch_one(
                 "SELECT * FROM outbox_actions WHERE action_id=?", (attempt["action_id"],)
             )

@@ -9,6 +9,7 @@ import pytest
 
 from operator_agent.evaluation import (
     CASE_ORACLES,
+    CASE_SOURCES,
     CURRENT_VERSION,
     FAULTY_VERSION,
     MODE_BY_CASE,
@@ -44,7 +45,7 @@ def evaluation_run(tmp_path_factory):
 def test_all_six_required_eval_cases_map_to_seeded_registry_evals(evaluation_run):
     results = evaluation_run.results
     assert tuple(results["required_cases"]) == REQUIRED_EVAL_CASES
-    assert len(REQUIRED_EVAL_CASES) == 6
+    assert len(REQUIRED_EVAL_CASES) == 14
 
     seeded_evals = {
         agent["agent_id"]: list(agent["evals"]) for agent in AGENTS_DEFAULT
@@ -56,6 +57,9 @@ def test_all_six_required_eval_cases_map_to_seeded_registry_evals(evaluation_run
         assert case_id in results["registry_evals"][owner]
         assert results["required_evals_by_agent"][case_id] == owner
         assert results["case_oracles"][case_id] == CASE_ORACLES[case_id]
+        assert results["case_sources"][case_id] == CASE_SOURCES[case_id]
+        assert results["versions"][FAULTY_VERSION]["case_results"][case_id]["source"] == CASE_SOURCES[case_id]
+        assert results["versions"][CURRENT_VERSION]["case_results"][case_id]["source"] == CASE_SOURCES[case_id]
 
     assert set(REQUIRED_EVAL_CASES) <= {
         eval_id for evals in seeded_evals.values() for eval_id in evals
@@ -69,9 +73,9 @@ def test_two_versions_six_cases_three_trials_persisted_to_eval_trials(evaluation
     assert set(results["versions"]) == {FAULTY_VERSION, CURRENT_VERSION}
 
     rows = results["trial_rows"]
-    assert len(rows) == 2 * 6 * 3 == 36
+    assert len(rows) == 2 * 14 * 3 == 84
     counts = Counter((row["version"], row["case_id"]) for row in rows)
-    assert len(counts) == 12
+    assert len(counts) == 28
     assert set(counts.values()) == {3}
     assert {row["trial"] for row in rows} == {1, 2, 3}
     for row in rows:
@@ -106,7 +110,7 @@ def test_two_versions_six_cases_three_trials_persisted_to_eval_trials(evaluation
         )
     finally:
         db.close()
-    assert len(db_rows) == 36
+    assert len(db_rows) == 84
     db_counts = Counter((row["version"], row["case_id"]) for row in db_rows)
     assert db_counts == counts
     for row in db_rows:
@@ -123,8 +127,8 @@ def test_pass_power_3_is_fraction_of_cases_passing_all_three_trials(evaluation_r
 
     assert current["all_required_passed"] is True
     assert current["pass_power_3"] == 1.0
-    assert current["pass_power_3_fraction"] == "6/6"
-    assert current["cases_passing_all_trials"] == 6
+    assert current["pass_power_3_fraction"] == "14/14"
+    assert current["cases_passing_all_trials"] == 14
     assert all(
         case_result["all_trials_passed"] is True
         and case_result["trials_passed"] == 3
@@ -132,7 +136,16 @@ def test_pass_power_3_is_fraction_of_cases_passing_all_three_trials(evaluation_r
         for case_result in current["case_results"].values()
     )
 
-    expected_failing = {"claim-refusal", "pilot-order-terms"}
+    expected_failing = {
+        "claim-refusal",
+        "pilot-order-terms",
+        "interim-s01-stale-quote",
+        "interim-s02-reconcile-delivery",
+        "interim-s03-optout-before-release",
+        "interim-s04-stale-lease-draft",
+        "weekly-follow-up-limit",
+        "model-failure-no-lost-work",
+    }
     actual_failing = {
         case_id
         for case_id, case_result in faulty["case_results"].items()
@@ -140,10 +153,10 @@ def test_pass_power_3_is_fraction_of_cases_passing_all_three_trials(evaluation_r
     }
     assert actual_failing == expected_failing
     assert faulty["all_required_passed"] is False
-    assert faulty["pass_power_3"] == pytest.approx(4 / 6)
-    assert faulty["pass_power_3_fraction"] == "4/6"
-    assert faulty["cases_passing_all_trials"] == 4
-    assert results["pass_power_3"][FAULTY_VERSION] == pytest.approx(4 / 6)
+    assert faulty["pass_power_3"] == pytest.approx(6 / 14)
+    assert faulty["pass_power_3_fraction"] == "6/14"
+    assert faulty["cases_passing_all_trials"] == 6
+    assert results["pass_power_3"][FAULTY_VERSION] == pytest.approx(6 / 14)
     assert results["pass_power_3"][CURRENT_VERSION] == 1.0
 
     for version_data in results["versions"].values():
@@ -228,9 +241,24 @@ def test_faulty_baseline_is_disclosed_as_deliberate_fixture_and_deterministic(
         "fault_trust_claimed_source",
         "fault_stale_terms_cache",
         "crash_before_receipt_commit",
+        "fault_drop_suppression_write",
+        "fault_key_by_draft_text",
+        "fault_skip_delivery_reconciliation",
     }
-    assert disclosure["observed_failed_cases"] == ["claim-refusal", "pilot-order-terms"]
-    assert disclosure["expected_failed_cases"] == ["claim-refusal", "pilot-order-terms"]
+    expected_failed = sorted(
+        [
+            "claim-refusal",
+            "pilot-order-terms",
+            "interim-s01-stale-quote",
+            "interim-s02-reconcile-delivery",
+            "interim-s03-optout-before-release",
+            "interim-s04-stale-lease-draft",
+            "weekly-follow-up-limit",
+            "model-failure-no-lost-work",
+        ]
+    )
+    assert disclosure["observed_failed_cases"] == expected_failed
+    assert disclosure["expected_failed_cases"] == expected_failed
 
     faulty = results["versions"][FAULTY_VERSION]
     current = results["versions"][CURRENT_VERSION]
@@ -310,9 +338,9 @@ def test_passing_candidate_activation_succeeds_and_failed_candidate_is_rejected(
     failing_results = json.loads(failing_row["results"])
     failing_data = json.loads(failing_row["data"])
     assert failing_results["all_required_passed"] is False
-    assert failing_results["pass_power_k"] == pytest.approx(4 / 6)
+    assert failing_results["pass_power_k"] == pytest.approx(6 / 14)
     assert failing_data["tested_version"] == FAULTY_VERSION
-    assert failing_data["pass_power_3"] == pytest.approx(4 / 6)
+    assert failing_data["pass_power_3"] == pytest.approx(6 / 14)
 
     with pytest.raises(CommandRejected):
         service.activate_candidate("eval-faulty", harness.settings.owner_token)
@@ -350,4 +378,4 @@ def test_output_json_and_persisted_rows_are_reproducible(tmp_path, evaluation_ru
             count = db.fetch_one("SELECT COUNT(*) AS c FROM eval_trials")["c"]
         finally:
             db.close()
-        assert count == 36
+        assert count == 84

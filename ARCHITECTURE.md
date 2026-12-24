@@ -50,6 +50,18 @@ pipeline/memory updates + next work`.
   checks, stale spend recovery and weekly reports. Phase 5 simulation exports
   weekly memory, traces, receipts, costs, forecasts, evals and container-ready
   evidence.
+- **Safety limits (Phase 9):** `core/injection.py` scans prospect text before
+  model calls and labels flagged context as untrusted; flagged proposals wait
+  for owner approval. Follow-ups are capped at two per contact per rolling week
+  (three total) in the scheduler and again at release.
+- **Model failures (Phase 8):** `model/approved.py` classifies provider errors,
+  retries transient failures in-call within a timeout budget and can fall back
+  once to a configured backup model; the worker defers or dead-letters failed
+  work on real wall time, releases the lease and keeps cause-based operation
+  keys so retries do not duplicate effects. Retries depend on the next `tick`.
+- **Built on reused frameworks:** LangChain, Deep Agents, LangGraph and its
+  SQLite checkpointer, FastAPI, Pydantic, httpx, the MCP Python SDK,
+  `standardwebhooks`, Langfuse, aiosqlite, uv and pytest.
 - **Deployment:** `Dockerfile` builds a non-root image with a `/data` volume for
   SQLite/WAL/SHM, LangGraph checkpoints and artifacts; `/health` and `/ready`
   verify liveness and schema; `docker-compose.yml` supports local and opt-in

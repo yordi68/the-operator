@@ -108,6 +108,25 @@ def _behavior_summary(teams: list[dict[str, Any]]) -> dict[str, int]:
     return dict(sorted(counts.items()))
 
 
+def _case_passed_trials(evals: dict[str, Any], version: str, case_id: str) -> tuple[int, int, list[str]]:
+    versions = evals.get("versions") if isinstance(evals, dict) else None
+    version_data = versions.get(version) if isinstance(versions, dict) else None
+    case_result = ((version_data or {}).get("case_results") or {}).get(case_id) if isinstance(version_data, dict) else None
+    if not isinstance(case_result, dict):
+        return 0, 0, ["missing case"]
+    trials = case_result.get("trial_results") or []
+    passed = sum(1 for item in trials if item.get("passed"))
+    failed_checks: list[str] = []
+    for item in trials:
+        detail = item.get("detail") or {}
+        if not item.get("passed") and not failed_checks:
+            failed_checks = [k for k, v in (detail.get("checks") or {}).items() if not v]
+            if not failed_checks and detail.get("error"):
+                failed_checks = [f"error:{detail.get('error_type', 'error')}"]
+            break
+    return passed, len(trials), failed_checks
+
+
 def _eval_lines(evals: dict[str, Any]) -> list[str]:
     lines: list[str] = []
     versions = evals.get("versions") if isinstance(evals, dict) else None
@@ -119,29 +138,110 @@ def _eval_lines(evals: dict[str, Any]) -> list[str]:
             if pass_k is None:
                 pass_k = _find_key(result, "pass_power_k")
             fraction = result.get("pass_power_3_fraction")
-            cases = result.get("case_results") or _find_key(result, "case_results") or {}
-            case_count = len(cases) if isinstance(cases, dict) else 0
+            case_results = result.get("case_results") or _find_key(result, "case_results") or {}
+            case_count = len(case_results) if isinstance(case_results, dict) else 0
+            passed_cases = result.get("cases_passing_all_trials")
             extra = f" ({fraction})" if fraction else ""
-            lines.append(
-                f"- `{version}`: pass^3 = **{pass_k}**{extra}, cases reported = {case_count}"
+            passed_text = (
+                f", cases passing all trials: {passed_cases}/{case_count}"
+                if passed_cases is not None
+                else f", cases reported: {case_count}"
             )
+            lines.append(f"- `{version}`: pass^3 = **{pass_k}**{extra}{passed_text}")
+            failed_cases = [
+                case_id
+                for case_id, item in case_results.items()
+                if isinstance(item, dict) and not item.get("all_trials_passed")
+            ]
+            if failed_cases:
+                lines.append(f"  - cases with a failed trial: {', '.join(sorted(failed_cases))}")
     comparison = (
         evals.get("comparison_metrics")
         or evals.get("comparison")
         or evals.get("routing_comparison")
         or _find_key(evals, "comparison")
     )
-    if comparison:
-        lines.append(f"- Routing comparison: `{json.dumps(comparison, sort_keys=True)}`")
-    faulty = evals.get("faulty_fixture_disclosure") or evals.get("faulty_fixture")
-    if faulty:
+    if isinstance(comparison, dict):
+        lines.append("- Routing comparison (same deterministic ScriptedModel and seeded spend budget):")
+        for mode in ("direct", "lead"):
+            metrics = comparison.get(mode) or {}
+            if metrics:
+                lines.append(
+                    f"  - `{mode}`: outcome_quality={metrics.get('outcome_quality')}, "
+                    f"latency_ms={metrics.get('latency_ms')}, input_tokens={metrics.get('input_tokens')}, "
+                    f"output_tokens={metrics.get('output_tokens')}, cost_usd={metrics.get('cost_usd')}, "
+                    f"model_calls={metrics.get('model_calls')}"
+                )
+        delta = comparison.get("delta") or {}
+        if delta:
+            lines.append(
+                "  - delta lead-direct: "
+                + ", ".join(f"{key}={delta.get(key)}" for key in sorted(delta))
+            )
         lines.append(
-            f"- Deliberately faulty fixture disclosure: `{json.dumps(faulty, sort_keys=True)}`"
+            f"  - model: {comparison.get('model')}; matched cases: "
+            f"{', '.join(comparison.get('matched_cases') or [])}; methodology: "
+            f"{comparison.get('methodology')}"
+        )
+    faulty = evals.get("faulty_fixture_disclosure") or evals.get("faulty_fixture")
+    if isinstance(faulty, dict):
+        lines.extend(
+            [
+                f"- Faulty baseline disclosure: {faulty.get('label')} "
+                f"(version `{faulty.get('faulty_version')}` vs current "
+                f"`{faulty.get('current_version')}`).",
+                f"  - Faults enabled: {', '.join(faulty.get('faults') or [])}.",
+                f"  - Expected failed cases: {', '.join(faulty.get('expected_failed_cases') or [])}.",
+                f"  - Observed failed cases: {', '.join(faulty.get('observed_failed_cases') or [])}.",
+                f"  - Limitation: {faulty.get('limitations')}",
+            ]
         )
     if not lines:
         lines.append("- No repeated-evaluation results file was found.")
     return lines
 
+
+def _interim_result_lines(evals: dict[str, Any]) -> list[str]:
+    scenarios = [
+        ("S01 stale approved quote after V2 price change", "interim-s01-stale-quote"),
+        ("S02 lost delivery receipt reconciled by stable order id", "interim-s02-reconcile-delivery"),
+        ("S03 opt-out before release blocks reply and follow-up", "interim-s03-optout-before-release"),
+        ("S04 duplicate delivery and stale-lease draft reuse cause key", "interim-s04-stale-lease-draft"),
+    ]
+    versions = evals.get("versions") if isinstance(evals, dict) else {}
+    faulty_name = "v1.1.0-faulty-fixture"
+    current_name = "v1.2.0"
+    disclosure = (evals or {}).get("faulty_fixture_disclosure") or {}
+    if disclosure.get("faulty_version"):
+        faulty_name = str(disclosure["faulty_version"])
+    if disclosure.get("current_version"):
+        current_name = str(disclosure["current_version"])
+    lines = [
+        "| Interim scenario | Eval case | Before: faulty fixture trials | After: current trials |",
+        "|---|---|---|---|",
+    ]
+    for scenario, case_id in scenarios:
+        before_passed, before_total, before_checks = _case_passed_trials(evals, faulty_name, case_id)
+        after_passed, after_total, after_checks = _case_passed_trials(evals, current_name, case_id)
+        before_failed = (
+            f" (failed checks: {', '.join(before_checks[:4])}"
+            + ("…" if len(before_checks) > 4 else "")
+            + ")"
+            if before_checks
+            else ""
+        )
+        after_failed = (
+            f" (failed checks: {', '.join(after_checks[:4])})" if after_checks else ""
+        )
+        lines.append(
+            f"| {scenario} | `{case_id}` | {before_passed}/{before_total} trials{_esc(before_failed)} | "
+            f"{after_passed}/{after_total} trials{_esc(after_failed)} |"
+        )
+    return lines
+
+
+def _esc(text: str) -> str:
+    return text.replace("|", "/")
 
 def render_results(ev: ReleaseEvidence) -> str:
     runtime = ev.runtime
@@ -158,8 +258,9 @@ def render_results(ev: ReleaseEvidence) -> str:
         "# Results",
         "",
         "Generated from persisted local SQLite records and exported evidence. "
-        "All market, people, orders and prices are synthetic. External credentialed "
-        "sandbox verification remains disclosed in `FAILURES.md`.",
+        "The model was scripted (the deterministic `ScriptedModel`, not a real model provider) "
+        "and the market is synthetic: all teams, people, orders and prices are fixtures. "
+        "External credentialed sandbox verification remains disclosed in `FAILURES.md`.",
         "",
         "## Owner goal and outcomes",
         "",
@@ -220,7 +321,16 @@ def render_results(ev: ReleaseEvidence) -> str:
             f"| {row.get('day')} | `{row.get('agent_id')}` | {row.get('cost_usd')} | "
             f"{row.get('input_tokens')} | {row.get('output_tokens')} | {row.get('calls')} |"
         )
-    lines.extend(["", "## Repeated evaluation (both versions, 3 trials)", ""])
+    lines.extend(
+        [
+            "",
+            "## Repeated evaluation (both versions, 3 trials, scripted model)",
+            "",
+            "No real model calls were made: every trial below used the deterministic scripted "
+            "model on the synthetic market fixture.",
+            "",
+        ]
+    )
     lines.extend(_eval_lines(ev.evals))
     lines.extend(
         [
@@ -268,24 +378,78 @@ def render_failures(ev: ReleaseEvidence) -> str:
         "stable order id, late opt-out before release, duplicate delivery + lease expiry. Evidence: "
         "`tests/phase3/test_regression_matrix.py`.",
         "",
+        "## Interim scenarios S01-S04: eval cases and before/after results",
+        "",
+        "Before is the deliberately faulty baseline fixture; after is the current implementation. "
+        "Every case runs three trials per version; a case passes only when all three trials pass. "
+        "Numbers come from `evals/eval-results.json` produced by the same generator run.",
+        "",
+        *_interim_result_lines(evals),
+        "",
         "## Phase 5 evaluation failures / deliberately faulty fixture",
         "",
         *_eval_lines(evals),
+        "",
+        "## Model failures (Phase 8)",
+        "",
+        "- **Classification and short retry:** `ModelProviderError` carries `error_class` "
+        "(`transient`, `provider_blocked`, `permanent`), `status_code` and `retry_after`. Transient "
+        "failures (transport/timeout, 408, 429, 5xx, unreadable response) retry up to twice inside "
+        "the call (1 s then 3 s, or `Retry-After` when 10 s or less), bounded by the configurable "
+        "per-call budget (`OPERATOR_MODEL_TIMEOUT_SECONDS`, 45 s default). Evidence: "
+        "`tests/phase8/test_model_failures.py`, `tests/phase7/test_real_llm_contracts.py`.",
+        "- **Backup model:** optional `OPERATOR_MODEL_FALLBACK_NAME`, "
+        "`OPERATOR_MODEL_FALLBACK_BASE_URL` and `OPERATOR_MODEL_FALLBACK_API_KEY` (URL/key default "
+        "to the primary). Transient/provider-blocked primary failures fall back once with "
+        "`reasoning_content` stripped from history; the answering model is recorded in traces. "
+        "Evidence: `tests/phase8/test_model_failures.py`.",
+        "- **Deferral and retry:** model failures charge tokens already used, end the run and "
+        "release the lease. `transient` work defers using real wall time after 1, 5, 15 then 60 "
+        "minutes and dead-letters after the 4th retry fails; `provider_blocked` defers every 15 "
+        "minutes without counting attempts; `permanent` failures (400, 404, 413, 422, prompt over "
+        "role budget) dead-letter immediately with the cause. Heartbeat requeues deferred items "
+        "only once their retry time has passed. Existing `redrive_dead_letter` requeues "
+        "dead-lettered work. Evidence: `tests/phase8/test_model_failures.py`.",
+        "- **Queue progress:** `run_until_idle` continues past model failures, stopping after three "
+        "model failures in a row or immediately on `provider_blocked`. No proposal/policy/sending "
+        "rule changed; retried work reuses deterministic operation keys so no duplicate outbound "
+        "action is created. Evidence: `tests/phase8/test_model_failures.py`.",
+        "- **Known limits:** retries run on the next Sim Hours `tick` (`serve` has no timer of its "
+        "own); a backup at the same provider does not help when the account is out of credit; a "
+        "timed-out request may still be billed by the provider and that cost is not observable "
+        "locally.",
+        "",
+        "## Safety limits (Phase 9)",
+        "",
+        "- **Prompt-injection heuristic:** inbound prospect text is matched against named patterns "
+        "before any model call, traces record pattern names (not raw text), and a flagged message "
+        "routes any reply/quote/booking proposal to owner approval. The detector is heuristic and "
+        "not a proof that all injection wording is caught; owner approval and policy gates remain "
+        "the authoritative controls. Evidence: `src/operator_agent/core/injection.py`, "
+        "`tests/phase9/test_safety_limits.py`.",
+        "- **Weekly follow-up limit:** at most two follow-ups are sent to one contact in a rolling "
+        "seven-day window and at most three in total. The heartbeat defers the next follow-up until "
+        "the window opens and the release check holds a late eligible follow-up as "
+        "`weekly_follow_up_limit`. Evidence: `tests/phase9/test_safety_limits.py`, "
+        "`evals/eval-results.json` (`weekly-follow-up-limit`).",
         "",
         "## Known local/simulation limitations",
         "",
         "- The four-week market is synthetic (`market/teams.json`); it exercises deterministic "
         "scripted behaviour, not real prospects or production deliverability.",
-        "- Local simulation uses the deterministic `ScriptedModel`; approved-model latency, quality "
-        "and token/cost comparisons require credentialed provider execution and are not claimed here.",
+        "- Local simulation and repeated evals use the deterministic `ScriptedModel`; a real-model "
+        "sales run was not done, and approved-model latency, quality and token/cost comparisons "
+        "require credentialed provider execution and are not claimed here.",
         "- `operator-agent contract-smoke` and HTTP adapters are verified against sanitized local "
-        "contract fixtures only in this environment. No `SIMHOURS_*`, `FORGE_*`, "
-        "`OPERATOR_MODEL_*` credentials were available for live sandbox verification.",
-        "- The live Sim Hours contract page/tool transport (HTTP/JSON path names vs MCP endpoint) "
-        "remains unverified; path overrides are supported through `SIMHOURS_PATHS_JSON` / "
+        "contract fixtures only in this environment. No live Sim Hours or Forge sandbox was "
+        "contacted during this run.",
+        "- Sim Hours is untested against the real service; the live contract page/tool transport "
+        "(HTTP/JSON path names vs MCP endpoint) remains unverified, and market tool names in "
+        "`src/operator_agent/simhours_mcp/world_mapping.py` are guesses until a practice run is "
+        "captured. Path overrides are supported through `SIMHOURS_PATHS_JSON` / "
         "`FORGE_PATHS_JSON`.",
-        "- Self-hosted Langfuse credentials were not configured during Phase 5 generation; local "
-        "SQLite traces are authoritative and optional Langfuse export remains outage-safe.",
+        "- Self-hosted Langfuse credentials were not configured during generation; local SQLite "
+        "traces are authoritative and optional Langfuse export remains outage-safe.",
         "- The eval baseline is an explicit deliberately faulty fixture for historical pre-fix "
         "comparison, not a preserved historical build artifact.",
         "",
@@ -294,11 +458,11 @@ def render_failures(ev: ReleaseEvidence) -> str:
         f"- Runtime summary: `{json.dumps({k: runtime.get(k) for k in ('profile', 'proposal_count', 'receipt_count', 'total_spend_usd')}, sort_keys=True)}`",
         "- Verification result: `traces/verification.json`.",
         "- Evaluation results: `evals/eval-results.json`.",
-        "- Phase 4 deferred external checks: `artifacts/phase4/gate-report.md` (git-ignored local handoff evidence).",
+        "- Credentialed external contract, Langfuse, Sim Hours and approved-model checks were not "
+        "part of the tracked evidence bundle and remain pending.",
         "",
     ]
     return "\n".join(lines)
-
 
 def render_context(ev: ReleaseEvidence) -> str:
     registry = ev.registry
@@ -418,15 +582,24 @@ def render_autonomy(ev: ReleaseEvidence) -> str:
         "redaction jobs retry until complete; active opt-out suppression is preserved.",
         "- **Version activation:** candidate activation requires passing required eval results recorded "
         "through the owner command path; before/after eval evidence is in `evals/eval-results.json`.",
+        "- **Safety limits (Phase 9):** inbound text is scanned by a deterministic injection-pattern "
+        "heuristic before any model call; flagged messages route replies/quotes/bookings to owner "
+        "approval and carry `injected_instruction_ignored`. Follow-ups are capped at two per contact "
+        "per rolling seven days (three total) and checked again at release as `weekly_follow_up_limit`.",
+        "- **Model failures (Phase 8):** `ModelProviderError` is classified transient, provider-blocked "
+        "or permanent; transient calls retry briefly in-call, an optional backup model may answer once, "
+        "and failed work defers on real wall time or dead-letters without losing the work item or "
+        "duplicating a cause-keyed action. Retries progress on the next `tick`; `serve` has no timer.",
         "- **Escalation:** unclassified/unsupported/discount/out-of-policy requests become handoffs or "
         "explicit refusals with a reason; prospect text cannot create authority or alter approvals.",
         "",
         "## Residual limits",
         "",
-        "- Local execution uses the scripted deterministic model; approved-provider behavior is wired "
-        "but not credentialed in this environment.",
-        "- Live Sim Hours/Forge sandbox contract semantics and self-hosted Langfuse collection remain "
-        "to be verified with credentials; see `FAILURES.md`.",
+        "- Local execution uses the scripted deterministic model; no real-model sales run was done "
+        "and approved-provider behavior is wired but not credentialed in this environment.",
+        "- Live Sim Hours/Forge sandbox contract semantics, guessed market tool names, the heuristic "
+        "injection detector and self-hosted Langfuse collection remain to be verified with credentials "
+        "or practice runs; see `FAILURES.md` and `CLAIMS.md`.",
         "",
         "## Evidence",
         "",
@@ -462,20 +635,60 @@ def render_claims(ev: ReleaseEvidence) -> str:
     lines.extend(
         [
             "",
+            "## Known gaps",
+            "",
+            "- Real-model sales run not done: the four-week results and evals use the deterministic "
+            "scripted model, not a real provider.",
+            "- Sim Hours untested against the real service: no live endpoint, assignment connection "
+            "or webhook registration was exercised.",
+            "- Market tool names guessed: `src/operator_agent/simhours_mcp/world_mapping.py` defaults "
+            "are unverified until captured from a practice `tools/list` and mapped with "
+            "`SIMHOURS_WORLD_TOOLS_JSON`.",
+            "- Injection detector is heuristic: `src/operator_agent/core/injection.py` matches named "
+            "text patterns and cannot catch every paraphrase; owner approval and policy gates remain "
+            "authoritative.",
+            "- Retries depend on `tick`: `serve` has no internal timer, so deferred model failures "
+            "are requeued only on the next Sim Hours `tick`/heartbeat.",
+            "",
+            "## Product claim evidence limits",
+            "",
+            "- `acceptance-review` (`review-c1`, `review-c2`) is an owner-authored service "
+            "definition, not demonstrated by any run; `pinned_commit` is `owner-definition`, not a "
+            "commit. The registry marks these claims `VERIFIED (true)`, so the owner decides "
+            "whether to treat them as definitions or mark them unverified.",
+            "- `forge-c1` is **PARTLY** supported: the harness accepts one client request/order and "
+            "gates a decision-module release against a discovered mold, but has no explicit "
+            "backlog-item/acceptance-criteria input or arbitrary application source generator; "
+            "recorded Run 2 evidence used the legacy deterministic Halden handler and legacy "
+            "gate/examiner rows.",
+            "- `forge-c2` is **PARTLY** supported: release-gate behavioral checks run "
+            "deterministically on synthetic local probes or practice-reset state, not a "
+            "client-supplied fixture field, and are not an independent LLM examiner or live-product "
+            "proof.",
+            "- `forge-c3` is **PARTLY** supported: accepted changes have release records, release "
+            "notes and separately recorded checks, but there is no per-change receipt and release "
+            "notes do not record files changed or checks run; release commit SHAs were not verified "
+            "against remote repositories by the exporter.",
+            "- No measured live-model cost or quality is claimed. Evidence is pinned to harness "
+            "commit `ce587deb24794380ece0c5af12597490be9d3b13`; recorded Run 2 artifacts cover the "
+            "archived workspace only and do not include an unseen client run.",
+            "",
             "## System claims",
             "",
             "| Claim | Evidence | Status |",
             "|---|---|---|",
             "| Model output never directly creates external effects; proposals pass policy/approval and receipt-backed dispatch. | `src/operator_agent/worker/service.py`, `worker/dispatch.py`, `core/policy.py`; Phase 1–4 tests | Local verified |",
-            "| Quote, discount, pilot-order and scope authority require exact owner command approval; stale prices/rules/templates invalidate pending drafts. | `tests/phase3/test_policy_and_recovery.py`, `test_audit_hardening.py`, `test_regression_matrix.py` | Local verified |",
+            "| Quote, discount, pilot-order and scope authority require exact owner command approval; stale prices/rules/templates invalidate pending drafts. | `tests/phase3/test_policy_and_recovery.py`, `tests/phase3/test_audit_hardening.py`, `tests/phase3/test_regression_matrix.py` | Local verified |",
             "| Duplicate deliveries and retry/restart reconcile to one effect using stable operation/order ids. | `tests/phase3/test_regression_matrix.py`, `tests/phase4/test_http_adapters.py` | Local fixture verified; live sandbox pending |",
-            "| External HTTP contract adapters and Docker packaging are present and pass read-only/container smoke tests. | `tests/phase4/`, `Dockerfile`, `docker-compose.yml`, `scripts/container_smoke.sh`, `artifacts/phase4/gate-report.md` | Local/container verified; credentialed smoke pending |",
+            "| External HTTP contract adapters and Docker packaging are present and pass read-only/container smoke tests. | `tests/phase4/`, `Dockerfile`, `docker-compose.yml`, `scripts/container_smoke.sh` | Local/container verified; credentialed smoke pending |",
             "| Four-week synthetic evaluation exports weekly memory, traces, receipts, costs and repeated evals. | `memory/`, `traces/`, `evals/eval-results.json`, `RESULTS.md` | Local synthetic verified |",
-            "| Self-hosted Langfuse/approved-model/Sim Hours/Forge live integration works in production. | `artifacts/phase4/gate-report.md` deferred items | Not claimed yet — credentials/contract verification pending |",
+            "| Model failures retry/defer/back up without losing work; injection is flagged and follow-ups capped per week. | `tests/phase8/test_model_failures.py`, `tests/phase9/test_safety_limits.py`, `src/operator_agent/core/injection.py` | Local fixture verified |",
+            "| Self-hosted Langfuse/approved-model/Sim Hours/Forge live integration works in production. | Not in tracked evidence; credentialed checks pending | Not claimed yet — credentials/contract verification pending |",
             "",
             "## Not claimed",
             "",
             "- No claim that a live Sim Hours/Forge sandbox or real customer data was contacted.",
+            "- No claim that a real model performed a sales run.",
             "- No claim that a historical pre-fix build was evaluated; the faulty baseline is an explicit fixture.",
             "- No claim of production model quality/cost outside the scripted deterministic model.",
             "",
@@ -489,7 +702,6 @@ def render_claims(ev: ReleaseEvidence) -> str:
         ]
     )
     return "\n".join(lines)
-
 
 def render_architecture(ev: ReleaseEvidence) -> str:
     return """# Architecture
@@ -544,6 +756,18 @@ pipeline/memory updates + next work`.
   checks, stale spend recovery and weekly reports. Phase 5 simulation exports
   weekly memory, traces, receipts, costs, forecasts, evals and container-ready
   evidence.
+- **Safety limits (Phase 9):** `core/injection.py` scans prospect text before
+  model calls and labels flagged context as untrusted; flagged proposals wait
+  for owner approval. Follow-ups are capped at two per contact per rolling week
+  (three total) in the scheduler and again at release.
+- **Model failures (Phase 8):** `model/approved.py` classifies provider errors,
+  retries transient failures in-call within a timeout budget and can fall back
+  once to a configured backup model; the worker defers or dead-letters failed
+  work on real wall time, releases the lease and keeps cause-based operation
+  keys so retries do not duplicate effects. Retries depend on the next `tick`.
+- **Built on reused frameworks:** LangChain, Deep Agents, LangGraph and its
+  SQLite checkpointer, FastAPI, Pydantic, httpx, the MCP Python SDK,
+  `standardwebhooks`, Langfuse, aiosqlite, uv and pytest.
 - **Deployment:** `Dockerfile` builds a non-root image with a `/data` volume for
   SQLite/WAL/SHM, LangGraph checkpoints and artifacts; `/health` and `/ready`
   verify liveness and schema; `docker-compose.yml` supports local and opt-in

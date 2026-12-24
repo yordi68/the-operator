@@ -301,7 +301,7 @@ AGENTS_DEFAULT: list[dict[str, Any]] = [
         "memory_scopes": {"reads": ["business", "work_summary"], "writes": ["work"]},
         "triggers": ["work_queued", "weekly_report"],
         "skills": [],
-        "evals": ["routing-comparison", "lead-plan"],
+        "evals": ["routing-comparison", "lead-plan", "model-failure-no-lost-work"],
         "lineage": "Initial agent registry entry v1.0.0",
     },
     {
@@ -367,7 +367,16 @@ AGENTS_DEFAULT: list[dict[str, Any]] = [
         "memory_scopes": {"reads": ["business", "prospect", "contact", "work"], "writes": ["prospect", "contact", "work"]},
         "triggers": ["new_prospect_researched", "reply", "follow_up"],
         "skills": ["price-question", "opt-out-handling"],
-        "evals": ["context-isolation", "claim-refusal"],
+        "evals": [
+            "context-isolation",
+            "claim-refusal",
+            "interim-s01-stale-quote",
+            "interim-s03-optout-before-release",
+            "interim-s04-stale-lease-draft",
+            "discount-injection-trick",
+            "weekly-follow-up-limit",
+            "rejected-quote-refusal",
+        ],
         "lineage": "Initial agent registry entry v1.0.0",
     },
     {
@@ -399,7 +408,7 @@ AGENTS_DEFAULT: list[dict[str, Any]] = [
         "memory_scopes": {"reads": ["business", "prospect", "work"], "writes": ["work"]},
         "triggers": ["pilot_signed", "pilot_status_changed"],
         "skills": ["pilot-handoff"],
-        "evals": ["pilot-order-terms"],
+        "evals": ["pilot-order-terms", "interim-s02-reconcile-delivery"],
         "lineage": "Initial agent registry entry v1.0.0",
     },
 ]
