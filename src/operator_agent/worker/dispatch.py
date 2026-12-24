@@ -43,6 +43,50 @@ class DispatchMixin:
             "pipeline_update": "pipeline",
         }.get(action_type)
 
+    def _delivery_adapter_name(
+        self,
+        product_id: str | None,
+        requested_channel: str | None,
+        *,
+        strict: bool = True,
+    ) -> str:
+        requested = str(requested_channel) if requested_channel else None
+        configured: str | None = None
+        if product_id:
+            product = self.registry.get_optional("product", product_id)
+            if product is not None:
+                configured = product.delivery_channel.adapter
+        if strict and configured and requested and requested != configured:
+            raise AdapterRejected(
+                f"delivery_channel_mismatch:{requested}!={configured}"
+            )
+        channel = configured or requested if strict else (requested or configured)
+        if not channel:
+            raise AdapterRejected("delivery_channel_missing")
+        return channel
+
+    def _delivery_port(self, adapter_name: str):
+        channels = getattr(self.services, "delivery_channels", None)
+        if channels:
+            port = channels.get(adapter_name)
+            if port is None:
+                raise AdapterRejected(f"delivery_channel_unavailable:{adapter_name}")
+            return port
+        return self.services.delivery
+
+    def _delivery_order_status(
+        self,
+        *,
+        order_id: str,
+        product_id: str | None,
+        requested_channel: str | None,
+        strict: bool = False,
+    ):
+        adapter_name = self._delivery_adapter_name(
+            product_id, requested_channel, strict=strict
+        )
+        return self._delivery_port(adapter_name).order_status(order_id)
+
     def _release_versions(self, payload: dict[str, Any]) -> dict[str, str]:
         versions: dict[str, str] = {}
         try:
@@ -459,13 +503,19 @@ class DispatchMixin:
             }
         if action_type == "pilot_order":
             order_data = dict(payload.get("order") or {})
+            product_id = payload.get("product_id") or order_data.get("product_id")
+            channel_name = self._delivery_adapter_name(
+                product_id,
+                order_data.get("delivery_channel") or payload.get("delivery_channel"),
+            )
+            order_data["delivery_channel"] = channel_name
             created = order_data.get("created_at")
             if isinstance(created, str):
                 parsed = parse_iso(created)
                 order_data["created_at"] = parsed or self._now()
             order_data["approval_id"] = action.get("approval_id")
             request = OrderRequest(**order_data)
-            result = self.services.delivery.submit_order(request)
+            result = self._delivery_port(channel_name).submit_order(request)
             return {
                 "order_id": result.order_id,
                 "status": result.status,
@@ -473,6 +523,7 @@ class DispatchMixin:
                 "reviewer": result.reviewer,
                 "detail": result.detail,
                 "duplicate": result.duplicate,
+                "delivery_channel": channel_name,
             }
         if action_type == "owner_notice":
             notification = OwnerNotification(
@@ -526,7 +577,15 @@ class DispatchMixin:
             return "found", {"provider_ref": res.provider_ref, "slot": iso(res.slot), "status": res.status,
                              "confirmed_at": iso(res.confirmed_at)}
         if adapter == "delivery":
-            res = self.services.delivery.order_status(attempt["order_id"] or key)
+            action_payload = json.loads(action.get("payload") or "{}")
+            order = action_payload.get("order") or {}
+            res = self._delivery_order_status(
+                order_id=attempt["order_id"] or key,
+                product_id=action_payload.get("product_id") or order.get("product_id"),
+                requested_channel=order.get("delivery_channel")
+                or action_payload.get("delivery_channel"),
+                strict=False,
+            )
             if res is None:
                 return "absent", None
             return "found", {"order_id": res.order_id, "status": res.status, "accepted_at": iso(res.updated_at),
@@ -859,6 +918,9 @@ class DispatchMixin:
 
             elif action_type == "pilot_order":
                 order = payload.get("order") or {}
+                stored_order = dict(order)
+                if result_data.get("delivery_channel"):
+                    stored_order["delivery_channel"] = result_data["delivery_channel"]
                 order_id = result_data.get("order_id") or order.get("order_id")
                 existing_order = conn.execute("SELECT 1 FROM delivery_orders WHERE order_id=?", (order_id,)).fetchone()
                 if existing_order:
@@ -873,7 +935,7 @@ class DispatchMixin:
                         "status, request, response, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
                         (
                             order_id, order.get("product_id"), prospect_id, opp_id, receipt_id,
-                            result_data.get("status", "accepted"), json.dumps(order, sort_keys=True),
+                            result_data.get("status", "accepted"), json.dumps(stored_order, sort_keys=True),
                             json.dumps(result_data, sort_keys=True), now_iso, now_iso,
                         ),
                     )

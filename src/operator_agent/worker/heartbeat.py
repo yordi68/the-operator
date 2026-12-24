@@ -534,7 +534,18 @@ class HeartbeatMixin:
                 counts["deferred_jobs"] = counts.get("deferred_jobs", 0) + (len(claims) - index)
                 break
             try:
-                status_result = self.services.delivery.order_status(order_id)
+                request_payload = self._safe_json(order.get("request")) if order.get("request") else {}
+                requested_channel = (
+                    request_payload.get("delivery_channel")
+                    if isinstance(request_payload, dict)
+                    else None
+                )
+                status_result = self._delivery_order_status(
+                    order_id=order_id,
+                    product_id=order.get("product_id"),
+                    requested_channel=requested_channel,
+                    strict=False,
+                )
             except Exception as exc:  # noqa: BLE001 - outage leaves the slot retryable
                 with self.db.transaction() as conn:
                     conn.execute(
@@ -869,6 +880,14 @@ class HeartbeatMixin:
                 "model_calls": 0,
                 "stopped": True,
             }
+        sync_clock = getattr(self.services, "sync_clock", None)
+        if callable(sync_clock):
+            try:
+                sync_clock()
+            except Exception:
+                # Keep the last synchronised market time; local audit remains
+                # authoritative and the next tick retries the clock mapping.
+                pass
         expired_approvals = self.expire_approvals()
         recovery = self.recover_expired_leases()
         scheduled = self._scheduler_tick()

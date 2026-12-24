@@ -1,0 +1,123 @@
+name: operator-agent
+
+services:
+  operator-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${OPERATOR_IMAGE:-operator-agent:local}
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${OPERATOR_PORT:-8000}:8000"
+    environment:
+      # Persistent paths on the single /data volume: SQLite database,
+      # -wal/-shm sidecars, LangGraph checkpoint DB and artifacts.
+      OPERATOR_DB_PATH: /data/operator.sqlite
+      OPERATOR_ARTIFACT_DIR: /data/artifacts
+      # Self-hosted Langfuse (optional; leave unset for local-audit-only).
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-}
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-}
+      LANGFUSE_TRACING_ENABLED: ${LANGFUSE_TRACING_ENABLED:-}
+      # Sim Hours Operator sandbox (required only with simhours-* profiles).
+      SIMHOURS_BASE_URL: ${SIMHOURS_BASE_URL:-}
+      SIMHOURS_API_KEY: ${SIMHOURS_API_KEY:-}
+      # Forge Factory v1 delivery adapter (optional).
+      FORGE_BASE_URL: ${FORGE_BASE_URL:-}
+      FORGE_API_KEY: ${FORGE_API_KEY:-}
+      # Approved model provider credentials (opt-in; never commit values).
+      OPERATOR_MODEL_PROVIDER: ${OPERATOR_MODEL_PROVIDER:-}
+      OPERATOR_MODEL_BASE_URL: ${OPERATOR_MODEL_BASE_URL:-}
+      OPERATOR_MODEL_API_KEY: ${OPERATOR_MODEL_API_KEY:-}
+      OPERATOR_MODEL_NAME: ${OPERATOR_MODEL_NAME:-}
+      # Optional API/worker tokens and contract path overrides.
+      OPERATOR_SOURCE_TOKEN: ${OPERATOR_SOURCE_TOKEN:-}
+      OPERATOR_OWNER_TOKEN: ${OPERATOR_OWNER_TOKEN:-}
+      OPERATOR_STAKEHOLDER_TOKEN: ${OPERATOR_STAKEHOLDER_TOKEN:-}
+      SIMHOURS_PATHS_JSON: ${SIMHOURS_PATHS_JSON:-}
+      FORGE_PATHS_JSON: ${FORGE_PATHS_JSON:-}
+      OPERATOR_HTTP_TIMEOUT_SECONDS: ${OPERATOR_HTTP_TIMEOUT_SECONDS:-}
+    command:
+      - serve
+      - --profile
+      - ${OPERATOR_PROFILE:-local}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --database
+      - /data/operator.sqlite
+      - --artifact-dir
+      - /data/artifacts
+    volumes:
+      - operator-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import json, sys, urllib.request;
+          health = json.load(urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=3));
+          ready = json.load(urllib.request.urlopen("http://127.0.0.1:8000/ready", timeout=3));
+          sys.exit(0 if health.get("status") == "ok" and ready.get("status") == "ready" else 1)
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    stop_grace_period: 10s
+    security_opt:
+      - no-new-privileges:true
+
+  # Opt-in external contract smoke command: read-only probes against the
+  # configured Sim Hours/Forge sandbox using the service's CLI entrypoint.
+  # It only runs when explicitly selected and needs the SIMHOURS_*,
+  # OPERATOR_MODEL_* and optional FORGE_*/LANGFUSE_* environment values below:
+  #   docker compose --profile contract-smoke run --rm contract-smoke
+  # Normal `docker compose up` never starts this service.
+  contract-smoke:
+    profiles: ["contract-smoke"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${OPERATOR_IMAGE:-operator-agent:local}
+    init: true
+    restart: "no"
+    environment:
+      OPERATOR_DB_PATH: /data/operator.sqlite
+      OPERATOR_ARTIFACT_DIR: /data/artifacts
+      # Self-hosted Langfuse (optional; leave unset for local-audit-only).
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-}
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-}
+      LANGFUSE_TRACING_ENABLED: ${LANGFUSE_TRACING_ENABLED:-}
+      # Sim Hours Operator sandbox (required for the smoke command).
+      SIMHOURS_BASE_URL: ${SIMHOURS_BASE_URL:-}
+      SIMHOURS_API_KEY: ${SIMHOURS_API_KEY:-}
+      # Forge Factory v1 delivery adapter (optional).
+      FORGE_BASE_URL: ${FORGE_BASE_URL:-}
+      FORGE_API_KEY: ${FORGE_API_KEY:-}
+      # Approved model provider credentials (opt-in; never commit values).
+      OPERATOR_MODEL_PROVIDER: ${OPERATOR_MODEL_PROVIDER:-}
+      OPERATOR_MODEL_BASE_URL: ${OPERATOR_MODEL_BASE_URL:-}
+      OPERATOR_MODEL_API_KEY: ${OPERATOR_MODEL_API_KEY:-}
+      OPERATOR_MODEL_NAME: ${OPERATOR_MODEL_NAME:-}
+      SIMHOURS_PATHS_JSON: ${SIMHOURS_PATHS_JSON:-}
+      FORGE_PATHS_JSON: ${FORGE_PATHS_JSON:-}
+      OPERATOR_HTTP_TIMEOUT_SECONDS: ${OPERATOR_HTTP_TIMEOUT_SECONDS:-}
+    command:
+      - contract-smoke
+      - --profile
+      - ${OPERATOR_CONTRACT_PROFILE:-simhours-sandbox}
+      - --artifact-dir
+      - /data/artifacts
+    volumes:
+      - operator-data:/data
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  operator-data:

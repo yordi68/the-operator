@@ -35,7 +35,62 @@ Every model step runs through the normal service path:
 - Verified `forget_subject` commands tombstone scoped memory, scrub local audit/messages/work payloads/traces/exports and the LangGraph checkpoint database (`<database>.langgraph.sqlite` threads for affected work items), truncate WAL and compact storage, preserve opt-out suppression/contact consent shells, and best-effort delete managed Langfuse traces.
 - Deferred spend work can be requeued by the heartbeat after limits change; settlement uses recorded tokens/cost in the spend ledger.
 
-Langfuse configuration is optional for the offline local profile; unset credentials keep the local audit active without network telemetry.
+Langfuse configuration is optional for the offline local profile; unset credentials keep the local audit active without network telemetry. For a self-hosted instance set `LANGFUSE_BASE_URL` to your own Langfuse URL plus that project's public/secret keys; Langfuse Cloud is not required.
+
+## External adapters, docs and containers (Phase 4)
+
+External profiles (`simhours-sandbox`, `simhours-practice`, `simhours-graded`) wire the same service core through HTTP JSON contract adapters in `src/operator_agent/adapters/` and an approved-model HTTP adapter in `src/operator_agent/model/approved.py`:
+
+```bash
+export SIMHOURS_BASE_URL="https://sandbox.example"
+export SIMHOURS_API_KEY="..."
+export FORGE_BASE_URL="https://forge-sandbox.example"   # optional; defaults to SIMHOURS_* if omitted
+export FORGE_API_KEY="..."
+export OPERATOR_MODEL_BASE_URL="https://model.example/v1"
+export OPERATOR_MODEL_API_KEY="..."
+export OPERATOR_MODEL_NAME="approved-model-v1"
+# Optional ingress/owner/stakeholder tokens for the HTTP API and worker
+export OPERATOR_SOURCE_TOKEN="..."
+export OPERATOR_OWNER_TOKEN="..."
+export OPERATOR_STAKEHOLDER_TOKEN="..."
+# Optional contract-path overrides (live contract page is authoritative)
+export SIMHOURS_PATHS_JSON='{"mail_send":"/v1/mail/messages","clock":"/v1/clock"}'
+export FORGE_PATHS_JSON='{"submit_order":"/v1/factory/orders"}'
+export OPERATOR_HTTP_TIMEOUT_SECONDS="10"
+```
+
+- `POST`/`GET` transport failures are classified conservatively: pre-send connection failures are unavailable; lost responses after a mutating send are ambiguous and reconciled by lookup using the original operation/key or stable Factory `order_id`. Duplicate `order_id` submissions return the original order.
+- Pilot delivery is selected from the active product registry's `delivery_channel.adapter` (`forge_factory_v1` or `simhours_market_v1`). The proposal order's channel must match the active product configuration or dispatch fails closed; the Forge and market endpoints can be the same sandbox host or separate hosts.
+- Event, clock, mail, calendar, pipeline, owner-approval, stakeholder and market-delivery adapters are implemented over `httpx`; the live Sim Hours contract page/tool names still need credentialed verification before practice/graded runs.
+
+Read-only contract smoke (safe to run against an assigned sandbox; writes sanitized JSON evidence and exits nonzero on failure):
+
+```bash
+uv run operator-agent contract-smoke --profile simhours-sandbox --artifact-dir artifacts
+# evidence: artifacts/contract-smoke.json
+```
+
+`OFFER.md` and `RULES.md` are generated from the active versioned registry (never edited by hand):
+
+```bash
+uv run operator-agent generate-docs --database artifacts/operator.sqlite --output-dir .
+```
+
+Docker packaging keeps SQLite, its WAL/SHM sidecars, the LangGraph checkpoint database (`/data/operator.sqlite.langgraph.sqlite`) and artifacts on one persistent volume (`/data`):
+
+```bash
+docker compose up --build -d
+curl -s http://127.0.0.1:8000/health
+curl -s http://127.0.0.1:8000/ready
+# Optional read-only external contract smoke through the image entrypoint
+docker compose --profile contract-smoke run --rm contract-smoke
+# Local container smoke: build, run, one synthetic effect, restart on same volume
+scripts/container_smoke.sh
+# Server-side local readiness/effect smoke helper (also copied into the image)
+python3 scripts/contract_smoke.py --base-url http://127.0.0.1:8000
+```
+
+The container and local profiles default to the scripted model and synthetic adapters so all regressions work offline; credentialed self-hosted Langfuse, Sim Hours/Forge sandbox and approved-model runs remain opt-in.
 
 ## Smoke check
 

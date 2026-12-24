@@ -20,12 +20,15 @@ from pydantic import (
     field_validator,
 )
 
+from .adapters.external import build_external_services
 from .adapters.fakes import FakeServices
-from .config import Settings
+from .adapters.inventory import contract_inventory
+from .config import ConfigError, Settings
 from .contracts.common import InboundEventType
 from .contracts.events import InboundEvent, parse_owner_command
 from .core.auth import UnauthorizedError
 from .core.clock import DeterministicClock
+from .model.approved import ApprovedChatModel
 from .model.scripted import ScriptedModel
 from .persistence.async_db import CURRENT_SCHEMA_VERSION, AsyncDatabase
 from .persistence.db import Database
@@ -78,9 +81,30 @@ def create_app(
         )
     settings.ensure_dirs()
     if services is None:
-        services = FakeServices(clock or DeterministicClock())
+        if settings.offline:
+            services = FakeServices(clock or DeterministicClock())
+        else:
+            services = build_external_services(settings, clock=clock)
+    sync_clock = getattr(services, "sync_clock", None)
+    if callable(sync_clock):
+        try:
+            sync_clock()
+        except Exception as exc:
+            if not settings.offline:
+                raise ConfigError(f"market clock sync failed: {type(exc).__name__}") from exc
     if model is None:
-        model = ScriptedModel()
+        if not settings.offline and settings.model_provider == "approved":
+            if not settings.model_api_key:
+                raise ConfigError(
+                    "approved model provider requires OPERATOR_MODEL_API_KEY"
+                )
+            model = ApprovedChatModel(
+                base_url=settings.model_base_url,
+                api_key=settings.model_api_key,
+                model_name=settings.model_name,
+            )
+        else:
+            model = ScriptedModel(model_name=settings.model_name)
 
     db = Database(settings.db_path)
     db.migrate()
@@ -98,6 +122,13 @@ def create_app(
                 service.close()
             except Exception:
                 pass
+            for closeable in (services, model):
+                close_fn = getattr(closeable, "close", None)
+                if callable(close_fn):
+                    try:
+                        close_fn()
+                    except Exception:
+                        pass
             db.close()
             await async_db.close()
 
@@ -112,6 +143,15 @@ def create_app(
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok", "profile": settings.profile}
+
+    @app.get("/contract")
+    @app.get("/v1/contract")
+    async def contract() -> dict[str, Any]:
+        return {
+            "service": "operator-agent",
+            "profile": settings.profile,
+            "inventory": contract_inventory(settings.profile),
+        }
 
     @app.get("/ready")
     async def ready():

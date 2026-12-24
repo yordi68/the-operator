@@ -7,6 +7,7 @@ never fall back to live endpoints silently.
 """
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -110,7 +111,14 @@ class Settings:
             "offline": bool(spec["offline"]),
             "sandbox_only": bool(spec["sandbox_only"]),
             "auto_process": bool(spec["auto_process"]),
-            "model_provider": env.get("OPERATOR_MODEL_PROVIDER", spec["model_provider"]),
+            "model_provider": env.get("OPERATOR_MODEL_PROVIDER")
+            or spec["model_provider"],
+            "model_name": env.get("OPERATOR_MODEL_NAME")
+            or (
+                "scripted-operator-v1"
+                if spec["model_provider"] == "scripted"
+                else "approved-operator-model"
+            ),
         }
         if not spec["offline"]:
             base_url = env.get(spec["base_url_env"], "").strip()
@@ -149,6 +157,38 @@ class Settings:
                 pass
         kwargs["forge_base_url"] = env.get("FORGE_BASE_URL") or None
         kwargs["forge_api_key"] = env.get("FORGE_API_KEY") or None
+        extra: dict[str, Any] = {}
+        for env_name, extra_key in (
+            ("SIMHOURS_PATHS_JSON", "simhours_paths"),
+            ("FORGE_PATHS_JSON", "forge_paths"),
+        ):
+            raw_paths = env.get(env_name)
+            if not raw_paths:
+                continue
+            try:
+                parsed_paths = json.loads(raw_paths)
+            except ValueError as exc:
+                raise ConfigError(f"{env_name} must be a JSON object") from exc
+            if not isinstance(parsed_paths, dict):
+                raise ConfigError(f"{env_name} must be a JSON object")
+            extra[extra_key] = {
+                str(key): str(value) for key, value in parsed_paths.items()
+            }
+        if env.get("OPERATOR_HTTP_TIMEOUT_SECONDS"):
+            try:
+                extra["http_timeout_seconds"] = float(env["OPERATOR_HTTP_TIMEOUT_SECONDS"])
+            except ValueError:
+                pass
+        for env_name, field_name in (
+            ("OPERATOR_SOURCE_TOKEN", "source_token"),
+            ("OPERATOR_OWNER_TOKEN", "owner_token"),
+            ("OPERATOR_STAKEHOLDER_TOKEN", "stakeholder_token"),
+        ):
+            value = env.get(env_name)
+            if value:
+                kwargs[field_name] = value
+        if extra:
+            kwargs["extra"] = extra
         if not kwargs["sandbox_only"] and env.get("OPERATOR_ALLOW_LIVE") != "1":
             raise ConfigError("Live endpoints require OPERATOR_ALLOW_LIVE=1")
         return cls(**kwargs)
