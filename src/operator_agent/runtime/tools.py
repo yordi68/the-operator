@@ -32,28 +32,95 @@ SCRATCH_WORK_ROOT = "/work"
 
 
 def scratch_tool_schemas() -> list[dict[str, Any]]:
-    """Compact schemas for the virtual scratch tools included in role budgets."""
+    """Scratch tool schemas included in role token budgets.
+
+    The shapes mirror the bound Deep Agents virtual-filesystem tools so budget
+    accounting covers the real prompt tool schemas, not only tool names.
+    """
     return [
         {
-            "name": name,
-            "description": SCRATCH_TOOL_DESCRIPTIONS[name],
-            "tier": "act",
+            "name": "ls",
+            "description": SCRATCH_TOOL_DESCRIPTIONS["ls"],
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Absolute path to the virtual directory to list under /work/.",
+                    }
+                },
+                "required": ["path"],
+            },
             "virtual_scratch": True,
-        }
-        for name in SCRATCH_TOOL_NAMES
+        },
+        {
+            "name": "read_file",
+            "description": SCRATCH_TOOL_DESCRIPTIONS["read_file"],
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {
+                        "type": "string",
+                        "description": "Absolute path of the virtual scratch file under /work/.",
+                    },
+                    "offset": {"type": "integer", "description": "Zero-based line offset.", "default": 0},
+                    "limit": {"type": "integer", "description": "Maximum lines to read.", "default": 2000},
+                },
+                "required": ["file_path"],
+            },
+            "virtual_scratch": True,
+        },
+        {
+            "name": "write_file",
+            "description": SCRATCH_TOOL_DESCRIPTIONS["write_file"],
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {
+                        "type": "string",
+                        "description": "Absolute path of the virtual scratch file under /work/.",
+                    },
+                    "content": {"type": "string", "description": "Full text content to write."},
+                },
+                "required": ["file_path", "content"],
+            },
+            "virtual_scratch": True,
+        },
+        {
+            "name": "edit_file",
+            "description": SCRATCH_TOOL_DESCRIPTIONS["edit_file"],
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {
+                        "type": "string",
+                        "description": "Absolute path of the virtual scratch file under /work/.",
+                    },
+                    "old_string": {
+                        "type": "string",
+                        "description": "Exact text to replace in the virtual scratch file.",
+                    },
+                    "new_string": {
+                        "type": "string",
+                        "description": "Replacement text for the matched span.",
+                    },
+                    "replace_all": {
+                        "type": "boolean",
+                        "description": "Replace every occurrence instead of one.",
+                        "default": False,
+                    },
+                },
+                "required": ["file_path", "old_string", "new_string"],
+            },
+            "virtual_scratch": True,
+        },
     ]
 
 
 class ScopedToolArgs(BaseModel):
-    """Permissive tool argument schema with optional scope filters."""
+    """Minimal permissive tool argument schema (scope filters are validated in code)."""
 
     model_config = ConfigDict(extra="allow")
-
-    prospect_id: str | None = None
-    contact_id: str | None = None
-    section: str | None = None
-    query: str | None = None
-    path: str | None = None
 
 
 @dataclass
@@ -102,8 +169,8 @@ class ToolScope:
                 return False, "out_of_scope_tool"
             return True, None
         provided_prospect = args.get("prospect_id")
-        if provided_prospect not in (None, "") and self.prospect_id is not None:
-            if str(provided_prospect) != str(self.prospect_id):
+        if provided_prospect not in (None, ""):
+            if self.prospect_id is None or str(provided_prospect) != str(self.prospect_id):
                 return False, "cross_prospect_scope"
         provided_contact = args.get("contact_id")
         if provided_contact not in (None, ""):
@@ -152,8 +219,8 @@ class ToolScope:
     @staticmethod
     def _compact(value: Any) -> str:
         text = json.dumps(value, sort_keys=True, default=str)
-        if len(text) > 8000:
-            return text[:7990] + "..."
+        if len(text) > 2000:
+            return text[:1985] + "...(truncated)"
         return text
 
     def _read_payload(self, name: str) -> Any:
@@ -180,16 +247,58 @@ class ToolScope:
             }
         if lowered == "read_product_evidence":
             return {
-                "products": business.get("products"),
-                "owner_rules": (business.get("owner") or {}).get("rules"),
-                "owner": business.get("owner"),
+                "products": [
+                    {
+                        key: product.get(key)
+                        for key in (
+                            "product_id",
+                            "name",
+                            "delivers",
+                            "limits",
+                            "claims",
+                            "price_revision_id",
+                            "list_price_credits",
+                        )
+                    }
+                    for product in (business.get("products") or [])
+                ],
+                "owner_rules": [
+                    {"rule_id": r.get("rule_id"), "scope": r.get("scope"), "text": r.get("text")}
+                    for r in ((business.get("owner") or {}).get("rules") or [])
+                ],
             }
         if lowered == "read_offer_claims":
             return {
-                "products": business.get("products"),
-                "templates": business.get("templates"),
-                "owner": business.get("owner"),
-                "goal": business.get("goal"),
+                "products": [
+                    {
+                        key: product.get(key)
+                        for key in (
+                            "product_id",
+                            "name",
+                            "claims",
+                            "limits",
+                            "price_revision_id",
+                            "list_price_credits",
+                            "discount_policy",
+                        )
+                    }
+                    for product in (business.get("products") or [])
+                ],
+                "templates": {
+                    tid: {
+                        "version": tpl.get("version"),
+                        "status": tpl.get("status"),
+                        "kind": tpl.get("kind"),
+                    }
+                    for tid, tpl in (business.get("templates") or {}).items()
+                    if isinstance(tpl, dict)
+                },
+                "owner": {
+                    "owner_id": (business.get("owner") or {}).get("owner_id"),
+                    "version": (business.get("owner") or {}).get("version"),
+                    "rules": (business.get("owner") or {}).get("rules"),
+                    "discount_policy": (business.get("owner") or {}).get("discount_policy"),
+                },
             }
         if lowered == "read_prospect_thread":
             return {
@@ -311,6 +420,18 @@ class ToolAuditMiddleware(AgentMiddleware):
         args = tool_call.get("args") if isinstance(tool_call.get("args"), dict) else {}
         tool_call_id = str(tool_call.get("id") or f"call-{name}")
         if name in self.scope.registry_tool_names:
+            allowed, reason = self.scope.validate_registry_args(name, args)
+            if not allowed:
+                self.scope.record(
+                    {
+                        "tool_name": name,
+                        "allowed": False,
+                        "reason": reason,
+                        "args": args,
+                        "scope": self.scope.scope_label,
+                    }
+                )
+                return self._deny(name, tool_call_id, reason or "out_of_scope_tool")
             try:
                 return handler(request)
             except Exception as exc:  # noqa: BLE001 - record failed tool and return error
@@ -397,3 +518,26 @@ class ToolAuditMiddleware(AgentMiddleware):
 
     async def awrap_tool_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
         return self._handle(request, handler)
+
+    # ------------------------------------------------------------------ model visibility
+    @staticmethod
+    def _name_of(tool: Any) -> str | None:
+        if isinstance(tool, dict):
+            name = tool.get("name")
+            return str(name) if name else None
+        name = getattr(tool, "name", None)
+        return str(name) if name else None
+
+    def _filter_request(self, request: Any) -> Any:
+        allowed = self.scope.allowed_tool_names
+        tools = [tool for tool in (getattr(request, "tools", None) or []) if self._name_of(tool) in allowed]
+        override = getattr(request, "override", None)
+        if override is not None:
+            return override(tools=tools)
+        return request
+
+    def wrap_model_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
+        return handler(self._filter_request(request))
+
+    async def awrap_model_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
+        return await handler(self._filter_request(request))

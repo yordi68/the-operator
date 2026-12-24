@@ -113,6 +113,16 @@ class Proposal(ContractModel):
             raise ValueError("research findings require fit in fit/not_fit/needs_info")
         if self.kind == ProposalKind.PILOT_ORDER and not self.payload.get("order"):
             raise ValueError("pilot order proposals require payload.order")
+        expected_action_types = {
+            ProposalKind.MESSAGE: {ActionType.FIRST_CONTACT, ActionType.FOLLOW_UP, ActionType.REPLY},
+            ProposalKind.QUOTE: {ActionType.QUOTE},
+            ProposalKind.BOOKING: {ActionType.BOOK_CALL},
+            ProposalKind.STATUS_UPDATE: {ActionType.STATUS_UPDATE},
+            ProposalKind.PILOT_ORDER: {ActionType.PILOT_ORDER},
+        }
+        allowed_actions = expected_action_types.get(self.kind)
+        if allowed_actions is not None and self.action_type is not None and self.action_type not in allowed_actions:
+            raise ValueError(f"{self.kind.value} proposals require a matching action_type")
         return self
 
 

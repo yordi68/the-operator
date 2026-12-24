@@ -57,6 +57,28 @@ def _is_tool_call_payload(output: Any) -> list[dict[str, Any]] | None:
     return calls or None
 
 
+class PromptBudgetExceeded(RuntimeError):
+    """Raised when the actual rendered model prompt exceeds the role budget."""
+
+
+def _tool_schema_for(tool: Any) -> dict[str, Any]:
+    name = getattr(tool, "name", None)
+    description = getattr(tool, "description", "") or ""
+    params: Any = {}
+    schema = getattr(tool, "args_schema", None)
+    if schema is not None:
+        try:
+            if isinstance(schema, dict):
+                params = schema
+            elif hasattr(schema, "model_json_schema"):
+                params = schema.model_json_schema()
+            elif hasattr(schema, "schema"):
+                params = schema.schema()
+        except Exception:
+            params = {}
+    return {"name": str(name or ""), "description": str(description), "parameters": params}
+
+
 class ScriptedChatModel(BaseChatModel):
     """LangChain chat model backed by the deterministic scripted model."""
 
@@ -64,6 +86,8 @@ class ScriptedChatModel(BaseChatModel):
     scripted_model: Any = None
     base_task: Any = None
     data_sections: list[dict[str, Any]] = Field(default_factory=list)
+    task_header: str = ""
+    budget_tokens: int | None = None
     usage_records: list[dict[str, Any]] = Field(default_factory=list, exclude=True)
     observed_tools: list[list[str]] = Field(default_factory=list, exclude=True)
     call_count: int = 0
@@ -99,18 +123,49 @@ class ScriptedChatModel(BaseChatModel):
         system_text = "\n".join(
             _message_text(m) for m in messages if getattr(m, "type", "") == "system"
         ).strip()
+        actual_schemas = [_tool_schema_for(tool) for tool in bound_tools]
+        if not actual_schemas:
+            actual_schemas = list(base_task.tool_schemas or [])
+        extra_sections: list[dict[str, Any]] = []
+        if self.task_header:
+            extra_sections.append({"name": "runtime_task_header", "text": self.task_header})
+        history_parts: list[str] = []
+        skipped_first_human = False
+        for message in messages:
+            message_type = getattr(message, "type", "")
+            if message_type == "system":
+                continue
+            text = _message_text(message)
+            if not text and getattr(message, "tool_calls", None):
+                text = json.dumps(message.tool_calls, sort_keys=True, default=str)
+            if not text:
+                continue
+            if message_type == "human" and not skipped_first_human:
+                # The first human message is the scoped context, represented by
+                # data_sections + the current task_header (even after resume).
+                skipped_first_human = True
+                continue
+            history_parts.append(f"[{message_type}] {text}")
+        if history_parts:
+            extra_sections.append({"name": "runtime_graph_history", "text": "\n".join(history_parts)})
         task_payload = dict(base_task.task or {})
         task_payload["graph_message_count"] = len(messages)
         task_payload["bound_tool_names"] = tool_names
         task = base_task.model_copy(
             update={
                 "instructions": system_text or base_task.instructions,
-                "sections": list(self.data_sections),
+                "tool_schemas": actual_schemas,
+                "sections": list(self.data_sections) + extra_sections,
                 "task": task_payload,
             }
         )
         self.call_count += 1
         response: ModelResponse = self.scripted_model.invoke(task)
+        if self.budget_tokens is not None and response.usage.input_tokens > self.budget_tokens:
+            raise PromptBudgetExceeded(
+                f"prompt tokens {response.usage.input_tokens} exceed role budget {self.budget_tokens} "
+                f"for {base_task.agent_id}/{base_task.kind}"
+            )
         self.usage_records.append(
             {
                 "input_tokens": response.usage.input_tokens,

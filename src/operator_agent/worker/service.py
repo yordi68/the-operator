@@ -76,6 +76,35 @@ EXPLICIT_OPTOUT_RE = re.compile(
     re.I,
 )
 
+# Per-role proposal/action authority. Registry-defined specialists get kinds inferred
+# from their declared proposal tools; built-in roles keep explicit bounds.
+BUILTIN_PROPOSAL_KINDS: dict[str, set[str]] = {
+    "lead": {"owner_report"},
+    "research": {"research_finding", "owner_discovery_question"},
+    "prospect_engagement": {"message", "quote", "booking", "pilot_terms", "handoff"},
+    "pilot_delivery": {"pilot_order", "status_update", "handoff"},
+}
+BUILTIN_TASK_KINDS: dict[str, set[str]] = {
+    "research": {"research.assess", "research.discover_rule"},
+    "prospect_engagement": {"engagement.reply", "engagement.follow_up", "engagement.first_contact"},
+    "pilot_delivery": {"pilot.prepare_order", "pilot.status_update"},
+}
+TOOL_KIND_KEYWORDS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("research_finding", "finding"), "research_finding"),
+    (("stakeholder", "owner_question"), "owner_discovery_question"),
+    (("pilot_order", "order"), "pilot_order"),
+    (("status_update", "status"), "status_update"),
+    (("pilot_terms", "terms"), "pilot_terms"),
+    (("booking", "book_call"), "booking"),
+    (("quote",), "quote"),
+    (("message",), "message"),
+    (("handoff",), "handoff"),
+    (("report",), "owner_report"),
+)
+PROPOSAL_KINDS_WITH_CONTACT = {
+    "message", "quote", "booking", "status_update", "pilot_order",
+}
+
 
 class WorkItemInvalid(ValueError):
     def __init__(self, cause: str) -> None:
@@ -2175,6 +2204,18 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         if pending_delegation is not None:
             specialist_agent = pending_delegation["to_agent_id"]
             task_kind = pending_delegation["task_kind"]
+            _target, reject_reason = self._delegation_target(specialist_agent, task_kind)
+            if reject_reason is not None:
+                self._trace_now(
+                    TraceKind.DELEGATION,
+                    work_item_id=work["work_item_id"],
+                    prospect_id=work["prospect_id"],
+                    agent_id="lead",
+                    data={"event": "delegation_rejected", "reason": reject_reason,
+                          "to_agent_id": specialist_agent, "task_kind": task_kind,
+                          "phase": "pending_resume"},
+                )
+                raise WorkItemInvalid(f"invalid_pending_delegation:{reject_reason}")
         elif lead_required:
             delegation = self._run_lead_plan(run, work, work_payload, work_item_in_tx=None)
             if delegation is None:
@@ -2221,6 +2262,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         results = []
         for proposal in proposals:
             results.append(self.commit_proposal(run_id, proposal))
+        self._assert_run_lease(run)
         runtime_session = next(
             (
                 session
@@ -2272,6 +2314,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             task={"purpose": work["purpose"]},
             raw=raw,
             extra_tool_schemas=scratch_tool_schemas(),
+            reserve_tokens=352,
         )
         self._record_context_trace(run, work, "lead", "lead.plan", ctx)
         model_task = self._model_task(agent, "lead.plan", ctx, work, work_payload, run, variant=None)
@@ -2305,18 +2348,10 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             return None
         to_agent = raw_del.get("to_agent_id")
         task_kind = raw_del.get("task_kind")
-        try:
-            target = self.registry.agent(to_agent)
-        except (RegistryValidationError, TypeError):
+        _target, reject_reason = self._delegation_target(to_agent, task_kind)
+        if reject_reason is not None:
             self._trace_now(TraceKind.DELEGATION, work_item_id=work["work_item_id"], agent_id="lead",
-                            data={"event": "delegation_rejected", "reason": "unknown_agent",
-                                  "to_agent_id": to_agent, "framework": FRAMEWORK_NAME,
-                                  "framework_entrypoint": FRAMEWORK_ENTRYPOINT})
-            return None
-        valid_task_kind = isinstance(task_kind, str) and bool(task_kind.strip()) and len(task_kind) <= 120
-        if (not valid_task_kind or to_agent == "lead" or target.status != "active"):
-            self._trace_now(TraceKind.DELEGATION, work_item_id=work["work_item_id"], agent_id="lead",
-                            data={"event": "delegation_rejected", "reason": "task_not_allowed_for_agent",
+                            data={"event": "delegation_rejected", "reason": reject_reason,
                                   "to_agent_id": to_agent, "task_kind": task_kind,
                                   "framework": FRAMEWORK_NAME, "framework_entrypoint": FRAMEWORK_ENTRYPOINT})
             return None
@@ -2331,6 +2366,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             "input_refs": input_refs,
             "causal_work_item_id": work["work_item_id"],
         }
+        self._assert_run_lease(run)
         self._save_checkpoint(
             work["work_item_id"],
             {
@@ -2371,6 +2407,56 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             raise RuntimeError("simulated crash after lead checkpoint")
         return delegation
 
+    def _allowed_proposal_kinds(self, agent) -> set[str]:
+        if agent.agent_id in BUILTIN_PROPOSAL_KINDS:
+            return set(BUILTIN_PROPOSAL_KINDS[agent.agent_id])
+        mapped: set[str] = set()
+        for tool in agent.tools:
+            name = tool.name.lower()
+            if not any(token in name for token in ("propose", "emit", "record", "ask", "delegate")):
+                continue
+            if "delegat" in name or "task" in name:
+                continue
+            for keywords, kind in TOOL_KIND_KEYWORDS:
+                if any(keyword in name for keyword in keywords):
+                    mapped.add(kind)
+                    break
+        if mapped:
+            return mapped
+        # Unknown custom tools without a proposal contract may only emit internal findings.
+        return {"research_finding", "owner_discovery_question"}
+
+    def _delegation_target(self, to_agent: Any, task_kind: Any):
+        if not isinstance(to_agent, str) or not to_agent:
+            return None, "unknown_agent"
+        try:
+            target = self.registry.agent(to_agent)
+        except (RegistryValidationError, TypeError):
+            return None, "unknown_agent"
+        valid_task_kind = isinstance(task_kind, str) and bool(task_kind.strip()) and len(task_kind) <= 120
+        if (
+            not valid_task_kind
+            or to_agent == "lead"
+            or target.status != "active"
+        ):
+            return None, "task_not_allowed_for_agent"
+        if to_agent in BUILTIN_TASK_KINDS and task_kind not in BUILTIN_TASK_KINDS[to_agent]:
+            return None, "task_not_allowed_for_agent"
+        return target, None
+
+    def _assert_run_lease(self, run: dict[str, Any]) -> None:
+        lease = self.db.fetch_one("SELECT * FROM leases WHERE lease_id=?", (run["lease_id"],))
+        now = self._now()
+        if (
+            lease is None
+            or lease["status"] != "active"
+            or parse_iso(lease["expires_at"]) <= now
+        ):
+            raise FencedRun("stale_lease")
+        run_row = self.db.fetch_one("SELECT status FROM runs WHERE run_id=?", (run["run_id"],))
+        if run_row is not None and run_row["status"] != "running":
+            raise FencedRun("stale_lease")
+
     # ------------------------------------------------------------------ model invocation
     def _contact_id_for_work(self, work: dict[str, Any], work_payload: dict[str, Any]) -> str | None:
         contact_id = work_payload.get("contact_id") or (work_payload.get("latest_event") or {}).get("contact_id")
@@ -2399,6 +2485,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         top_level: bool,
     ) -> RuntimeResult:
         reservation_id = self._reserve_spend(agent, ctx, work, run)
+        self._assert_run_lease(run)
         ctrl = self._control()
         if ctrl["stopped"]:
             self.spend.release(reservation_id, "stopped_before_model_call")
@@ -2447,6 +2534,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         self._record_agent_run_trace(run, work, agent.agent_id, task_kind, variant, result)
         for usage_row in result.model_calls:
             self._trace_model_call(run, work, agent.agent_id, task_kind, result, usage_row=usage_row)
+        self._assert_run_lease(run)
         ctrl_after = self._control()
         if ctrl_after["stopped"] or int(ctrl_after["control_version"]) != int(run["control_version"]):
             raise FencedRun("control_version_changed")
@@ -2677,6 +2765,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 task={"purpose": work["purpose"]},
                 raw=raw,
                 extra_tool_schemas=scratch_tool_schemas(),
+                reserve_tokens=352,
             )
         except ContextBudgetExceeded as exc:
             self._trace_now(TraceKind.ERROR, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
@@ -2742,6 +2831,20 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             )
             return []
         kind_raw = kind_values[0]
+        if kind_raw not in self._allowed_proposal_kinds(agent):
+            self._trace_now(
+                TraceKind.PROPOSAL,
+                work_item_id=work["work_item_id"],
+                prospect_id=work["prospect_id"],
+                agent_id=agent_id,
+                data={
+                    "event": "invalid_model_output",
+                    "reason": "proposal_kind_not_allowed_for_role",
+                    "kind": str(kind_raw)[:60],
+                    "external_effect": False,
+                },
+            )
+            return []
         candidate: dict[str, Any] = {
             "proposal_id": self._id("prop"),
             "kind": kind_raw,
@@ -2766,6 +2869,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             "lease_id",
             "inbound_event_id",
             "reply_purpose",
+            "claimed_origin",
         )
         for field_name in runtime_identity_fields:
             if field_name not in data:
@@ -2800,6 +2904,22 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                             agent_id=agent_id, data={"event": "invalid_model_output", "reason": "schema_validation",
                                                      "errors": errors, "external_effect": False})
             return []
+        if proposal.recipient_id and proposal.kind.value in PROPOSAL_KINDS_WITH_CONTACT:
+            scoped_contact = self._contact_id_for_work(work, work_payload)
+            if not scoped_contact or proposal.recipient_id != scoped_contact:
+                self._trace_now(
+                    TraceKind.PROPOSAL,
+                    work_item_id=work["work_item_id"],
+                    prospect_id=work["prospect_id"],
+                    agent_id=agent_id,
+                    data={
+                        "event": "invalid_model_output",
+                        "reason": "recipient_out_of_scope",
+                        "recipient_id": str(proposal.recipient_id)[:80],
+                        "external_effect": False,
+                    },
+                )
+                return []
         return [proposal]
 
     # ------------------------------------------------------------------ raw context gathering
@@ -3654,8 +3774,14 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
 
         if kind in (ProposalKind.MESSAGE, ProposalKind.QUOTE, ProposalKind.STATUS_UPDATE, ProposalKind.BOOKING):
             contact_id = proposal.recipient_id
+            scoped_contact = self._contact_id_for_work(work, work_payload)
             contact_row = self._contact(conn, contact_id)
-            if contact_row is None or contact_row["prospect_id"] != prospect_id:
+            if (
+                not scoped_contact
+                or contact_id != scoped_contact
+                or contact_row is None
+                or contact_row["prospect_id"] != prospect_id
+            ):
                 return {"status": "rejected", "reason": "recipient_out_of_scope"}
             if kind == ProposalKind.BOOKING:
                 action_type = "book_call"
@@ -3853,6 +3979,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             except RegistryValidationError:
                 return {"status": "rejected", "reason": "unknown_product"}
             contact_id = order.get("contact_id") or proposal.recipient_id
+            scoped_contact = self._contact_id_for_work(work, work_payload)
             contact_row = self._contact(conn, contact_id)
             pilot = self._latest_pilot(conn, prospect_id)
             order_valid = bool(
@@ -3860,6 +3987,8 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 and order.get("scope")
                 and order.get("acceptance_reviewer")
                 and order.get("fixture_ref")
+                and scoped_contact
+                and contact_id == scoped_contact
                 and contact_row is not None
                 and contact_row["prospect_id"] == prospect_id
                 and pilot is not None
