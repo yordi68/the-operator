@@ -52,6 +52,7 @@ from ..contracts.events import (
 from ..contracts.model import ModelTask
 from ..contracts.registry import InstructionTemplate, OwnerEntry, SpendLimits
 from ..core.auth import FakeAuthProvider, Principal, UnauthorizedError
+from ..core.injection import detect_injection
 from ..core.memory_ops import active_facts, forget_in_transaction, new_id as mem_new_id, remember, scrub_files
 from ..core.policy import GateInput, ReleaseInput, evaluate_gate, recheck_release
 from ..core.render import ClaimBlocked, payload_hash, render_message, validate_free_text_claims
@@ -281,6 +282,67 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
 
     def _wall_iso_after(self, seconds: float) -> str:
         return iso(datetime.fromtimestamp(self._wall_now() + float(seconds), tz=timezone.utc))
+
+    # ------------------------------------------------------------------ injection / follow-up limits
+    def _work_injection_patterns(self, work_payload: dict[str, Any] | None) -> list[str]:
+        if not isinstance(work_payload, dict):
+            return []
+        stored = work_payload.get("injection_patterns")
+        if isinstance(stored, list) and stored:
+            return [str(item) for item in stored if item]
+        latest = work_payload.get("latest_event")
+        text = latest.get("text") if isinstance(latest, dict) else None
+        return detect_injection(str(text or ""))
+
+    def _follow_up_receipt_times(
+        self, conn, contact_id: str | None, now: datetime
+    ) -> list[datetime]:
+        """Receipt-backed follow-up times for one contact across opportunities."""
+        if not contact_id:
+            return []
+        rows = conn.execute(
+            "SELECT r.received_at FROM receipts r "
+            "JOIN outbox_actions o ON o.action_id = r.action_id "
+            "WHERE o.action_type='follow_up' AND COALESCE(o.contact_id, o.recipient)=? "
+            "ORDER BY r.received_at, r.rowid",
+            (contact_id,),
+        ).fetchall()
+        times: list[datetime] = []
+        for row in rows:
+            try:
+                parsed = parse_iso(row["received_at"])
+            except Exception:  # noqa: BLE001 - unreadable receipt time is not counted
+                parsed = None
+            if parsed is not None and parsed <= now:
+                times.append(parsed)
+        times.sort()
+        return times
+
+    def _follow_ups_in_window(
+        self, conn, contact_id: str | None, now: datetime
+    ) -> int:
+        cutoff = now - timedelta(days=7)
+        return sum(
+            1 for sent_at in self._follow_up_receipt_times(conn, contact_id, now)
+            if sent_at > cutoff
+        )
+
+    def _follow_up_window_opens_at(
+        self, conn, contact_id: str | None, now: datetime
+    ) -> datetime | None:
+        """Earliest time the rolling weekly limit allows another follow-up."""
+        limit = int(getattr(self.settings, "max_follow_ups_per_week", 2))
+        if limit <= 0 or not contact_id:
+            return None
+        cutoff = now - timedelta(days=7)
+        window = [
+            sent_at
+            for sent_at in self._follow_up_receipt_times(conn, contact_id, now)
+            if sent_at > cutoff
+        ]
+        if len(window) < limit:
+            return None
+        return window[len(window) - limit] + timedelta(days=7)
 
     def _model_event_log(self) -> list[dict[str, Any]] | None:
         current = self.model
@@ -906,6 +968,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             else:
                 opp_row = self._opportunity_row(conn, prospect_id)
             event_type = event.type.value if hasattr(event.type, "value") else str(event.type)
+            injection_patterns = detect_injection(event.text or "")
             explicit_opt_out = event.type == InboundEventType.OPT_OUT or (
                 event.type == InboundEventType.REPLY and bool(EXPLICIT_OPTOUT_RE.search(event.text or ""))
             )
@@ -931,6 +994,21 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                     None,
                 ),
             )
+            if injection_patterns:
+                # Record which named detector patterns fired, never the prospect text.
+                self._trace(
+                    conn,
+                    TraceKind.INGRESS,
+                    prospect_id=prospect_id,
+                    data={
+                        "event": "injection_suspected",
+                        "event_id": event.event_id,
+                        "type": event_type,
+                        "patterns": injection_patterns,
+                        "pattern_names": injection_patterns,
+                        "model_calls": 0,
+                    },
+                )
 
             if explicit_opt_out:
                 suppression_id = self._id("sup")
@@ -1301,6 +1379,8 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                     },
                     "reply_purpose": event.metadata.get("reply_purpose") or event.metadata.get("intent") or "reply",
                 }
+                if injection_patterns:
+                    payload["injection_patterns"] = injection_patterns
                 cause = f"reply:{event.event_id}" if purpose == "reply" else f"new_prospect:{event.event_id}"
                 work_item_id, _ = self._enqueue_work(
                     conn,
@@ -3003,6 +3083,20 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         purpose = work["purpose"]
         run_id = run["run_id"]
         now_iso = self._now_iso()
+        injection_patterns = self._work_injection_patterns(work_payload)
+        if injection_patterns and not isinstance(work_payload.get("injection_patterns"), list):
+            self._trace_now(
+                TraceKind.INGRESS,
+                work_item_id=work["work_item_id"],
+                prospect_id=work.get("prospect_id"),
+                data={
+                    "event": "injection_suspected",
+                    "work_item_id": work["work_item_id"],
+                    "patterns": injection_patterns,
+                    "pattern_names": injection_patterns,
+                    "model_calls": 0,
+                },
+            )
 
         # Checkpoint continuation: a delegated specialist task already recorded survives restart.
         latest_cp = self._latest_checkpoint(work["work_item_id"])
@@ -3086,6 +3180,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             variant=variant,
             nested=bool(lead_required or pending_delegation is not None),
             delegation=delegation,
+            injection_patterns=injection_patterns,
         )
         check_control()
         results = []
@@ -3650,6 +3745,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         variant: str | None,
         nested: bool = False,
         delegation: dict[str, Any] | None = None,
+        injection_patterns: list[str] | None = None,
     ) -> list[Proposal]:
         agent = self.registry.agent(agent_id)
         raw = self._gather_raw(work, work_payload, agent_id=agent_id, task_kind=task_kind)
@@ -3817,6 +3913,10 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                     },
                 )
                 return []
+        if injection_patterns and "injected_instruction_ignored" not in proposal.flags:
+            proposal = proposal.model_copy(
+                update={"flags": [*proposal.flags, "injected_instruction_ignored"]}
+            )
         return [proposal]
 
     # ------------------------------------------------------------------ raw context gathering
@@ -4402,6 +4502,10 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 "reply_purpose": proposal.reply_purpose or self._derive_reply_purpose(work, work_payload),
             }
         )
+        if self._work_injection_patterns(work_payload) and "injected_instruction_ignored" not in proposal.flags:
+            proposal = proposal.model_copy(
+                update={"flags": [*proposal.flags, "injected_instruction_ignored"]}
+            )
 
         # ---- fencing checks: lease/version and control version
         reject_status = None
@@ -4609,20 +4713,26 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                                             (prospect_id,)).fetchall()
                     contact_id = contacts[0]["contact_id"] if contacts else None
                 if contact_id:
+                    first_contact_payload = {
+                        "prospect_id": prospect_id,
+                        "opportunity_id": opp_id,
+                        "contact_id": contact_id,
+                        "product_id": product_id,
+                        "discovery_questions": payload.get("discovery_questions") or [],
+                        "flow_trace_id": self._resolve_flow_trace_id(conn, work_item_id=work["work_item_id"]),
+                    }
+                    injection_patterns = self._work_injection_patterns(work_payload)
+                    if not injection_patterns and "injected_instruction_ignored" in proposal.flags:
+                        injection_patterns = ["injected_instruction_ignored"]
+                    if injection_patterns:
+                        first_contact_payload["injection_patterns"] = injection_patterns
                     self._enqueue_work(
                         conn,
                         purpose="first_contact",
                         cause_key=f"first_contact:{opp_id}",
                         prospect_id=prospect_id,
                         opportunity_id=opp_id,
-                        payload={
-                            "prospect_id": prospect_id,
-                            "opportunity_id": opp_id,
-                            "contact_id": contact_id,
-                            "product_id": product_id,
-                            "discovery_questions": payload.get("discovery_questions") or [],
-                            "flow_trace_id": self._resolve_flow_trace_id(conn, work_item_id=work["work_item_id"]),
-                        },
+                        payload=first_contact_payload,
                     )
             else:
                 handoff_reason = proposal.handoff_reason or ("not_fit" if fit == "not_fit" else "research_needs_info")
@@ -4824,20 +4934,26 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 fields={"pilot_id": pilot_id, "signed_terms": payload,
                         "pilot_terms_proposal_id": proposal.proposal_id},
             )
+            pilot_signed_payload = {
+                "pilot_id": pilot_id,
+                "prospect_id": prospect_id,
+                "opportunity_id": opp["opportunity_id"],
+                "contact_id": signed_by,
+                "product_id": product_id,
+                "flow_trace_id": self._resolve_flow_trace_id(conn, work_item_id=work["work_item_id"]),
+            }
+            injection_patterns = self._work_injection_patterns(work_payload)
+            if not injection_patterns and "injected_instruction_ignored" in proposal.flags:
+                injection_patterns = ["injected_instruction_ignored"]
+            if injection_patterns:
+                pilot_signed_payload["injection_patterns"] = injection_patterns
             self._enqueue_work(
                 conn,
                 purpose="pilot_signed",
                 cause_key=f"pilot_signed:{pilot_id}",
                 prospect_id=prospect_id,
                 opportunity_id=opp["opportunity_id"],
-                payload={
-                    "pilot_id": pilot_id,
-                    "prospect_id": prospect_id,
-                    "opportunity_id": opp["opportunity_id"],
-                    "contact_id": signed_by,
-                    "product_id": product_id,
-                    "flow_trace_id": self._resolve_flow_trace_id(conn, work_item_id=work["work_item_id"]),
-                },
+                payload=pilot_signed_payload,
             )
         return {"status": "committed", "kind": "pilot_terms", "pilot_id": pilot_id}
 
@@ -4921,6 +5037,10 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         claimed_origin = proposal.claimed_origin or work_payload.get("claimed_origin") or "agent"
         verified_origin = self._verified_origin(work, work_payload, proposal)
         owner = self.registry.owner()
+        injected_message = (
+            "injected_instruction_ignored" in proposal.flags
+            or bool(self._work_injection_patterns(work_payload))
+        )
 
         if kind in (ProposalKind.MESSAGE, ProposalKind.QUOTE, ProposalKind.STATUS_UPDATE, ProposalKind.BOOKING):
             contact_id = proposal.recipient_id
@@ -4984,6 +5104,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 on_hold=on_hold,
                 verified_origin_channel=verified_origin["channel"],
                 claimed_origin=claimed_origin,
+                injected_message=injected_message,
             )
             gate_outcome = evaluate_gate(gate_input)
             operation_id, outbox_key = self._derive_operation_keys(proposal, work, work_payload, product_id=product_id)
@@ -5179,6 +5300,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                     signed_terms_valid=order_valid,
                     verified_origin_channel=verified_origin["channel"],
                     claimed_origin=claimed_origin,
+                    injected_message=injected_message,
                 )
             )
             operation_id, outbox_key = self._derive_operation_keys(proposal, work, work_payload, product_id=product_id)

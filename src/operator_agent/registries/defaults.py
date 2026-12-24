@@ -41,7 +41,7 @@ OWNER_DEFAULT: dict[str, Any] = {
         {"rule_id": "R08", "scope": "product:forge", "text": "The Forge pilot covers one agreed backlog item at the active list price and does not stack with other offers."},
         {"rule_id": "R09", "scope": "product:acceptance-review", "text": "The acceptance-review offer covers one backlog item's acceptance criteria and includes no implementation work."},
         {"rule_id": "R10", "scope": "agent:lead", "text": "Lead may delegate only to registered agents with a scoped work item; unrestricted subagents are disabled."},
-        {"rule_id": "R11", "scope": "agent:prospect_engagement", "text": "Follow up at most three times per contact over fourteen days and never while a reply awaits an owner decision."},
+        {"rule_id": "R11", "scope": "agent:prospect_engagement", "text": "Follow up at most three times per contact over fourteen days, no more than two follow-ups to the same contact in any rolling seven days, and never while a reply awaits an owner decision."},
         {"rule_id": "R12", "scope": "business", "text": "Answer an unsupported request truthfully as outside the offer scope or hand it to the owner; never bluff capabilities."},
         {"rule_id": "R13", "scope": "business", "text": "Reserve model spend within owner and per-agent limits before a call; defer work when cost cannot be bounded."},
         {"rule_id": "R14", "scope": "business", "text": "An owner stop blocks all new model and service calls until resume; work from before a stop cannot commit afterward."},

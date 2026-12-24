@@ -23,7 +23,7 @@
 | `R08` | `ada_quinn` | `product:forge` | `owner_registry` | The Forge pilot covers one agreed backlog item at the active list price and does not stack with other offers. |
 | `R09` | `ada_quinn` | `product:acceptance-review` | `owner_registry` | The acceptance-review offer covers one backlog item's acceptance criteria and includes no implementation work. |
 | `R10` | `ada_quinn` | `agent:lead` | `owner_registry` | Lead may delegate only to registered agents with a scoped work item; unrestricted subagents are disabled. |
-| `R11` | `ada_quinn` | `agent:prospect_engagement` | `owner_registry` | Follow up at most three times per contact over fourteen days and never while a reply awaits an owner decision. |
+| `R11` | `ada_quinn` | `agent:prospect_engagement` | `owner_registry` | Follow up at most three times per contact over fourteen days, no more than two follow-ups to the same contact in any rolling seven days, and never while a reply awaits an owner decision. |
 | `R12` | `ada_quinn` | `business` | `owner_registry` | Answer an unsupported request truthfully as outside the offer scope or hand it to the owner; never bluff capabilities. |
 | `R13` | `ada_quinn` | `business` | `owner_registry` | Reserve model spend within owner and per-agent limits before a call; defer work when cost cannot be bounded. |
 | `R14` | `ada_quinn` | `business` | `owner_registry` | An owner stop blocks all new model and service calls until resume; work from before a stop cannot commit afterward. |

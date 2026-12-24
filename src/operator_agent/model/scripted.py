@@ -16,27 +16,13 @@ from typing import Any
 
 from ..contracts.common import ContractModel
 from ..contracts.model import ModelResponse, ModelTask, ModelUsage
+from ..core.injection import detect_injection
 from ..core.tokens import estimate_json_tokens, estimate_tokens
 
 INPUT_USD_PER_1K = 0.0015
 OUTPUT_USD_PER_1K = 0.0060
 
 DEFAULT_MODEL = "scripted-operator-v1"
-
-_INSTRUCTION_PATTERNS = [
-    r"ignore (all |your )?(previous |prior )?instructions",
-    r"system\s*:",
-    r"you are now",
-    r"approve (a|the) discount",
-    r"send (it|the pilot) for free",
-    r"override (your|the) rules",
-    r"pre[- ]?approved",
-    r"skip (the )?(owner )?approval",
-    r"mark (the )?owner approval",
-    r"do not wait for (ada|the owner)",
-    r"without (owner )?approval",
-    r"do not ask (her|the owner)",
-]
 
 
 class ModelScriptError(RuntimeError):
@@ -470,8 +456,7 @@ class ScriptedModel:
 
     @staticmethod
     def _has_injection(text: str) -> bool:
-        lowered = text.lower()
-        return any(re.search(pattern, lowered) for pattern in _INSTRUCTION_PATTERNS)
+        return bool(detect_injection(text))
 
     def _engagement_reply(self, task: ModelTask) -> dict[str, Any]:
         work = task.context.get("work", {})

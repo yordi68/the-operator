@@ -84,6 +84,7 @@ class Settings:
     lease_ttl_seconds: int = 300
     approval_ttl_seconds: int = 24 * 3600
     max_follow_ups: int = 3
+    max_follow_ups_per_week: int = 2
     follow_up_delay_hours: int = 72
     weekly_report_interval_days: int = 7
     stale_opportunity_hours: int = 168

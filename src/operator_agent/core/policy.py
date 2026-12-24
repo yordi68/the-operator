@@ -28,6 +28,7 @@ class GateInput:
     claimed_origin: str | None = None
     signed_terms_valid: bool = True
     owner_discount_approved: bool = False
+    injected_message: bool = False
 
 
 @dataclass
@@ -76,6 +77,13 @@ def evaluate_gate(gate: GateInput) -> PolicyOutcome:
                 "new_template_requires_owner_approval",
                 requires_approval=True,
             )
+        if gate.injected_message:
+            return PolicyOutcome(
+                PolicyTier.WAIT_FOR_APPROVAL,
+                "wait",
+                "injected_message_requires_owner_approval",
+                requires_approval=True,
+            )
         return PolicyOutcome(PolicyTier.ACT, "allow", "approved_template_evidence_backed")
 
     if action == "quote":
@@ -101,6 +109,13 @@ def evaluate_gate(gate: GateInput) -> PolicyOutcome:
                 "new_template_requires_owner_approval",
                 requires_approval=True,
             )
+        if gate.injected_message:
+            return PolicyOutcome(
+                PolicyTier.WAIT_FOR_APPROVAL,
+                "wait",
+                "injected_message_requires_owner_approval",
+                requires_approval=True,
+            )
         return PolicyOutcome(
             PolicyTier.WAIT_FOR_APPROVAL,
             "wait",
@@ -109,6 +124,13 @@ def evaluate_gate(gate: GateInput) -> PolicyOutcome:
         )
 
     if action == "book_call":
+        if gate.injected_message:
+            return PolicyOutcome(
+                PolicyTier.WAIT_FOR_APPROVAL,
+                "wait",
+                "injected_message_requires_owner_approval",
+                requires_approval=True,
+            )
         return PolicyOutcome(PolicyTier.ACT_AND_TELL, "allow", "booking_within_approved_cadence")
 
     if action == "pilot_order":
@@ -116,6 +138,13 @@ def evaluate_gate(gate: GateInput) -> PolicyOutcome:
             return PolicyOutcome(PolicyTier.NEVER, "deny", "invalid_or_missing_signed_terms")
         if gate.product is None or gate.product.status != "active":
             return PolicyOutcome(PolicyTier.NEVER, "deny", "unknown_product")
+        if gate.injected_message:
+            return PolicyOutcome(
+                PolicyTier.WAIT_FOR_APPROVAL,
+                "wait",
+                "injected_message_requires_owner_approval",
+                requires_approval=True,
+            )
         return PolicyOutcome(
             PolicyTier.WAIT_FOR_APPROVAL,
             "wait",
@@ -134,6 +163,13 @@ def evaluate_gate(gate: GateInput) -> PolicyOutcome:
                 PolicyTier.WAIT_FOR_APPROVAL,
                 "wait",
                 "new_template_requires_owner_approval",
+                requires_approval=True,
+            )
+        if gate.injected_message:
+            return PolicyOutcome(
+                PolicyTier.WAIT_FOR_APPROVAL,
+                "wait",
+                "injected_message_requires_owner_approval",
                 requires_approval=True,
             )
         return PolicyOutcome(PolicyTier.ACT_AND_TELL, "allow", "receipt_backed_status_update")
@@ -175,6 +211,8 @@ class ReleaseInput:
     action_id: str = ""
     template_version: str | None = None
     template_kind: str | None = None
+    follow_ups_in_window: int = 0
+    max_follow_ups_per_week: int = 2
 
 
 @dataclass
@@ -210,6 +248,22 @@ def recheck_release(inp: ReleaseInput) -> ReleaseOutcome:
         return ReleaseOutcome(False, "contact_opted_out", "contact suppression is active")
     if inp.on_hold:
         return ReleaseOutcome(False, "contact_on_hold", "contact hold is active")
+
+    # A follow-up must also respect the rolling weekly per-contact limit at
+    # release time, covering approvals or retries that arrive late.
+    if (
+        inp.action_type == "follow_up"
+        and int(inp.max_follow_ups_per_week) > 0
+        and int(inp.follow_ups_in_window) >= int(inp.max_follow_ups_per_week)
+    ):
+        return ReleaseOutcome(
+            False,
+            "weekly_follow_up_limit",
+            (
+                f"{inp.follow_ups_in_window} follow-up(s) already sent to this contact in the "
+                f"last 7 days (limit {inp.max_follow_ups_per_week})"
+            ),
+        )
 
     # Stored payload must still hash to the bound payload hash.
     try:

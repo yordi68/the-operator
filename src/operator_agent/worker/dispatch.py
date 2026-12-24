@@ -128,6 +128,14 @@ class DispatchMixin:
         suppressed = self._is_suppressed(conn, action["contact_id"])
         on_hold = self._on_hold(conn, action["contact_id"])
         stopped = bool(self._control(conn)["stopped"])
+        follow_ups_in_window = 0
+        max_follow_ups_per_week = int(
+            getattr(self.settings, "max_follow_ups_per_week", 2)
+        )
+        if action["action_type"] == "follow_up":
+            follow_ups_in_window = self._follow_ups_in_window(
+                conn, action["contact_id"] or action["recipient"], now
+            )
         inp = ReleaseInput(
             action_type=action["action_type"],
             status=action["status"],
@@ -152,6 +160,8 @@ class DispatchMixin:
             verified_origin=verified_origin,
             now=now,
             action_id=action["action_id"],
+            follow_ups_in_window=follow_ups_in_window,
+            max_follow_ups_per_week=max_follow_ups_per_week,
         )
         outcome = recheck_release(inp)
         if outcome.allowed:

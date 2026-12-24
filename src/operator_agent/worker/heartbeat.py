@@ -304,6 +304,27 @@ class HeartbeatMixin:
                 or self._on_hold(conn, contact_id)
             ):
                 continue
+            window_opens = self._follow_up_window_opens_at(conn, contact_id, now)
+            if window_opens is not None:
+                next_due = iso(window_opens)
+                conn.execute(
+                    "UPDATE opportunities SET next_follow_up_at=?, updated_at=? WHERE opportunity_id=?",
+                    (next_due, now_iso, opp["opportunity_id"]),
+                )
+                self._trace(
+                    conn,
+                    TraceKind.HEARTBEAT,
+                    prospect_id=opp["prospect_id"],
+                    data={
+                        "event": "follow_up_deferred_weekly_limit",
+                        "opportunity_id": opp["opportunity_id"],
+                        "contact_id": contact_id,
+                        "next_follow_up_at": next_due,
+                        "max_follow_ups_per_week": int(self.settings.max_follow_ups_per_week),
+                        "model_calls": 0,
+                    },
+                )
+                continue
             due_slot = opp["next_follow_up_at"]
             job_key = f"follow_up:{opp['opportunity_id']}:{due_slot}"
             if self._opportunity_has_follow_up_work(conn, opp["opportunity_id"]):
@@ -385,6 +406,27 @@ class HeartbeatMixin:
             ):
                 continue
             if self._opportunity_has_follow_up_work(conn, opp["opportunity_id"]):
+                continue
+            window_opens = self._follow_up_window_opens_at(conn, contact_id, now)
+            if window_opens is not None:
+                next_due = iso(window_opens)
+                conn.execute(
+                    "UPDATE opportunities SET next_follow_up_at=?, updated_at=? WHERE opportunity_id=?",
+                    (next_due, now_iso, opp["opportunity_id"]),
+                )
+                self._trace(
+                    conn,
+                    TraceKind.HEARTBEAT,
+                    prospect_id=opp["prospect_id"],
+                    data={
+                        "event": "stale_follow_up_deferred_weekly_limit",
+                        "opportunity_id": opp["opportunity_id"],
+                        "contact_id": contact_id,
+                        "next_follow_up_at": next_due,
+                        "max_follow_ups_per_week": int(self.settings.max_follow_ups_per_week),
+                        "model_calls": 0,
+                    },
+                )
                 continue
             try:
                 updated = parse_iso(opp["updated_at"])
