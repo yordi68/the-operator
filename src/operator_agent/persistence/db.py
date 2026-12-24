@@ -565,9 +565,59 @@ CREATE TABLE IF NOT EXISTS stakeholder_answers (
 );
 """
 
+MIGRATION_003 = """
+CREATE TABLE IF NOT EXISTS simhours_sessions (
+    run_id TEXT PRIMARY KEY,
+    client_name TEXT NOT NULL,
+    brief TEXT NOT NULL,
+    goal TEXT NOT NULL,
+    world_url TEXT NOT NULL,
+    world_token TEXT NOT NULL,
+    world_expires_at TEXT,
+    virtual_now TEXT,
+    owner_brief_id TEXT,
+    products TEXT,
+    deadline_at TEXT,
+    status TEXT NOT NULL DEFAULT 'open',
+    first_answer TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS simhours_delivered_events (
+    event_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    virtual_now TEXT,
+    payload TEXT,
+    status TEXT NOT NULL DEFAULT 'running',
+    response TEXT,
+    first_answer TEXT,
+    created_at TEXT NOT NULL,
+    completed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS simhours_stops (
+    stop_id TEXT PRIMARY KEY,
+    reason TEXT,
+    virtual_now TEXT,
+    first_answer TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS simhours_webhooks (
+    webhook_id TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    response_status INTEGER,
+    response_headers TEXT,
+    response_body BLOB,
+    created_at TEXT NOT NULL,
+    completed_at TEXT
+);
+"""
+
 MIGRATIONS: list[tuple[int, str]] = [
     (1, MIGRATION_001),
     (2, MIGRATION_002),
+    (3, MIGRATION_003),
 ]
 
 

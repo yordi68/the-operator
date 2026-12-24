@@ -16,6 +16,10 @@ uv run operator-agent serve --profile local --database artifacts/operator.sqlite
 
 The local profile uses the deterministic scripted model and synthetic service adapters. `OperatorService` uses the SQLite `Database` as the single transactional writer; async HTTP read and readiness endpoints use the `AsyncDatabase` (aiosqlite) facade.
 
+### Running with a real model
+
+`ApprovedChatModel` (`src/operator_agent/model/approved.py`) calls an OpenAI-compatible chat endpoint with native tool schemas, a stable per-work-item/agent `x-opencode-session` header, and `User-Agent: operator-agent/0.1`. Approved-model calls get an 8192-token output ceiling for provider reasoning headroom, and spend is reserved at that ceiling (the deterministic scripted path keeps its configured 4096 ceiling). Each role's instructions include the exact JSON output contract its parser accepts; typed tool argument schemas constrain proposal tools while code-side scope checks remain authoritative. Configure `OPERATOR_MODEL_API_KEY`, `OPERATOR_MODEL_BASE_URL` and `OPERATOR_MODEL_NAME`, then run the isolated four-agent smoke test with `uv run --env-file .env scripts/live_smoke.py`. It uses only the local profile, fake adapters and a temporary database, prints tools called, proposal kind, status and tokens per role, and exits non-zero if any role does not produce a committed valid proposal. Never commit `.env`.
+
 ## Agent runtime and tracing (Phase 2)
 
 Every model step runs through the normal service path:
@@ -92,6 +96,56 @@ python3 scripts/contract_smoke.py --base-url http://127.0.0.1:8000
 
 The container and local profiles default to the scripted model and synthetic adapters so all regressions work offline; credentialed self-hosted Langfuse, Sim Hours/Forge sandbox and approved-model runs remain opt-in.
 
+## Run against Sim Hours
+
+The Operator contract v1 front door is an MCP server over streamable HTTP mounted at `/mcp` by `operator-agent serve`. It exposes exactly five tools: `describe`, `start_session`, `deliver`, `status`, `stop`. Existing HTTP routes (`/health`, `/ready`, `/local/*`) remain available. The world is an MCP server at `world.mcp_url` (learned at `start_session`), not the legacy REST `adapters/simhours.py` paths.
+
+Environment variables for a `simhours-*` profile:
+
+```bash
+# Required by the existing non-local profile configuration
+export SIMHOURS_BASE_URL="https://sandbox.example"   # legacy REST config; world calls use world.mcp_url from start_session
+export SIMHOURS_API_KEY="..."
+export OPERATOR_MODEL_BASE_URL="https://model.example/v1"
+export OPERATOR_MODEL_API_KEY="..."
+export OPERATOR_MODEL_NAME="approved-model-v1"
+export OPERATOR_OWNER_TOKEN="..."                    # used by stop and owner commands
+# Required for the signed /mcp endpoint (Standard Webhooks, HS256 with whsec_...)
+export OPERATOR_WEBHOOK_SECRET="whsec_..."
+# Optional
+export OPERATOR_WORLD_MCP="1"                        # default: enabled for non-local profiles
+export OPERATOR_DELIVER_TIMEOUT_SECONDS="60"         # clamped to 0.1..120; returns accepted + background worker on timeout
+export SIMHOURS_WORLD_TOOLS_JSON='{"mail_send":"real_world_tool_name"}'  # logical key -> real tool name
+# OPERATOR_ALLOW_UNSIGNED=1 is only for local testing without signatures
+```
+
+Run the service with a public HTTPS URL:
+
+```bash
+uv run operator-agent serve --profile simhours-practice \
+  --host 0.0.0.0 --port 8000 \
+  --database artifacts/simhours/operator.sqlite \
+  --artifact-dir artifacts/simhours
+```
+
+Registration steps for the owner:
+
+1. Expose the service on a public HTTPS URL, e.g. `https://<operator-host>/mcp`. The path must be `/mcp`; keep the host reachable from Sim Hours.
+2. Set `OPERATOR_WEBHOOK_SECRET` to the `whsec_...` secret issued for the endpoint. A non-local profile refuses to start without it unless `OPERATOR_ALLOW_UNSIGNED=1` is set for local testing.
+3. Register the URL and contract with Sim Hours (the guide does not publish the registration UI/API, so use the owner's Sim Hours console/process). Sim Hours must send Standard Webhooks headers on every MCP HTTP request: `webhook-id`, `webhook-timestamp`, and `webhook-signature` (HMAC-SHA256 over `<webhook-id>.<webhook-timestamp>.<body>`). Requests with an invalid signature or a timestamp more than 5 minutes off receive `401` before any processing; a completed `webhook-id` replays the cached response without acting again, and a concurrent duplicate gets `409` without acting.
+4. Run a practice session. `start_session` writes the world's real tool names and input schemas to `<artifact_dir>/simhours/world-tools-<run_id>.json` (the operator token is never written there). Use that file to correct the map via `SIMHOURS_WORLD_TOOLS_JSON`, then run the graded session.
+5. Ensure `OPERATOR_OWNER_TOKEN` matches the owner credential accepted by the existing owner-command path; `approval.decided` and `owner.changed` use that path.
+
+Unverified assumptions (verify from the practice run; every default is labelled UNVERIFIED in `src/operator_agent/simhours_mcp/world_mapping.py`):
+
+- The world tool names and input argument shapes in `WORLD_TOOL_DEFAULTS` (`send_mail`, `get_sent_mail`, `book_call`, `get_booking`, `list_available_slots`, `update_pipeline`, `get_pipeline_update`, `notify_owner`, `get_owner_notification`, `ask_stakeholder`, `get_stakeholder_question`, `submit_order`, `get_order`, `list_prospects`) are guesses. Override logical keys with `SIMHOURS_WORLD_TOOLS_JSON` once the real `tools/list` is captured. A needed tool absent from `tools/list` raises `AdapterUnavailable`/`AdapterRejected` and is recorded in traces; it never silently succeeds.
+- World MCP transport assumptions: streamable HTTP JSON-RPC `initialize`, `tools/list`, `tools/call`; `Authorization: Bearer <operator_token>`; `Accept: application/json, text/event-stream`; JSON or SSE responses; optional `Mcp-Session-Id`; protocol version negotiation starting at `2026-07-28`. The undocumented relay transport is not implemented.
+- World tool response payloads are unknown: parsers accept common aliases (`provider_ref`/`id`/`ref`, `found`/`not_found`, `structuredContent` or JSON text content). A malformed or lost response after a mutating call is treated as ambiguous and reconciled by lookup; without a lookup tool, ambiguous writes stay held.
+- `deliver` payload field names for `mail.received`, `approval.decided`, `owner.changed`, `call.updated`, and `delivery.updated` are unknown. Parsing is tolerant (nested or flat keys), every raw payload is stored in `simhours_delivered_events.payload`, and missing required fields return `deferred`/`ignored` with a summary instead of fabricating values.
+- Prospect discovery assumes a read tool mapped to logical key `prospects_list` (default `list_prospects`) returning `prospects`/`items`/`results`/`teams`/`leads`/`data`. If no such tool appears in `tools/list`, the trace records `prospect_discovery_unavailable` with `reason: no_read_tool_identified` and no prospects are fabricated.
+- `deliver` returns `accepted` when work exceeds `OPERATOR_DELIVER_TIMEOUT_SECONDS` (default 60 s, max 120 s) and continues in one background worker; in that window `status` reports `working`. Background work is in-process, so it is not resumed after a process restart; duplicate event delivery remains idempotent and never acts twice.
+- Sim Hours is assumed to send a unique `webhook-id` per MCP HTTP request; reusing one `webhook-id` returns the cached response (or `409` while in flight) rather than processing the new body.
+
 ## Four-week evaluation and release evidence (Phase 5)
 
 The repository includes a deterministic 36-team synthetic market (`market/teams.json`), the four-week simulation/evidence commands, and generated release documents.
@@ -136,7 +190,7 @@ Generated evidence paths:
 curl -s http://127.0.0.1:8000/health
 # {"status":"ok","profile":"local"}
 curl -s http://127.0.0.1:8000/ready
-# {"status":"ready","schema_version":2}
+# {"status":"ready","schema_version":3}
 ```
 
 Post a synthetic new-prospect event:

@@ -32,6 +32,10 @@ from .model.approved import ApprovedChatModel
 from .model.scripted import ScriptedModel
 from .persistence.async_db import CURRENT_SCHEMA_VERSION, AsyncDatabase
 from .persistence.db import Database
+from .simhours_mcp.frontdoor import SimHoursFrontDoor
+from .simhours_mcp.server import build_mcp_server
+from .simhours_mcp.signature import WebhookReplayStore, WebhookSignatureMiddleware
+from .simhours_mcp.world_services import build_world_services
 from .worker.service import CommandRejected, OperatorService
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -80,8 +84,19 @@ def create_app(
             artifact_dir=tmp_dir / "artifacts",
         )
     settings.ensure_dirs()
+    if (
+        not settings.offline
+        and not settings.webhook_secret
+        and not settings.allow_unsigned
+    ):
+        raise ConfigError(
+            "non-local profile requires OPERATOR_WEBHOOK_SECRET "
+            "(or OPERATOR_ALLOW_UNSIGNED=1 for local testing)"
+        )
     if services is None:
-        if settings.offline:
+        if getattr(settings, "use_world_mcp", False):
+            services = build_world_services(settings, clock=clock)
+        elif settings.offline:
             services = FakeServices(clock or DeterministicClock())
         else:
             services = build_external_services(settings, clock=clock)
@@ -110,14 +125,33 @@ def create_app(
     db.migrate()
     async_db = AsyncDatabase(settings.db_path)
     service = OperatorService(db=db, services=services, model=model, settings=settings)
+    frontdoor = SimHoursFrontDoor(service=service, settings=settings)
+    mcp_server = build_mcp_server(frontdoor)
+    mcp_starlette = mcp_server.streamable_http_app(
+        streamable_http_path="/mcp",
+        json_response=True,
+        stateless_http=True,
+        host="0.0.0.0",
+    )
+    signed_mcp_app = WebhookSignatureMiddleware(
+        mcp_starlette,
+        secret=settings.webhook_secret,
+        store=WebhookReplayStore(db),
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         settings.ensure_dirs()
         await asyncio.to_thread(db.migrate)
+        mcp_lifespan = mcp_starlette.router.lifespan_context(mcp_starlette)
+        await mcp_lifespan.__aenter__()
         try:
             yield
         finally:
+            try:
+                frontdoor.close()
+            except Exception:
+                pass
             try:
                 service.close()
             except Exception:
@@ -131,6 +165,10 @@ def create_app(
                         pass
             db.close()
             await async_db.close()
+            try:
+                await mcp_lifespan.__aexit__(None, None, None)
+            except Exception:
+                pass
 
     app = FastAPI(title="Operator Agent", lifespan=lifespan)
     app.state.settings = settings
@@ -139,6 +177,8 @@ def create_app(
     app.state.services = services
     app.state.model = model
     app.state.service = service
+    app.state.frontdoor = frontdoor
+    app.state.mcp_server = mcp_server
 
     @app.get("/health")
     async def health() -> dict[str, str]:
@@ -292,4 +332,7 @@ def create_app(
                 status_code=503, detail=f"database unavailable: {type(exc).__name__}"
             ) from exc
 
+    # MCP front door mounted last at /mcp (streamable HTTP); existing routes
+    # above take precedence.  Signature middleware wraps only the MCP app.
+    app.mount("/", signed_mcp_app)
     return app

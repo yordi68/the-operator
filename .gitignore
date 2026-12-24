@@ -7,3 +7,6 @@ artifacts/
 .DS_Store
 .ua/
 .opencode/
+.env
+.env.*
+PROGRESS.md

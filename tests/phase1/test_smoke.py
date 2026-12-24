@@ -109,7 +109,7 @@ def test_cli_serve_startup_health_ready_event_and_one_mail_effect(tmp_path, seed
             assert health.json() == {"status": "ok", "profile": "local"}
             ready = client.get("/ready")
             assert ready.status_code == 200
-            assert ready.json() == {"status": "ready", "schema_version": 2}
+            assert ready.json() == {"status": "ready", "schema_version": 3}
 
             event = {
                 "external_event_id": "smoke-reply-1",

@@ -22,6 +22,7 @@ class ModelTask(ContractModel):
     instructions: str
     tool_schemas: list[dict[str, Any]] = Field(default_factory=list)
     sections: list[dict[str, Any]] = Field(default_factory=list)
+    messages: list[dict[str, Any]] = Field(default_factory=list)
     context: dict[str, Any] = Field(default_factory=dict)
     task: dict[str, Any] = Field(default_factory=dict)
     max_output_tokens: int
@@ -41,3 +42,4 @@ class ModelResponse(ContractModel):
     usage: ModelUsage
     text: str = ""
     finish_reason: str = "stop"
+    reasoning_content: str | None = None

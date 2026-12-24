@@ -27,13 +27,17 @@ class ModelProviderError(RuntimeError):
 
 
 class ApprovedChatModel:
+    # Provider reasoning tokens count against max_tokens; reserve enough
+    # headroom for reasoning plus the final JSON (service reserves this ceiling).
+    min_output_tokens = 8192
+
     def __init__(
         self,
         *,
         base_url: str | None,
         api_key: str,
         model_name: str = DEFAULT_MODEL,
-        timeout: float = 30.0,
+        timeout: float = 120.0,
         transport: Any = None,
         path: str = "/chat/completions",
         input_usd_per_1k: float = INPUT_USD_PER_1K,
@@ -82,6 +86,37 @@ class ApprovedChatModel:
             return parsed
         return {"__non_object__": parsed}
 
+    @staticmethod
+    def _session_id(task: ModelTask) -> str:
+        task_data = task.task or {}
+        scope = task_data.get("work_item_id") or task_data.get("prospect_id") or task.kind
+        raw = f"operator:{scope}:{task.agent_id}"
+        return re.sub(r"[^A-Za-z0-9_.:-]+", "_", raw)[:120]
+
+    @staticmethod
+    def _native_tools(task: ModelTask) -> list[dict[str, Any]]:
+        tools: list[dict[str, Any]] = []
+        for schema in task.tool_schemas or []:
+            if not isinstance(schema, dict):
+                continue
+            name = schema.get("name")
+            if not name:
+                continue
+            parameters = schema.get("parameters")
+            if not isinstance(parameters, dict):
+                parameters = {"type": "object", "properties": {}}
+            tools.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": str(name),
+                        "description": str(schema.get("description") or ""),
+                        "parameters": parameters,
+                    },
+                }
+            )
+        return tools
+
     def invoke(self, task: ModelTask) -> ModelResponse:
         started = time.perf_counter()
         rendered_sections = [
@@ -108,18 +143,28 @@ class ApprovedChatModel:
             ),
         }
         user_text = json.dumps(user_payload, sort_keys=True, default=str)
-        body = {
-            "model": self.model_name,
-            "messages": [
+        messages = (
+            [dict(message) for message in task.messages if isinstance(message, dict)]
+            if task.messages
+            else [
                 {"role": "system", "content": task.instructions},
                 {"role": "user", "content": user_text},
-            ],
+            ]
+        )
+        tools = self._native_tools(task)
+        body: dict[str, Any] = {
+            "model": self.model_name,
+            "messages": messages,
             "max_tokens": int(task.max_output_tokens),
             "temperature": 0,
-            "response_format": {"type": "json_object"},
         }
+        if tools:
+            body["tools"] = tools
+        else:
+            body["response_format"] = {"type": "json_object"}
+        headers = {"x-opencode-session": self._session_id(task)}
         try:
-            response = self._client.post(self.path, json=body)
+            response = self._client.post(self.path, json=body, headers=headers)
         except httpx.HTTPError as exc:
             self.calls.append(
                 {
@@ -145,11 +190,50 @@ class ApprovedChatModel:
             )
         try:
             data = response.json()
-            content = data["choices"][0]["message"]["content"]
-            if not isinstance(content, str):
-                raise TypeError("content must be a string")
+            choice = data["choices"][0]
+            message = choice["message"]
+            if not isinstance(message, dict):
+                raise TypeError("message must be an object")
+            raw_content = message.get("content")
+            raw_tool_calls = message.get("tool_calls") or []
+            if raw_content is not None and not isinstance(raw_content, str):
+                raise TypeError("content must be a string or null")
+            if not isinstance(raw_tool_calls, list):
+                raise TypeError("tool_calls must be a list")
+            mapped_calls: list[dict[str, Any]] = []
+            for index, call in enumerate(raw_tool_calls):
+                if not isinstance(call, dict):
+                    continue
+                function = call.get("function") if isinstance(call.get("function"), dict) else {}
+                name = function.get("name") or call.get("name")
+                if not name:
+                    continue
+                raw_args = function.get("arguments", call.get("args", {}))
+                if isinstance(raw_args, str):
+                    try:
+                        parsed_args = json.loads(raw_args) if raw_args.strip() else {}
+                    except Exception:
+                        parsed_args = {}
+                elif isinstance(raw_args, dict):
+                    parsed_args = raw_args
+                else:
+                    parsed_args = {}
+                if not isinstance(parsed_args, dict):
+                    parsed_args = {}
+                mapped_calls.append(
+                    {
+                        "name": str(name),
+                        "args": parsed_args,
+                        "id": str(call.get("id") or f"call-{index + 1}"),
+                    }
+                )
+            if raw_content is None and not mapped_calls:
+                raise TypeError("missing content and tool_calls")
+            reasoning_content = message.get("reasoning_content")
+            if reasoning_content is not None and not isinstance(reasoning_content, str):
+                reasoning_content = str(reasoning_content)
             usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-            finish_reason = str(data["choices"][0].get("finish_reason") or "stop")
+            finish_reason = "tool_calls" if mapped_calls else str(choice.get("finish_reason") or "stop")
         except Exception as exc:  # noqa: BLE001
             self.calls.append(
                 {
@@ -160,9 +244,20 @@ class ApprovedChatModel:
             )
             raise ModelProviderError("model provider returned an invalid response") from exc
 
-        output = self._parse_output(content)
+        if mapped_calls:
+            output = {"tool_calls": mapped_calls}
+            content = raw_content or ""
+        else:
+            content = str(raw_content)
+            output = self._parse_output(content)
         estimated_input = estimate_tokens(
-            task.instructions + "\n" + user_text + "\n" + json.dumps(task.tool_schemas, default=str)
+            json.dumps(messages, default=str)
+            + "\n"
+            + json.dumps(tools, default=str)
+            + "\n"
+            + task.instructions
+            + "\n"
+            + user_text
         )
         estimated_output = estimate_tokens(content)
         input_tokens = int(usage.get("prompt_tokens") or estimated_input)
@@ -197,4 +292,5 @@ class ApprovedChatModel:
             ),
             text=content,
             finish_reason=finish_reason,
+            reasoning_content=reasoning_content,
         )

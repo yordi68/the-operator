@@ -2790,6 +2790,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             task_kind=task_kind,
             variant=variant,
             nested=bool(lead_required or pending_delegation is not None),
+            delegation=delegation,
         )
         check_control()
         results = []
@@ -3212,6 +3213,11 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         except Exception:
             pass
 
+    def _max_output_tokens(self, agent) -> int:
+        configured = int(agent.model.max_output_tokens)
+        floor = int(getattr(self.model, "min_output_tokens", 0) or 0)
+        return max(configured, floor)
+
     def _reserve_spend(self, agent, ctx, work: dict[str, Any], run: dict[str, Any]) -> str:
         owner = self.registry.owner()
         turns = max(1, int(agent.model.max_turns))
@@ -3223,7 +3229,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                         len(json.dumps(schema)) // 4 + 1 for schema in ctx.tool_schemas
                     )
                 ) * turns,
-                max_output_tokens=agent.model.max_output_tokens * turns,
+                max_output_tokens=self._max_output_tokens(agent) * turns,
                 model=agent.model.model,
                 limits=owner.spend_limits,
                 agent_daily_limit_usd=agent.model.daily_cost_limit_usd,
@@ -3284,7 +3290,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 "now": self._now_iso(),
                 "run_id": run["run_id"],
             },
-            max_output_tokens=agent.model.max_output_tokens,
+            max_output_tokens=self._max_output_tokens(agent),
             variant=variant,
         )
 
@@ -3344,6 +3350,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         task_kind: str,
         variant: str | None,
         nested: bool = False,
+        delegation: dict[str, Any] | None = None,
     ) -> list[Proposal]:
         agent = self.registry.agent(agent_id)
         raw = self._gather_raw(work, work_payload, agent_id=agent_id, task_kind=task_kind)
@@ -3356,6 +3363,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 raw=raw,
                 extra_tool_schemas=scratch_tool_schemas(),
                 reserve_tokens=352,
+                delegation=delegation,
             )
         except ContextBudgetExceeded as exc:
             self._trace_now(TraceKind.ERROR, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],

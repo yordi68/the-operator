@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ..context.assembler import AssembledContext
 from ..contracts.registry import AgentEntry
+from ..contracts.tool_args import TOOL_DEFAULT_PROPOSAL_FIELDS, args_model_for_tool
 
 SCRATCH_TOOL_NAMES = ("ls", "read_file", "write_file", "edit_file")
 SCRATCH_TOOL_DESCRIPTIONS = {
@@ -359,7 +360,9 @@ class ToolScope:
             "ask_stakeholder_question",
             "record_finding",
         }:
-            candidate = {"type": lowered, "args": args}
+            candidate_args = dict(args)
+            candidate_args.update(TOOL_DEFAULT_PROPOSAL_FIELDS.get(lowered, {}))
+            candidate = {"type": lowered, "args": candidate_args}
             self.candidates.append(candidate)
             result = {"status": "candidate_recorded", "tool": name}
         else:
@@ -391,7 +394,7 @@ class ToolScope:
                     func=_runner,
                     name=tool_name,
                     description=tool_description,
-                    args_schema=ScopedToolArgs,
+                    args_schema=args_model_for_tool(tool_name) or ScopedToolArgs,
                 )
 
             tools.append(_make(name, description))

@@ -88,6 +88,11 @@ class Settings:
     langfuse_base_url: str | None = None
     langfuse_enabled: bool | None = None
     langfuse_timeout: float | None = None
+    webhook_secret: str | None = None
+    allow_unsigned: bool = False
+    use_world_mcp: bool = False
+    deliver_timeout_seconds: float = 60.0
+    world_tools: Mapping[str, str] = field(default_factory=dict)
     extra: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -157,6 +162,39 @@ class Settings:
                 pass
         kwargs["forge_base_url"] = env.get("FORGE_BASE_URL") or None
         kwargs["forge_api_key"] = env.get("FORGE_API_KEY") or None
+        webhook_secret = env.get("OPERATOR_WEBHOOK_SECRET", "").strip()
+        if webhook_secret:
+            kwargs["webhook_secret"] = webhook_secret
+        kwargs["allow_unsigned"] = env.get("OPERATOR_ALLOW_UNSIGNED") == "1"
+        world_mcp_env = env.get("OPERATOR_WORLD_MCP")
+        if world_mcp_env is None:
+            kwargs["use_world_mcp"] = not bool(spec["offline"])
+        else:
+            kwargs["use_world_mcp"] = world_mcp_env.strip().lower() not in {
+                "0",
+                "false",
+                "no",
+                "off",
+            }
+        if env.get("OPERATOR_DELIVER_TIMEOUT_SECONDS"):
+            try:
+                kwargs["deliver_timeout_seconds"] = float(
+                    env["OPERATOR_DELIVER_TIMEOUT_SECONDS"]
+                )
+            except ValueError:
+                pass
+        if env.get("SIMHOURS_WORLD_TOOLS_JSON"):
+            try:
+                parsed_tools = json.loads(env["SIMHOURS_WORLD_TOOLS_JSON"])
+            except ValueError as exc:
+                raise ConfigError(
+                    "SIMHOURS_WORLD_TOOLS_JSON must be a JSON object"
+                ) from exc
+            if not isinstance(parsed_tools, dict):
+                raise ConfigError("SIMHOURS_WORLD_TOOLS_JSON must be a JSON object")
+            kwargs["world_tools"] = {
+                str(key): str(value) for key, value in parsed_tools.items()
+            }
         extra: dict[str, Any] = {}
         for env_name, extra_key in (
             ("SIMHOURS_PATHS_JSON", "simhours_paths"),

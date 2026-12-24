@@ -52,6 +52,9 @@ def _settings(server, tmp_path, **overrides):
         "owner_token": "owner-phase4",
         "source_token": "source-phase4",
         "stakeholder_token": "stakeholder-phase4",
+        # Direct Settings external-profile tests predate the signed /mcp
+        # front door; allow unsigned for their legacy REST service wiring.
+        "allow_unsigned": True,
     }
     values.update(overrides)
     settings = Settings(**values)

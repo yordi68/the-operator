@@ -46,7 +46,7 @@ def test_local_service_health_ready_and_scripted_reply_event(tmp_path, constants
     assert health.status_code == 200
     assert health.json() == {"status": "ok", "profile": "local"}
     assert ready.status_code == 200
-    assert ready.json() == {"status": "ready", "schema_version": 2}
+    assert ready.json() == {"status": "ready", "schema_version": 3}
     assert response.status_code == 202
 
     result = response.json()
