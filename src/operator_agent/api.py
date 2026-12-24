@@ -28,7 +28,7 @@ from .contracts.common import InboundEventType
 from .contracts.events import InboundEvent, parse_owner_command
 from .core.auth import UnauthorizedError
 from .core.clock import DeterministicClock
-from .model.approved import ApprovedChatModel
+from .model.approved import ApprovedChatModel, FallbackChatModel
 from .model.scripted import ScriptedModel
 from .persistence.async_db import CURRENT_SCHEMA_VERSION, AsyncDatabase
 from .persistence.db import Database
@@ -113,11 +113,24 @@ def create_app(
                 raise ConfigError(
                     "approved model provider requires OPERATOR_MODEL_API_KEY"
                 )
-            model = ApprovedChatModel(
+            primary = ApprovedChatModel(
                 base_url=settings.model_base_url,
                 api_key=settings.model_api_key,
                 model_name=settings.model_name,
+                timeout=settings.model_timeout_seconds,
+                retry_budget_seconds=settings.model_retry_budget_seconds,
             )
+            if settings.model_fallback_name:
+                backup = ApprovedChatModel(
+                    base_url=settings.model_fallback_base_url or primary.base_url,
+                    api_key=settings.model_fallback_api_key or settings.model_api_key,
+                    model_name=settings.model_fallback_name,
+                    timeout=settings.model_timeout_seconds,
+                    retry_budget_seconds=settings.model_retry_budget_seconds,
+                )
+                model = FallbackChatModel(primary=primary, backup=backup)
+            else:
+                model = primary
         else:
             model = ScriptedModel(model_name=settings.model_name)
 

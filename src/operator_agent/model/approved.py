@@ -10,8 +10,11 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
-from typing import Any
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from typing import Any, Callable
 
 import httpx
 
@@ -21,9 +24,99 @@ from .scripted import INPUT_USD_PER_1K, OUTPUT_USD_PER_1K, DEFAULT_MODEL
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.S)
 
+TRANSIENT = "transient"
+PROVIDER_BLOCKED = "provider_blocked"
+PERMANENT = "permanent"
+FAILURE_CLASSES = frozenset({TRANSIENT, PROVIDER_BLOCKED, PERMANENT})
+
+_TRANSIENT_STATUS = frozenset({408, 429})
+_PROVIDER_BLOCKED_STATUS = frozenset({401, 402, 403})
+_PERMANENT_STATUS = frozenset({400, 404, 413, 422})
+_RETRY_DELAYS = (1.0, 3.0)
+_MAX_RETRY_AFTER_SECONDS = 10.0
+
+
+def classify_status_code(status_code: int | None) -> str:
+    """Map an HTTP status to the plan's model failure class."""
+    if status_code is None:
+        return TRANSIENT
+    if status_code in _PROVIDER_BLOCKED_STATUS:
+        return PROVIDER_BLOCKED
+    if status_code in _PERMANENT_STATUS:
+        return PERMANENT
+    if status_code in _TRANSIENT_STATUS:
+        return TRANSIENT
+    if 400 <= status_code < 500:
+        return PERMANENT
+    if status_code >= 500:
+        return TRANSIENT
+    return TRANSIENT
+
+
+def _parse_retry_after(headers: Any) -> float | None:
+    if headers is None:
+        return None
+    raw = headers.get("Retry-After") or headers.get("retry-after")
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        return max(0.0, float(text))
+    except ValueError:
+        pass
+    try:
+        parsed = parsedate_to_datetime(text)
+        if parsed is None:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return max(0.0, (parsed - datetime.now(timezone.utc)).total_seconds())
+    except Exception:  # noqa: BLE001 - malformed header means no Retry-After
+        return None
+
 
 class ModelProviderError(RuntimeError):
     """The approved model endpoint failed or returned an unusable response."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        error_class: str | None = None,
+        status_code: int | None = None,
+        retry_after: float | None = None,
+        error_label: str | None = None,
+        **aliases: Any,
+    ) -> None:
+        if error_class is None:
+            error_class = (
+                aliases.get("classification")
+                or aliases.get("failure_class")
+                or aliases.get("class_")
+                or aliases.get("kind")
+                or TRANSIENT
+            )
+        error_class = str(error_class)
+        super().__init__(message)
+        self.error_class = error_class
+        self.status_code = status_code
+        self.retry_after = retry_after
+        self.error_label = error_label
+        self.retry_history: list[dict[str, Any]] = []
+
+    @property
+    def failure_class(self) -> str:
+        return self.error_class
+
+    @property
+    def classification(self) -> str:
+        return self.error_class
+
+    @property
+    def status(self) -> int | None:
+        return self.status_code
 
 
 class ApprovedChatModel:
@@ -37,7 +130,14 @@ class ApprovedChatModel:
         base_url: str | None,
         api_key: str,
         model_name: str = DEFAULT_MODEL,
-        timeout: float = 120.0,
+        timeout: float = 45.0,
+        retry_budget_seconds: float | None = None,
+        max_retries: int = 2,
+        sleep: Callable[[float], None] | None = None,
+        sleep_fn: Callable[[float], None] | None = None,
+        retry_clock: Callable[[], float] | None = None,
+        clock: Callable[[], float] | None = None,
+        monotonic: Callable[[], float] | None = None,
         transport: Any = None,
         path: str = "/chat/completions",
         input_usd_per_1k: float = INPUT_USD_PER_1K,
@@ -53,9 +153,16 @@ class ApprovedChatModel:
         self.path = path if path.startswith("/") else f"/{path}"
         self.input_usd_per_1k = float(input_usd_per_1k)
         self.output_usd_per_1k = float(output_usd_per_1k)
+        self.timeout = float(timeout)
+        self.retry_budget_seconds = (
+            45.0 if retry_budget_seconds is None else float(retry_budget_seconds)
+        )
+        self.max_retries = max(0, int(max_retries))
+        self._sleep = sleep or sleep_fn
+        self._retry_clock = retry_clock or clock or monotonic
         self._client = httpx.Client(
             base_url=self.base_url,
-            timeout=httpx.Timeout(timeout),
+            timeout=httpx.Timeout(self.timeout),
             transport=transport,
             headers={
                 "Authorization": f"Bearer {api_key}",
@@ -65,12 +172,26 @@ class ApprovedChatModel:
             },
         )
         self.calls: list[dict[str, Any]] = []
+        self.events: list[dict[str, Any]] = []
+        self._events_lock = threading.RLock()
 
     def close(self) -> None:
         try:
             self._client.close()
         except Exception:
             pass
+
+    def _clock(self) -> float:
+        clock = self._retry_clock or time.monotonic
+        return float(clock())
+
+    def _sleep_for(self, seconds: float) -> None:
+        sleeper = self._sleep or time.sleep
+        sleeper(float(seconds))
+
+    def _append_event(self, event: dict[str, Any]) -> None:
+        with self._events_lock:
+            self.events.append(event)
 
     @staticmethod
     def _parse_output(content: str) -> dict[str, Any]:
@@ -116,6 +237,20 @@ class ApprovedChatModel:
                 }
             )
         return tools
+
+    def _task_context(self, task: ModelTask) -> tuple[dict[str, Any], dict[str, Any]]:
+        task_data = task.task if isinstance(task.task, dict) else {}
+        return task_data, {
+            "task_kind": task.kind,
+            "agent_id": task.agent_id,
+            "work_item_id": task_data.get("work_item_id"),
+            "run_id": task_data.get("run_id"),
+        }
+
+    def _post_with_timeout(
+        self, body: dict[str, Any], headers: dict[str, str], timeout: float
+    ) -> httpx.Response:
+        return self._client.post(self.path, json=body, headers=headers, timeout=timeout)
 
     def invoke(self, task: ModelTask) -> ModelResponse:
         started = time.perf_counter()
@@ -163,31 +298,131 @@ class ApprovedChatModel:
         else:
             body["response_format"] = {"type": "json_object"}
         headers = {"x-opencode-session": self._session_id(task)}
-        try:
-            response = self._client.post(self.path, json=body, headers=headers)
-        except httpx.HTTPError as exc:
-            self.calls.append(
+
+        retry_history: list[dict[str, Any]] = []
+        last_error: ModelProviderError | None = None
+        deadline = self._clock() + self.retry_budget_seconds
+        for attempt in range(self.max_retries + 1):
+            remaining = deadline - self._clock()
+            if remaining <= 0:
+                if last_error is not None:
+                    last_error.retry_history = retry_history
+                    raise last_error
+                remaining = self.timeout
+            request_timeout = max(0.001, min(self.timeout, remaining))
+            try:
+                response = self._post_with_timeout(body, headers, request_timeout)
+            except httpx.HTTPError as exc:
+                self.calls.append(
+                    {
+                        "kind": task.kind,
+                        "agent_id": task.agent_id,
+                        "status": "transport_error",
+                        "error_type": type(exc).__name__,
+                        "error_class": TRANSIENT,
+                    }
+                )
+                last_error = ModelProviderError(
+                    f"model provider transport error: {type(exc).__name__}",
+                    error_class=TRANSIENT,
+                    error_label="transport_error",
+                )
+            else:
+                if response.status_code < 200 or response.status_code >= 300:
+                    error_class = classify_status_code(response.status_code)
+                    retry_after = _parse_retry_after(response.headers)
+                    self.calls.append(
+                        {
+                            "kind": task.kind,
+                            "agent_id": task.agent_id,
+                            "status": f"http_{response.status_code}",
+                            "error_class": error_class,
+                            "status_code": response.status_code,
+                        }
+                    )
+                    last_error = ModelProviderError(
+                        f"model provider returned HTTP {response.status_code}",
+                        error_class=error_class,
+                        status_code=response.status_code,
+                        retry_after=retry_after,
+                        error_label=f"http_{response.status_code}",
+                    )
+                else:
+                    try:
+                        return self._build_response(
+                            task, response, messages, tools, user_text, started
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        self.calls.append(
+                            {
+                                "kind": task.kind,
+                                "agent_id": task.agent_id,
+                                "status": "invalid_response",
+                                "error_class": TRANSIENT,
+                            }
+                        )
+                        last_error = ModelProviderError(
+                            "model provider returned an invalid response",
+                            error_class=TRANSIENT,
+                            error_label="invalid_response",
+                        )
+                        last_error.__cause__ = exc
+
+            # Only transient errors get the short in-call retry. Permanent and
+            # provider-blocked failures go straight to the worker's next step.
+            if last_error is None or last_error.error_class != TRANSIENT:
+                if last_error is not None:
+                    last_error.retry_history = retry_history
+                    raise last_error
+                raise ModelProviderError("model provider failed", error_class=TRANSIENT)
+            if attempt >= self.max_retries:
+                last_error.retry_history = retry_history
+                raise last_error
+            retry_after = last_error.retry_after
+            if retry_after is not None and retry_after > _MAX_RETRY_AFTER_SECONDS:
+                last_error.retry_history = retry_history
+                raise last_error
+            if retry_after is not None:
+                wait_seconds = max(0.0, float(retry_after))
+            else:
+                wait_seconds = _RETRY_DELAYS[min(attempt, len(_RETRY_DELAYS) - 1)]
+            now = self._clock()
+            if now + wait_seconds >= deadline:
+                last_error.retry_history = retry_history
+                raise last_error
+            task_data, context = self._task_context(task)
+            retry_entry = {
+                "attempt": attempt + 1,
+                "next_attempt": attempt + 2,
+                "wait_seconds": wait_seconds,
+                "error_class": last_error.error_class,
+                "status_code": last_error.status_code,
+                "error_label": last_error.error_label,
+            }
+            retry_history.append(retry_entry)
+            self._append_event(
                 {
-                    "kind": task.kind,
-                    "agent_id": task.agent_id,
-                    "status": "transport_error",
-                    "error_type": type(exc).__name__,
+                    "event": "model_retry",
+                    "model": self.model_name,
+                    **context,
+                    **retry_entry,
                 }
             )
-            raise ModelProviderError(
-                f"model provider transport error: {type(exc).__name__}"
-            ) from exc
-        if response.status_code < 200 or response.status_code >= 300:
-            self.calls.append(
-                {
-                    "kind": task.kind,
-                    "agent_id": task.agent_id,
-                    "status": f"http_{response.status_code}",
-                }
-            )
-            raise ModelProviderError(
-                f"model provider returned HTTP {response.status_code}"
-            )
+            self._sleep_for(wait_seconds)
+        if last_error is not None:
+            last_error.retry_history = retry_history
+            raise last_error
+        raise ModelProviderError("model provider failed", error_class=TRANSIENT)
+
+    def _build_response(
+        self,
+        task: ModelTask,
+        response: httpx.Response,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        user_text: str,
+        started: float,
+    ) -> ModelResponse:
         try:
             data = response.json()
             choice = data["choices"][0]
@@ -234,15 +469,8 @@ class ApprovedChatModel:
                 reasoning_content = str(reasoning_content)
             usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
             finish_reason = "tool_calls" if mapped_calls else str(choice.get("finish_reason") or "stop")
-        except Exception as exc:  # noqa: BLE001
-            self.calls.append(
-                {
-                    "kind": task.kind,
-                    "agent_id": task.agent_id,
-                    "status": "invalid_response",
-                }
-            )
-            raise ModelProviderError("model provider returned an invalid response") from exc
+        except Exception:
+            raise
 
         if mapped_calls:
             output = {"tool_calls": mapped_calls}
@@ -294,3 +522,77 @@ class ApprovedChatModel:
             finish_reason=finish_reason,
             reasoning_content=reasoning_content,
         )
+
+
+def _strip_reasoning_content(task: ModelTask) -> ModelTask:
+    if not task.messages:
+        return task
+    sanitized: list[dict[str, Any]] = []
+    for message in task.messages:
+        if isinstance(message, dict):
+            sanitized.append(
+                {key: value for key, value in message.items() if key != "reasoning_content"}
+            )
+        else:
+            sanitized.append(message)
+    return task.model_copy(update={"messages": sanitized})
+
+
+class FallbackChatModel:
+    """Primary approved model with an optional backup on transient/blocked errors."""
+
+    min_output_tokens = ApprovedChatModel.min_output_tokens
+
+    def __init__(self, *, primary: ApprovedChatModel, backup: ApprovedChatModel) -> None:
+        self.primary = primary
+        self.backup = backup
+        self.model_name = primary.model_name
+        self.backup_model_name = backup.model_name
+        self.events: list[dict[str, Any]] = list(primary.events)
+        self._events_lock = primary._events_lock
+        primary.events = self.events
+        backup.events = self.events
+        backup._events_lock = self._events_lock
+
+    @property
+    def calls(self) -> list[dict[str, Any]]:
+        return list(self.primary.calls) + list(self.backup.calls)
+
+    def _append_event(self, event: dict[str, Any]) -> None:
+        with self._events_lock:
+            self.events.append(event)
+
+    def invoke(self, task: ModelTask) -> ModelResponse:
+        try:
+            return self.primary.invoke(task)
+        except ModelProviderError as exc:
+            if exc.error_class == PERMANENT:
+                raise
+            task_data = task.task if isinstance(task.task, dict) else {}
+            event: dict[str, Any] = {
+                "event": "model_fallback",
+                "from_model": self.primary.model_name,
+                "to_model": self.backup.model_name,
+                "task_kind": task.kind,
+                "agent_id": task.agent_id,
+                "work_item_id": task_data.get("work_item_id"),
+                "run_id": task_data.get("run_id"),
+                "error_class": exc.error_class,
+                "status_code": exc.status_code,
+                "error_label": exc.error_label,
+            }
+            self._append_event(event)
+            backup_task = _strip_reasoning_content(task)
+            response = self.backup.invoke(backup_task)
+            event["answer_model"] = response.model
+            return response
+
+    def close(self) -> None:
+        try:
+            self.primary.close()
+        except Exception:
+            pass
+        try:
+            self.backup.close()
+        except Exception:
+            pass

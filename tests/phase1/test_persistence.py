@@ -25,9 +25,9 @@ def test_migrations_001_002_reopen_with_schema_versions_and_data_intact(tmp_path
 
     applied = db.migrate()
 
-    assert applied == [1, 2, 3]
+    assert applied == [1, 2, 3, 4]
     versions = [row["version"] for row in db.fetch_all("SELECT version FROM schema_migrations ORDER BY version")]
-    assert versions == [1, 2, 3]
+    assert versions == [1, 2, 3, 4]
     tables = {
         row["name"]
         for row in db.fetch_all("SELECT name FROM sqlite_master WHERE type='table'")
@@ -73,10 +73,10 @@ def test_migrations_001_002_reopen_with_schema_versions_and_data_intact(tmp_path
 
     reopened = Database(path)
     assert reopened.migrate() == []
-    assert reopened.current_version() == 3
+    assert reopened.current_version() == 4
     assert [
         row["version"] for row in reopened.fetch_all("SELECT version FROM schema_migrations ORDER BY version")
-    ] == [1, 2, 3]
+    ] == [1, 2, 3, 4]
     assert reopened.fetch_one("SELECT company FROM prospects WHERE prospect_id=?", ("reopen-team",))["company"] == "Reopen Co"
     assert reopened.fetch_one("SELECT value FROM memory_entries WHERE entry_id=?", ("mem-reopen",))["value"] == "reopen marker"
     assert reopened.fetch_one("SELECT status FROM inbox_events WHERE event_id=?", ("evt-reopen",))["status"] == "processed"

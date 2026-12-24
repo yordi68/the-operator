@@ -200,6 +200,7 @@ def test_approved_model_sends_supplied_history_and_raises_on_provider_errors():
         base_url="https://model.invalid/v1",
         api_key="test-key",
         transport=httpx.MockTransport(handler),
+        sleep=lambda _seconds: None,
     )
     history = [
         {"role": "system", "content": "sys"},
@@ -210,7 +211,7 @@ def test_approved_model_sends_supplied_history_and_raises_on_provider_errors():
         model.invoke(_model_task(messages=history))
     assert captured["body"]["messages"] == history
     assert model.calls[-1]["status"] == "http_503"
-    assert model._client.timeout.read == 120.0
+    assert model._client.timeout.read == 45.0
 
 
 # --------------------------------------------------------------------------- history / scripted chat

@@ -389,6 +389,7 @@ def test_approved_model_http_adapter_returns_structured_output_and_usage(
         base_url=f"{server.base_url}/v1",
         api_key=TEST_KEY,
         model_name="fixture-model",
+        max_retries=0,
     )
     try:
         with pytest.raises(ModelProviderError, match="HTTP 503"):

@@ -7,9 +7,10 @@ import json
 import re
 import sqlite3
 import threading
+import time
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +57,12 @@ from ..core.policy import GateInput, ReleaseInput, evaluate_gate, recheck_releas
 from ..core.render import ClaimBlocked, payload_hash, render_message, validate_free_text_claims
 from ..core.spend import SpendLedger, SpendLimitExceeded
 from ..core.terms import TermsCache
+from ..model.approved import (
+    ModelProviderError,
+    PERMANENT,
+    PROVIDER_BLOCKED,
+    TRANSIENT,
+)
 from ..persistence.db import Database, iso, parse_iso
 from ..registries.store import ID_FIELD, RegistryStore, RegistryValidationError, next_version, validate_entry
 from ..runtime.deep_agents_runtime import (
@@ -67,6 +74,7 @@ from ..runtime.deep_agents_runtime import (
     RuntimeResult,
     checkpoint_path_for,
 )
+from ..runtime.scripted_chat import PromptBudgetExceeded
 from ..runtime.tools import scratch_tool_schemas
 from ..telemetry import Telemetry
 from .dispatch import DispatchMixin
@@ -106,6 +114,9 @@ TOOL_KIND_KEYWORDS: tuple[tuple[tuple[str, ...], str], ...] = (
 PROPOSAL_KINDS_WITH_CONTACT = {
     "message", "quote", "booking", "status_update", "pilot_order",
 }
+# Model-failure retry ladder (real wall time): 1, 5, 15, then 60 minutes.
+MODEL_RETRY_DELAY_SECONDS = (60, 300, 900, 3600)
+MODEL_PROVIDER_BLOCKED_RETRY_SECONDS = 900
 
 
 class WorkItemInvalid(ValueError):
@@ -143,12 +154,14 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         faults: set[str] | None = None,
         routing: str = "direct",
         auto_migrate: bool = True,
+        wall_clock=None,
     ) -> None:
         self.db = db
         self._pending_observations: list[dict[str, Any]] = []
         self._observation_lock = threading.RLock()
         self.services = services
         self.clock = services.clock
+        self.wall_clock = wall_clock
         self.model = model
         self.settings = settings or Settings()
         self.faults: set[str] = set(faults or [])
@@ -258,6 +271,123 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
 
     def _now_iso(self) -> str:
         return iso(self.clock.now())
+
+    def _wall_now(self) -> float:
+        wall_clock = getattr(self, "wall_clock", None) or time.time
+        try:
+            return float(wall_clock())
+        except Exception:
+            return time.time()
+
+    def _wall_iso_after(self, seconds: float) -> str:
+        return iso(datetime.fromtimestamp(self._wall_now() + float(seconds), tz=timezone.utc))
+
+    def _model_event_log(self) -> list[dict[str, Any]] | None:
+        current = self.model
+        for _ in range(4):
+            if current is None:
+                return None
+            events = getattr(current, "events", None)
+            if isinstance(events, list):
+                return events
+            current = getattr(current, "inner", None)
+        return None
+
+    def _model_event_count(self) -> int:
+        events = self._model_event_log()
+        if events is None:
+            return 0
+        try:
+            return len(events)
+        except Exception:
+            return 0
+
+    def _trace_model_events(
+        self, run: dict[str, Any], work: dict[str, Any], agent_id: str, start: int
+    ) -> None:
+        events = self._model_event_log()
+        if events is None:
+            return
+        try:
+            snapshot = list(events[start:])
+        except Exception:
+            return
+        work_id = work.get("work_item_id")
+        run_id = run.get("run_id")
+        for raw in snapshot:
+            if not isinstance(raw, dict):
+                continue
+            if raw.get("work_item_id") not in (None, work_id):
+                continue
+            if raw.get("run_id") not in (None, run_id):
+                continue
+            data = dict(raw)
+            data.setdefault("run_id", run_id)
+            event_name = str(data.get("event") or "model_event")
+            kind = TraceKind.MODEL_CALL if event_name in {"model_retry", "model_fallback"} else TraceKind.ERROR
+            self._trace_now(
+                kind,
+                work_item_id=work_id,
+                prospect_id=work.get("prospect_id"),
+                agent_id=agent_id,
+                model=data.get("answer_model") or data.get("to_model") or data.get("model"),
+                data=data,
+            )
+
+    def _model_failure_details(self, exc: BaseException) -> dict[str, Any] | None:
+        if isinstance(exc, ModelProviderError):
+            error_class = getattr(exc, "error_class", None) or TRANSIENT
+            status_code = getattr(exc, "status_code", None)
+            retry_after = getattr(exc, "retry_after", None)
+            label = getattr(exc, "error_label", None)
+            if label:
+                detail = str(label)
+            elif status_code is not None:
+                detail = f"http_{status_code}"
+            else:
+                detail = "provider_error"
+            return {
+                "error_class": error_class,
+                "status_code": status_code,
+                "retry_after": retry_after,
+                "detail": detail,
+            }
+        if isinstance(exc, PromptBudgetExceeded):
+            return {
+                "error_class": PERMANENT,
+                "status_code": None,
+                "retry_after": None,
+                "detail": "prompt_budget_exceeded",
+            }
+        return None
+
+    def _settle_partial_usage(
+        self,
+        reservation_id: str,
+        partial: list[dict[str, Any]],
+        agent,
+        fallback_note: str,
+    ) -> bool:
+        try:
+            input_tokens = sum(int(row.get("input_tokens") or 0) for row in partial)
+            output_tokens = sum(int(row.get("output_tokens") or 0) for row in partial)
+            cost_usd = round(sum(float(row.get("cost_usd") or 0.0) for row in partial), 6)
+            model = str(
+                partial[-1].get("model")
+                or agent.model.model
+                or "scripted-operator-v1"
+            )
+            self.spend.settle(
+                reservation_id,
+                actual_usd=cost_usd,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                model=model,
+            )
+            return True
+        except Exception:
+            self.spend.release(reservation_id, fallback_note)
+            return False
 
     def _control(self, conn=None) -> dict[str, Any]:
         if conn is not None:
@@ -2121,10 +2251,14 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             payload.update(cmd.repair)
         now_iso = self._now_iso()
         original_cause = letter["original_cause"] or letter["cause"]
+        # A model failure says nothing about the work itself, so a redriven item
+        # gets the full retry ladder again.
+        model_failure = str(original_cause or "").startswith("model_")
+        retry_count = 0 if model_failure else int(work["retry_count"] or 0) + 1
         conn.execute(
-            "UPDATE work_items SET payload=?, status=?, failure_cause=NULL, updated_at=?, retry_count=retry_count+1 "
-            "WHERE work_item_id=?",
-            (json.dumps(payload, sort_keys=True), WorkStatus.QUEUED.value, now_iso, work["work_item_id"]),
+            "UPDATE work_items SET payload=?, status=?, failure_cause=NULL, next_retry_at=NULL, "
+            "updated_at=?, retry_count=? WHERE work_item_id=?",
+            (json.dumps(payload, sort_keys=True), WorkStatus.QUEUED.value, now_iso, retry_count, work["work_item_id"]),
         )
         conn.execute(
             "UPDATE dead_letters SET status='redriven', resolved_at=?, resolution=?, original_cause=? WHERE letter_id=?",
@@ -2516,6 +2650,165 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                               "source_id": work["work_item_id"], "quarantined": True})
         return {"status": "quarantined", "work_item_id": work["work_item_id"], "letter_id": letter_id, "cause": cause}
 
+    def _dead_letter_model_work(
+        self,
+        conn,
+        *,
+        run: dict[str, Any],
+        work: dict[str, Any],
+        cause: str,
+        details: dict[str, Any],
+        now_iso: str,
+        retry_count: int,
+    ) -> dict[str, Any]:
+        letter_id = self._record_quarantine(
+            conn,
+            source_table="work_items",
+            source_id=work["work_item_id"],
+            cause=cause,
+            payload=self._safe_json(work["payload"]),
+            ts=now_iso,
+        )
+        conn.execute(
+            "UPDATE work_items SET status=?, failure_cause=?, next_retry_at=NULL, updated_at=? "
+            "WHERE work_item_id=?",
+            (WorkStatus.DEAD_LETTER.value, cause, now_iso, work["work_item_id"]),
+        )
+        conn.execute(
+            "UPDATE runs SET status='failed', returned_at=? WHERE run_id=?",
+            (now_iso, run["run_id"]),
+        )
+        conn.execute(
+            "UPDATE leases SET status='released' WHERE lease_id=?",
+            (run["lease_id"],),
+        )
+        self._trace(
+            conn,
+            TraceKind.DEAD_LETTER,
+            work_item_id=work["work_item_id"],
+            prospect_id=work["prospect_id"],
+            data={
+                "event": "model_dead_letter",
+                "letter_id": letter_id,
+                "cause": cause,
+                "error_class": details["error_class"],
+                "status_code": details["status_code"],
+                "source_table": "work_items",
+                "source_id": work["work_item_id"],
+                "retry_count": retry_count,
+                "external_effect": False,
+            },
+        )
+        return {
+            "status": "dead_lettered",
+            "work_item_id": work["work_item_id"],
+            "letter_id": letter_id,
+            "cause": cause,
+            "error_class": details["error_class"],
+            "status_code": details["status_code"],
+            "model_failure": True,
+        }
+
+    def _handle_model_failure(
+        self,
+        run: dict[str, Any],
+        work: dict[str, Any],
+        exc: BaseException,
+    ) -> dict[str, Any]:
+        details = self._model_failure_details(exc)
+        if details is None:
+            raise exc
+        error_class = details["error_class"]
+        if error_class not in {TRANSIENT, PROVIDER_BLOCKED, PERMANENT}:
+            error_class = TRANSIENT
+            details = {**details, "error_class": error_class}
+        cause = f"model_{error_class}:{details['detail']}"
+        now_iso = self._now_iso()
+        with self._write_tx() as conn:
+            fresh = conn.execute(
+                "SELECT retry_count FROM work_items WHERE work_item_id=?",
+                (work["work_item_id"],),
+            ).fetchone()
+            retry_count = int(fresh["retry_count"] or 0) if fresh is not None else int(work.get("retry_count") or 0)
+
+            if error_class == PERMANENT:
+                return self._dead_letter_model_work(
+                    conn,
+                    run=run,
+                    work=work,
+                    cause=cause,
+                    details=details,
+                    now_iso=now_iso,
+                    retry_count=retry_count,
+                )
+
+            if error_class == TRANSIENT:
+                if retry_count >= len(MODEL_RETRY_DELAY_SECONDS):
+                    return self._dead_letter_model_work(
+                        conn,
+                        run=run,
+                        work=work,
+                        cause=cause,
+                        details=details,
+                        now_iso=now_iso,
+                        retry_count=retry_count,
+                    )
+                delay = MODEL_RETRY_DELAY_SECONDS[retry_count]
+                next_retry_count = retry_count + 1
+            else:
+                delay = MODEL_PROVIDER_BLOCKED_RETRY_SECONDS
+                next_retry_count = retry_count
+
+            next_retry_at = self._wall_iso_after(delay)
+            conn.execute(
+                "UPDATE work_items SET status=?, failure_cause=?, next_retry_at=?, retry_count=?, "
+                "updated_at=? WHERE work_item_id=?",
+                (
+                    WorkStatus.DEFERRED.value,
+                    cause,
+                    next_retry_at,
+                    next_retry_count,
+                    now_iso,
+                    work["work_item_id"],
+                ),
+            )
+            conn.execute(
+                "UPDATE runs SET status='deferred', returned_at=? WHERE run_id=?",
+                (now_iso, run["run_id"]),
+            )
+            conn.execute(
+                "UPDATE leases SET status='released' WHERE lease_id=?",
+                (run["lease_id"],),
+            )
+            self._trace(
+                conn,
+                TraceKind.ERROR,
+                work_item_id=work["work_item_id"],
+                prospect_id=work["prospect_id"],
+                data={
+                    "event": "model_deferred",
+                    "reason": cause,
+                    "cause": cause,
+                    "error_class": error_class,
+                    "status_code": details["status_code"],
+                    "retry_count": next_retry_count,
+                    "retry_delay_seconds": delay,
+                    "next_retry_at": next_retry_at,
+                    "model_calls": 0,
+                },
+            )
+            return {
+                "status": "deferred",
+                "work_item_id": work["work_item_id"],
+                "reason": cause,
+                "cause": cause,
+                "error_class": error_class,
+                "status_code": details["status_code"],
+                "next_retry_at": next_retry_at,
+                "retry_count": next_retry_count,
+                "model_failure": True,
+            }
+
     @staticmethod
     def _safe_json(value: Any) -> dict[str, Any]:
         try:
@@ -2661,6 +2954,8 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 self._trace(conn, TraceKind.CONTROL, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
                             data={"event": "run_fenced", "reason": exc.reason, "run_id": run_row["run_id"]})
             return {"status": "fenced", "work_item_id": work["work_item_id"], "reason": exc.reason}
+        except (ModelProviderError, PromptBudgetExceeded) as exc:
+            return self._handle_model_failure(run_row, work, exc)
         except Exception as exc:  # noqa: BLE001 - leave durable state for restart recovery
             self._trace_now(TraceKind.ERROR, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
                             data={"event": "work_error", "error_type": type(exc).__name__, "message": str(exc)[:300],
@@ -3052,33 +3347,18 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             contact_id=self._contact_id_for_work(work, work_payload),
             control_check=control_check,
         )
+        event_start = self._model_event_count()
         try:
             result = self.agent_runtime.invoke(invocation)
         except FencedRun as exc:
             partial = list(getattr(exc, "partial_usage", None) or [])
             if partial:
-                try:
-                    input_tokens = sum(int(row.get("input_tokens") or 0) for row in partial)
-                    output_tokens = sum(int(row.get("output_tokens") or 0) for row in partial)
-                    cost_usd = round(
-                        sum(float(row.get("cost_usd") or 0.0) for row in partial), 6
-                    )
-                    model = str(
-                        partial[-1].get("model")
-                        or agent.model.model
-                        or "scripted-operator-v1"
-                    )
-                    self.spend.settle(
-                        reservation_id,
-                        actual_usd=cost_usd,
-                        input_tokens=input_tokens,
-                        output_tokens=output_tokens,
-                        model=model,
-                    )
-                except Exception:
-                    self.spend.release(reservation_id, "fenced_settlement_failed")
+                self._settle_partial_usage(
+                    reservation_id, partial, agent, "fenced_settlement_failed"
+                )
             else:
                 self.spend.release(reservation_id, "fenced_before_model_usage")
+            self._trace_model_events(run, work, agent.agent_id, event_start)
             self._trace_now(
                 TraceKind.CONTROL,
                 work_item_id=work["work_item_id"],
@@ -3094,20 +3374,39 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             )
             raise
         except Exception as exc:
-            self.spend.release(reservation_id, "model_call_failed")
+            model_failure = self._model_failure_details(exc)
+            partial = list(getattr(exc, "partial_usage", None) or [])
+            if model_failure is not None and partial:
+                self._settle_partial_usage(
+                    reservation_id, partial, agent, "model_call_failed"
+                )
+            else:
+                self.spend.release(reservation_id, "model_call_failed")
+            self._trace_model_events(run, work, agent.agent_id, event_start)
+            error_data: dict[str, Any] = {
+                "event": "model_error",
+                "error_type": type(exc).__name__,
+                "framework": FRAMEWORK_NAME,
+                "framework_entrypoint": FRAMEWORK_ENTRYPOINT,
+            }
+            if model_failure is not None:
+                error_data.update(
+                    {
+                        "error_class": model_failure["error_class"],
+                        "status_code": model_failure["status_code"],
+                        "retry_after": model_failure["retry_after"],
+                        "cause": f"model_{model_failure['error_class']}:{model_failure['detail']}",
+                    }
+                )
             self._trace_now(
                 TraceKind.ERROR,
                 work_item_id=work["work_item_id"],
                 prospect_id=work["prospect_id"],
                 agent_id=agent.agent_id,
-                data={
-                    "event": "model_error",
-                    "error_type": type(exc).__name__,
-                    "framework": FRAMEWORK_NAME,
-                    "framework_entrypoint": FRAMEWORK_ENTRYPOINT,
-                },
+                data=error_data,
             )
             raise
+        self._trace_model_events(run, work, agent.agent_id, event_start)
         if result.checkpoint_reused:
             self.spend.release(reservation_id, "checkpoint_reused")
         else:
@@ -5252,6 +5551,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         processed = 0
         dispatched = 0
         statuses: list[str] = []
+        consecutive_model_failures = 0
         for _ in range(max_steps):
             progressed = False
             if dispatch:
@@ -5266,14 +5566,30 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 break
             status = result.get("status")
             statuses.append(status)
-            if status in {"stopped", "skipped_active_lease", "deferred"}:
+            if status in {"stopped", "skipped_active_lease"}:
                 break
+            model_failure = bool(result.get("model_failure"))
+            if status == "deferred":
+                if not model_failure:
+                    break
+                consecutive_model_failures += 1
+                if result.get("error_class") == PROVIDER_BLOCKED:
+                    break
+                if consecutive_model_failures >= 3:
+                    break
+                continue
+            if status == "dead_lettered" and model_failure:
+                consecutive_model_failures += 1
+                if consecutive_model_failures >= 3:
+                    break
+                continue
             if status in {"quarantined"}:
                 progressed = True
                 continue
             if status == "error":
                 break
             processed += 1
+            consecutive_model_failures = 0
             progressed = True
             if not dispatch:
                 continue

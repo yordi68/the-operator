@@ -719,7 +719,7 @@ class HeartbeatMixin:
             self._schedule_stale_opportunities(conn, now, now_iso, counts)
             self._schedule_weekly_reports(conn, now, now_iso, counts)
             deferred_rows = conn.execute(
-                "SELECT work_item_id, failure_cause FROM work_items WHERE status='deferred' "
+                "SELECT work_item_id, failure_cause, next_retry_at FROM work_items WHERE status='deferred' "
                 "ORDER BY updated_at, rowid"
             ).fetchall()
             try:
@@ -727,6 +727,17 @@ class HeartbeatMixin:
             except Exception:
                 owner_version = None
             day = self._now().date().isoformat()
+            try:
+                if hasattr(self, "_wall_now"):
+                    wall_now = float(self._wall_now())
+                else:
+                    import time as _time
+
+                    wall_now = float(_time.time())
+            except Exception:
+                import time as _time
+
+                wall_now = float(_time.time())
             requeue_rows = []
             for row in deferred_rows:
                 cause = row["failure_cause"] or ""
@@ -739,11 +750,21 @@ class HeartbeatMixin:
                     # Still under the same owner spend limits: avoid a defer/requeue
                     # churn loop until limits or the accounting day change.
                     continue
+                next_retry_at = row["next_retry_at"] if "next_retry_at" in row.keys() else None
+                if next_retry_at:
+                    try:
+                        retry_dt = parse_iso(next_retry_at)
+                    except Exception:
+                        retry_dt = None
+                    if retry_dt is not None and retry_dt.timestamp() > wall_now:
+                        # Deferred model failure: real wall time has not reached
+                        # its next retry slot yet.
+                        continue
                 requeue_rows.append(row)
             if requeue_rows:
                 for row in requeue_rows:
                     conn.execute(
-                        "UPDATE work_items SET status='queued', updated_at=? "
+                        "UPDATE work_items SET status='queued', next_retry_at=NULL, updated_at=? "
                         "WHERE work_item_id=? AND status='deferred'",
                         (now_iso, row["work_item_id"]),
                     )

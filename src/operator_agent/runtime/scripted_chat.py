@@ -234,6 +234,18 @@ class ScriptedChatModel(BaseChatModel):
         )
         self.call_count += 1
         response: ModelResponse = self.scripted_model.invoke(task)
+        self.usage_records.append(
+            {
+                "input_tokens": response.usage.input_tokens,
+                "output_tokens": response.usage.output_tokens,
+                "cost_usd": response.usage.cost_usd,
+                "latency_ms": response.usage.latency_ms,
+                "model": response.model,
+                "kind": base_task.kind,
+                "agent_id": base_task.agent_id,
+                "finish_reason": response.finish_reason,
+            }
+        )
         if self.budget_tokens is not None:
             scoped_text = (
                 (base_task.instructions or "")
@@ -255,22 +267,15 @@ class ScriptedChatModel(BaseChatModel):
                 response.usage.input_tokens if self.call_count == 1 else 0
             )
             if max(scoped_tokens, first_turn_tokens) > self.budget_tokens:
-                raise PromptBudgetExceeded(
+                exc = PromptBudgetExceeded(
                     f"prompt tokens {max(scoped_tokens, first_turn_tokens)} exceed role budget "
                     f"{self.budget_tokens} for {base_task.agent_id}/{base_task.kind}"
                 )
-        self.usage_records.append(
-            {
-                "input_tokens": response.usage.input_tokens,
-                "output_tokens": response.usage.output_tokens,
-                "cost_usd": response.usage.cost_usd,
-                "latency_ms": response.usage.latency_ms,
-                "model": response.model,
-                "kind": base_task.kind,
-                "agent_id": base_task.agent_id,
-                "finish_reason": response.finish_reason,
-            }
-        )
+                try:
+                    exc.partial_usage = [dict(row) for row in self.usage_records]
+                except Exception:
+                    pass
+                raise exc
         output = response.output
         reasoning_content = getattr(response, "reasoning_content", None)
         additional_kwargs = (

@@ -614,10 +614,15 @@ CREATE TABLE IF NOT EXISTS simhours_webhooks (
 );
 """
 
+MIGRATION_004 = """
+ALTER TABLE work_items ADD COLUMN next_retry_at TEXT;
+"""
+
 MIGRATIONS: list[tuple[int, str]] = [
     (1, MIGRATION_001),
     (2, MIGRATION_002),
     (3, MIGRATION_003),
+    (4, MIGRATION_004),
 ]
 
 

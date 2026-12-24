@@ -69,6 +69,11 @@ class Settings:
     model_name: str = "scripted-operator-v1"
     model_base_url: str | None = None
     model_api_key: str | None = None
+    model_fallback_name: str | None = None
+    model_fallback_base_url: str | None = None
+    model_fallback_api_key: str | None = None
+    model_timeout_seconds: float = 45.0
+    model_retry_budget_seconds: float = 45.0
     simhours_base_url: str | None = None
     simhours_api_key: str | None = None
     forge_base_url: str | None = None
@@ -225,6 +230,34 @@ class Settings:
             value = env.get(env_name)
             if value:
                 kwargs[field_name] = value
+        fallback_name = env.get("OPERATOR_MODEL_FALLBACK_NAME", "").strip()
+        if fallback_name:
+            kwargs["model_fallback_name"] = fallback_name
+        fallback_base_url = env.get("OPERATOR_MODEL_FALLBACK_BASE_URL", "").strip()
+        if fallback_base_url:
+            if not fallback_base_url.startswith(("http://", "https://")):
+                raise ConfigError("OPERATOR_MODEL_FALLBACK_BASE_URL must be an http(s) URL")
+            kwargs["model_fallback_base_url"] = fallback_base_url
+        fallback_api_key = env.get("OPERATOR_MODEL_FALLBACK_API_KEY", "").strip()
+        if fallback_api_key:
+            kwargs["model_fallback_api_key"] = fallback_api_key
+        timeout_value = env.get("OPERATOR_MODEL_TIMEOUT_SECONDS")
+        if timeout_value:
+            try:
+                parsed_timeout = float(timeout_value)
+                if parsed_timeout > 0:
+                    kwargs["model_timeout_seconds"] = parsed_timeout
+                    kwargs["model_retry_budget_seconds"] = parsed_timeout
+            except ValueError:
+                pass
+        retry_budget_value = env.get("OPERATOR_MODEL_RETRY_BUDGET_SECONDS")
+        if retry_budget_value:
+            try:
+                parsed_budget = float(retry_budget_value)
+                if parsed_budget > 0:
+                    kwargs["model_retry_budget_seconds"] = parsed_budget
+            except ValueError:
+                pass
         if extra:
             kwargs["extra"] = extra
         if not kwargs["sandbox_only"] and env.get("OPERATOR_ALLOW_LIVE") != "1":
