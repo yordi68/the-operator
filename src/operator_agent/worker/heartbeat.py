@@ -1,15 +1,32 @@
-"""Phase 1 heartbeat hooks: approval expiry, lease recovery and an idle tick.
+"""Heartbeat and scheduler: expiry, lease recovery and due-work enqueueing.
 
-The heartbeat is deliberately model-free: it only performs durable bookkeeping
-in SQLite. Phase 3 adds scheduling/follow-up jobs on top of this mixin.
+The heartbeat is deliberately model-free: it performs durable bookkeeping and
+enqueues each due occurrence once using a durable slot key. Phase 3 adds
+follow-up, stale-obligation, delivery-status-check and weekly-report jobs plus
+stale spend-reservation cleanup.
 """
 from __future__ import annotations
 
-from datetime import datetime
+import hashlib
+import json
+from datetime import datetime, timedelta
 from typing import Any
 
 from ..contracts.common import TraceKind
 from ..persistence.db import iso, parse_iso
+
+TERMINAL_OPPORTUNITY_STAGES = {
+    "opted_out",
+    "declined",
+    "call_booked",
+    "pilot_ordered",
+    "pilot_signed",
+    "handed_to_owner",
+    "won",
+    "lost",
+}
+TERMINAL_DELIVERY_STATUSES = {"delivered", "completed", "cancelled", "canceled", "rejected", "failed"}
+ACTIVE_OPPORTUNITY_STAGES = {"new", "researching", "researched", "contacted", "replied", "qualified"}
 
 
 class HeartbeatMixin:
@@ -150,15 +167,578 @@ class HeartbeatMixin:
         with self.db.transaction() as conn:
             return self._recover_expired_leases_in_tx(conn, now, now_iso)
 
+    # ------------------------------------------------------------------ scheduler
+    @staticmethod
+    def _scheduler_flow_id(seed: str) -> str:
+        return hashlib.sha256(f"operator-flow:{seed}".encode("utf-8")).hexdigest()[:32]
+
+    def _slot_state(self, conn, job_key: str, due_at: str, now_iso: str, status: str) -> str:
+        existing = conn.execute(
+            "SELECT * FROM scheduler_slots WHERE job_key=?", (job_key,)
+        ).fetchone()
+        if existing is None:
+            conn.execute(
+                "INSERT INTO scheduler_slots(job_key, due_at, status, created_at, work_item_id) "
+                "VALUES(?,?,?,?,NULL)",
+                (job_key, due_at, status, now_iso),
+            )
+            return "new"
+        if existing["status"] in {"deferred", "deferred_pending_approval"}:
+            if existing["status"] == status:
+                return "duplicate"
+            conn.execute(
+                "UPDATE scheduler_slots SET status=?, due_at=?, created_at=? WHERE job_key=?",
+                (status, due_at, now_iso, job_key),
+            )
+            return "retry"
+        return "duplicate"
+
+    def _prospect_has_pending_approval(self, conn, prospect_id: str | None) -> bool:
+        if not prospect_id:
+            return False
+        row = conn.execute(
+            "SELECT 1 FROM approvals a JOIN outbox_actions o ON o.action_id = a.action_id "
+            "WHERE a.status='pending' AND o.prospect_id=? LIMIT 1",
+            (prospect_id,),
+        ).fetchone()
+        return row is not None
+
+    def _opportunity_has_follow_up_work(self, conn, opp_id: str) -> bool:
+        row = conn.execute(
+            "SELECT 1 FROM work_items WHERE opportunity_id=? AND purpose='follow_up' "
+            "AND status IN ('queued','processing') LIMIT 1",
+            (opp_id,),
+        ).fetchone()
+        return row is not None
+
+    def _opp_contact_id(self, conn, opp_row) -> str | None:
+        contact_id = opp_row["contact_id"]
+        if contact_id:
+            return contact_id
+        contact = conn.execute(
+            "SELECT contact_id FROM contacts WHERE prospect_id=? ORDER BY contact_id LIMIT 1",
+            (opp_row["prospect_id"],),
+        ).fetchone()
+        return contact["contact_id"] if contact else None
+
+    def _enqueue_scheduled_work(
+        self,
+        conn,
+        *,
+        purpose: str,
+        cause_key: str,
+        job_key: str,
+        due_at: str,
+        prospect_id: str | None,
+        opportunity_id: str | None,
+        payload: dict[str, Any],
+        trace_event: str,
+        now_iso: str,
+    ) -> str | None:
+        work_item_id, created = self._enqueue_work(
+            conn,
+            purpose=purpose,
+            cause_key=cause_key,
+            prospect_id=prospect_id,
+            opportunity_id=opportunity_id,
+            payload=payload,
+            created_at=now_iso,
+        )
+        conn.execute(
+            "UPDATE scheduler_slots SET status='queued', work_item_id=?, due_at=? WHERE job_key=?",
+            (work_item_id, due_at, job_key),
+        )
+        if created:
+            self._trace(
+                conn,
+                TraceKind.HEARTBEAT,
+                work_item_id=work_item_id,
+                prospect_id=prospect_id,
+                data={
+                    "event": trace_event,
+                    "job_key": job_key,
+                    "due_slot": due_at,
+                    "purpose": purpose,
+                    "work_item_id": work_item_id,
+                    "model_calls": 0,
+                },
+            )
+            return work_item_id
+        return None
+
+    def _schedule_follow_ups(self, conn, now: datetime, now_iso: str, counts: dict[str, int]) -> None:
+        rows = conn.execute(
+            "SELECT * FROM opportunities WHERE next_follow_up_at IS NOT NULL "
+            "AND next_follow_up_at <= ? ORDER BY next_follow_up_at, rowid",
+            (now_iso,),
+        ).fetchall()
+        for opp in rows:
+            if opp["stage"] in TERMINAL_OPPORTUNITY_STAGES:
+                continue
+            contact_id = self._opp_contact_id(conn, opp)
+            if not contact_id:
+                continue
+            fields = json.loads(opp["fields"] or "{}")
+            if (
+                int(fields.get("follow_up_count", 0)) >= int(self.settings.max_follow_ups)
+                or fields.get("cadence_exhausted")
+                or self._is_suppressed(conn, contact_id)
+                or self._on_hold(conn, contact_id)
+            ):
+                continue
+            due_slot = opp["next_follow_up_at"]
+            job_key = f"follow_up:{opp['opportunity_id']}:{due_slot}"
+            if self._opportunity_has_follow_up_work(conn, opp["opportunity_id"]):
+                continue
+            if self._prospect_has_pending_approval(conn, opp["prospect_id"]):
+                state = self._slot_state(conn, job_key, due_slot, now_iso, "deferred_pending_approval")
+                if state != "duplicate":
+                    counts["deferred_jobs"] = counts.get("deferred_jobs", 0) + 1
+                continue
+            if self._slot_state(conn, job_key, due_slot, now_iso, "claimed") == "duplicate":
+                continue
+            flow_id = self._scheduler_flow_id(job_key)
+            payload = {
+                "prospect_id": opp["prospect_id"],
+                "opportunity_id": opp["opportunity_id"],
+                "contact_id": contact_id,
+                "scheduled": True,
+                "slot": due_slot,
+                "scheduled_reason": "follow_up_due",
+                "flow_trace_id": flow_id,
+            }
+            created = self._enqueue_scheduled_work(
+                conn,
+                purpose="follow_up",
+                cause_key=f"scheduler:follow_up:{opp['opportunity_id']}:{due_slot}",
+                job_key=job_key,
+                due_at=due_slot,
+                prospect_id=opp["prospect_id"],
+                opportunity_id=opp["opportunity_id"],
+                payload=payload,
+                trace_event="follow_up_scheduled",
+                now_iso=now_iso,
+            )
+            if created:
+                counts["follow_ups"] = counts.get("follow_ups", 0) + 1
+
+    def _schedule_stale_opportunities(self, conn, now: datetime, now_iso: str, counts: dict[str, int]) -> None:
+        stale_hours = int(getattr(self.settings, "stale_opportunity_hours", 168))
+        if stale_hours <= 0:
+            return
+        cutoff = iso(now - timedelta(hours=stale_hours))
+        rows = conn.execute(
+            "SELECT o.* FROM opportunities o WHERE o.next_follow_up_at IS NULL "
+            "AND o.updated_at <= ? AND EXISTS ("
+            "SELECT 1 FROM commitments c WHERE c.prospect_id=o.prospect_id AND c.status='open'"
+            ") ORDER BY o.updated_at, o.rowid",
+            (cutoff,),
+        ).fetchall()
+        for opp in rows:
+            if opp["stage"] in TERMINAL_OPPORTUNITY_STAGES:
+                continue
+            if opp["stage"] not in ACTIVE_OPPORTUNITY_STAGES:
+                continue
+            contact_id = self._opp_contact_id(conn, opp)
+            if not contact_id:
+                continue
+            fields = json.loads(opp["fields"] or "{}")
+            if (
+                int(fields.get("follow_up_count", 0)) >= int(self.settings.max_follow_ups)
+                or fields.get("cadence_exhausted")
+                or self._is_suppressed(conn, contact_id)
+                or self._on_hold(conn, contact_id)
+            ):
+                continue
+            if self._opportunity_has_follow_up_work(conn, opp["opportunity_id"]):
+                continue
+            try:
+                updated = parse_iso(opp["updated_at"])
+                due_at = iso(updated + timedelta(hours=stale_hours)) if updated else now_iso
+            except Exception:
+                due_at = now_iso
+            job_key = f"stale_opportunity:{opp['opportunity_id']}:{due_at}"
+            if self._prospect_has_pending_approval(conn, opp["prospect_id"]):
+                state = self._slot_state(conn, job_key, due_at, now_iso, "deferred_pending_approval")
+                if state != "duplicate":
+                    counts["deferred_jobs"] = counts.get("deferred_jobs", 0) + 1
+                continue
+            if self._slot_state(conn, job_key, due_at, now_iso, "claimed") == "duplicate":
+                continue
+            flow_id = self._scheduler_flow_id(job_key)
+            payload = {
+                "prospect_id": opp["prospect_id"],
+                "opportunity_id": opp["opportunity_id"],
+                "contact_id": contact_id,
+                "scheduled": True,
+                "slot": due_at,
+                "stale": True,
+                "scheduled_reason": "stale_open_obligation",
+                "flow_trace_id": flow_id,
+            }
+            created = self._enqueue_scheduled_work(
+                conn,
+                purpose="follow_up",
+                cause_key=f"scheduler:stale_follow_up:{opp['opportunity_id']}:{due_at}",
+                job_key=job_key,
+                due_at=due_at,
+                prospect_id=opp["prospect_id"],
+                opportunity_id=opp["opportunity_id"],
+                payload=payload,
+                trace_event="stale_opportunity_scheduled",
+                now_iso=now_iso,
+            )
+            if created:
+                counts["stale_opportunities"] = counts.get("stale_opportunities", 0) + 1
+
+    def _schedule_weekly_reports(self, conn, now: datetime, now_iso: str, counts: dict[str, int]) -> None:
+        interval_days = int(getattr(self.settings, "weekly_report_interval_days", 7))
+        if interval_days <= 0:
+            return
+        goal = conn.execute(
+            "SELECT * FROM goals WHERE active=1 ORDER BY created_at DESC, rowid DESC LIMIT 1"
+        ).fetchone()
+        if goal is None or not goal["window_start"]:
+            return
+        try:
+            start = parse_iso(goal["window_start"])
+        except Exception:
+            return
+        if start is None:
+            return
+        interval = timedelta(days=interval_days)
+        period = 1
+        while period <= 520:
+            due_at = iso(start + interval * period)
+            if parse_iso(due_at) > now:
+                break
+            job_key = f"weekly_report:{goal['goal_id']}:{due_at}"
+            if self._slot_state(conn, job_key, due_at, now_iso, "claimed") != "duplicate":
+                flow_id = self._scheduler_flow_id(job_key)
+                payload = {
+                    "scheduled": True,
+                    "slot": due_at,
+                    "period": period,
+                    "goal_id": goal["goal_id"],
+                    "scheduled_reason": "weekly_report",
+                    "flow_trace_id": flow_id,
+                }
+                created = self._enqueue_scheduled_work(
+                    conn,
+                    purpose="weekly_report",
+                    cause_key=f"scheduler:weekly_report:{goal['goal_id']}:{due_at}",
+                    job_key=job_key,
+                    due_at=due_at,
+                    prospect_id=None,
+                    opportunity_id=None,
+                    payload=payload,
+                    trace_event="weekly_report_scheduled",
+                    now_iso=now_iso,
+                )
+                if created:
+                    counts["weekly_reports"] = counts.get("weekly_reports", 0) + 1
+            period += 1
+
+    def _claim_delivery_status_checks(self, conn, now: datetime, now_iso: str) -> list[dict[str, Any]]:
+        interval_hours = int(getattr(self.settings, "delivery_status_check_interval_hours", 24))
+        if interval_hours <= 0:
+            return []
+        interval = timedelta(hours=interval_hours)
+        rows = conn.execute(
+            "SELECT * FROM delivery_orders ORDER BY updated_at, rowid"
+        ).fetchall()
+        claims: list[dict[str, Any]] = []
+        for order in rows:
+            if order["status"] in TERMINAL_DELIVERY_STATUSES:
+                continue
+            try:
+                updated = parse_iso(order["updated_at"])
+                if updated is None:
+                    continue
+                due_at = iso(updated + interval)
+                if parse_iso(due_at) > now:
+                    continue
+            except Exception:
+                continue
+            job_key = f"delivery_status_check:{order['order_id']}:{due_at}"
+            if self._slot_state(conn, job_key, due_at, now_iso, "checking") == "duplicate":
+                continue
+            claims.append({"order": dict(order), "job_key": job_key, "due_at": due_at})
+        return claims
+
+    def _process_delivery_status_claims(self, claims: list[dict[str, Any]], counts: dict[str, int]) -> None:
+        for claim in claims:
+            order = claim["order"]
+            order_id = order["order_id"]
+            job_key = claim["job_key"]
+            try:
+                status_result = self.services.delivery.order_status(order_id)
+            except Exception as exc:  # noqa: BLE001 - outage leaves the slot retryable
+                with self.db.transaction() as conn:
+                    conn.execute(
+                        "UPDATE scheduler_slots SET status='deferred' WHERE job_key=?", (job_key,)
+                    )
+                    self._trace(
+                        conn,
+                        TraceKind.HEARTBEAT,
+                        prospect_id=order.get("prospect_id"),
+                        data={
+                            "event": "delivery_status_check",
+                            "order_id": order_id,
+                            "job_key": job_key,
+                            "result": "deferred",
+                            "error_type": type(exc).__name__,
+                            "model_calls": 0,
+                        },
+                    )
+                counts["deferred_jobs"] = counts.get("deferred_jobs", 0) + 1
+                continue
+            now_iso = self._now_iso()
+            with self.db.transaction() as conn:
+                if self._control(conn)["stopped"]:
+                    conn.execute(
+                        "UPDATE scheduler_slots SET status='deferred' WHERE job_key=?", (job_key,)
+                    )
+                    counts["deferred_jobs"] = counts.get("deferred_jobs", 0) + 1
+                    continue
+                conn.execute(
+                    "UPDATE scheduler_slots SET status='checked' WHERE job_key=?", (job_key,)
+                )
+                counts["delivery_status_checks"] = counts.get("delivery_status_checks", 0) + 1
+                if status_result is None:
+                    self._trace(
+                        conn,
+                        TraceKind.HEARTBEAT,
+                        prospect_id=order.get("prospect_id"),
+                        data={
+                            "event": "delivery_status_check",
+                            "order_id": order_id,
+                            "job_key": job_key,
+                            "result": "not_found",
+                            "model_calls": 0,
+                        },
+                    )
+                    continue
+                new_status = str(status_result.status)
+                previous_status = order["status"]
+                changed = new_status != previous_status
+                conn.execute(
+                    "UPDATE delivery_orders SET status=?, response=?, updated_at=? WHERE order_id=?",
+                    (
+                        new_status,
+                        json.dumps(
+                            {
+                                "order_id": order_id,
+                                "status": new_status,
+                                "detail": getattr(status_result, "detail", None),
+                                "reviewer": getattr(status_result, "reviewer", None),
+                            },
+                            sort_keys=True,
+                        ),
+                        now_iso,
+                        order_id,
+                    ),
+                )
+                opp = None
+                if order.get("opportunity_id"):
+                    opp = conn.execute(
+                        "SELECT * FROM opportunities WHERE opportunity_id=?",
+                        (order["opportunity_id"],),
+                    ).fetchone()
+                if opp is not None:
+                    fields = json.loads(opp["fields"] or "{}")
+                    fields["last_order_status"] = new_status
+                    self._update_opportunity(
+                        conn, opp["opportunity_id"], fields=fields
+                    )
+                work_item_id = None
+                if changed:
+                    contact_id = None
+                    if opp is not None:
+                        contact_id = self._opp_contact_id(conn, opp)
+                    if not contact_id:
+                        pilot_row = conn.execute(
+                            "SELECT signed_by FROM pilots WHERE prospect_id=? ORDER BY created_at DESC LIMIT 1",
+                            (order.get("prospect_id"),),
+                        ).fetchone()
+                        if pilot_row is not None:
+                            contact_id = pilot_row["signed_by"]
+                    if not contact_id and order.get("prospect_id"):
+                        c_row = conn.execute(
+                            "SELECT contact_id FROM contacts WHERE prospect_id=? ORDER BY contact_id LIMIT 1",
+                            (order["prospect_id"],),
+                        ).fetchone()
+                        if c_row is not None:
+                            contact_id = c_row["contact_id"]
+                    if contact_id:
+                        flow_seed = f"delivery_status:{order_id}:{new_status}"
+                        flow_id = self._scheduler_flow_id(flow_seed)
+                        work_item_id, created = self._enqueue_work(
+                            conn,
+                            purpose="pilot_status_update",
+                            cause_key=f"scheduler:pilot_status:{order_id}:{new_status}:{claim['due_at']}",
+                            prospect_id=order.get("prospect_id"),
+                            opportunity_id=order.get("opportunity_id"),
+                            payload={
+                                "order_id": order_id,
+                                "prospect_id": order.get("prospect_id"),
+                                "contact_id": contact_id,
+                                "opportunity_id": order.get("opportunity_id"),
+                                "product_id": order.get("product_id"),
+                                "scheduled": True,
+                                "slot": claim["due_at"],
+                                "scheduled_reason": "delivery_status_changed",
+                                "latest_event": {
+                                    "event_id": f"delivery-check:{order_id}:{new_status}",
+                                    "text": f"Delivery status changed to {new_status}.",
+                                    "subject": f"Order {order_id} status: {new_status}",
+                                    "metadata": {
+                                        "order_id": order_id,
+                                        "status": new_status,
+                                        "previous_status": previous_status,
+                                    },
+                                    "type": "pilot_status_changed",
+                                },
+                                "flow_trace_id": flow_id,
+                            },
+                            created_at=now_iso,
+                        )
+                        if created:
+                            counts["status_updates"] = counts.get("status_updates", 0) + 1
+                self._trace(
+                    conn,
+                    TraceKind.HEARTBEAT,
+                    work_item_id=work_item_id,
+                    prospect_id=order.get("prospect_id"),
+                    data={
+                        "event": "delivery_status_check",
+                        "order_id": order_id,
+                        "job_key": job_key,
+                        "result": "changed" if changed else "unchanged",
+                        "previous_status": previous_status,
+                        "status": new_status,
+                        "status_update_work_item_id": work_item_id,
+                        "model_calls": 0,
+                    },
+                )
+
+    def _scheduler_tick(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        claims: list[dict[str, Any]] = []
+        now = self._now()
+        now_iso = iso(now)
+        with self.db.transaction() as conn:
+            if self._control(conn)["stopped"]:
+                return {"stopped": 1}
+            self._schedule_follow_ups(conn, now, now_iso, counts)
+            self._schedule_stale_opportunities(conn, now, now_iso, counts)
+            self._schedule_weekly_reports(conn, now, now_iso, counts)
+            deferred_rows = conn.execute(
+                "SELECT work_item_id FROM work_items WHERE status='deferred' ORDER BY updated_at, rowid"
+            ).fetchall()
+            if deferred_rows:
+                conn.execute(
+                    "UPDATE work_items SET status='queued', updated_at=? WHERE status='deferred'",
+                    (now_iso,),
+                )
+                counts["requeued_deferred"] = len(deferred_rows)
+                self._trace(
+                    conn,
+                    TraceKind.HEARTBEAT,
+                    data={
+                        "event": "deferred_work_requeued",
+                        "work_item_ids": [row["work_item_id"] for row in deferred_rows[:50]],
+                        "count": len(deferred_rows),
+                        "model_calls": 0,
+                    },
+                )
+            claims = self._claim_delivery_status_checks(conn, now, now_iso)
+        if claims:
+            self._process_delivery_status_claims(claims, counts)
+        return counts
+
+    def _release_stale_spend_reservations(self) -> int:
+        now = self._now()
+        threshold = now - timedelta(seconds=int(self.settings.lease_ttl_seconds))
+        released = 0
+        with self.db.transaction() as conn:
+            if self._control(conn)["stopped"]:
+                return 0
+            running = conn.execute(
+                "SELECT COUNT(*) AS c FROM runs WHERE status='running'"
+            ).fetchone()["c"]
+            if int(running or 0) > 0:
+                return 0
+            rows = conn.execute(
+                "SELECT * FROM spend_reservations WHERE status='held' ORDER BY reserved_at, rowid"
+            ).fetchall()
+            for row in rows:
+                try:
+                    reserved_at = parse_iso(row["reserved_at"])
+                except Exception:
+                    continue
+                if reserved_at is None or reserved_at > threshold:
+                    continue
+                cursor = conn.execute(
+                    "UPDATE spend_reservations SET status='released', actual_usd=0.0, "
+                    "settlement_note='stale_reservation_recovered' "
+                    "WHERE reservation_id=? AND status='held'",
+                    (row["reservation_id"],),
+                )
+                if cursor.rowcount and cursor.rowcount > 0:
+                    released += 1
+                    self._trace(
+                        conn,
+                        TraceKind.SPEND,
+                        agent_id=row["agent_id"],
+                        data={
+                            "event": "stale_reservation_released",
+                            "reservation_id": row["reservation_id"],
+                            "agent_id": row["agent_id"],
+                            "reserved_at": row["reserved_at"],
+                            "model_calls": 0,
+                        },
+                    )
+        return released
+
     # ------------------------------------------------------------------ tick
     def heartbeat_tick(self) -> dict[str, Any]:
-        """Minimal Phase 1 heartbeat: expiry + lease recovery, zero model calls."""
+        """Heartbeat: expiry, lease recovery and due-job scheduling with zero model calls."""
+        if self.is_stopped():
+            return {
+                "expired_approvals": 0,
+                "expired_leases": 0,
+                "fenced_runs": 0,
+                "requeued_work_items": 0,
+                "model_calls": 0,
+                "stopped": True,
+            }
         expired_approvals = self.expire_approvals()
         recovery = self.recover_expired_leases()
-        return {
+        scheduled = self._scheduler_tick()
+        released = self._release_stale_spend_reservations()
+        result: dict[str, Any] = {
             "expired_approvals": expired_approvals,
             "expired_leases": recovery["expired_leases"],
             "fenced_runs": recovery["fenced_runs"],
             "requeued_work_items": recovery["requeued_work_items"],
             "model_calls": 0,
         }
+        if "stopped" in scheduled:
+            result["stopped"] = True
+        for key in (
+            "follow_ups",
+            "stale_opportunities",
+            "weekly_reports",
+            "delivery_status_checks",
+            "status_updates",
+            "deferred_jobs",
+            "requeued_deferred",
+            "released_spend_reservations",
+        ):
+            value = scheduled.get(key, 0)
+            if key == "released_spend_reservations":
+                value = released
+            if value:
+                result[key] = value
+        return result

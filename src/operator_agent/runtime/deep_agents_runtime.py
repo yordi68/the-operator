@@ -245,6 +245,51 @@ class DeepAgentsRuntime:
         except Exception:
             pass
 
+    def scrub_threads(self, work_item_ids: list[str] | set[str]) -> int:
+        """Delete graph checkpoint/write rows for the given work-item threads.
+
+        Used by verified forgetting and retention: removes the full scoped
+        prompt/tool/file payload from disk, then truncates WAL and vacuums the
+        checkpoint database so deleted rows are not left in free pages.
+        """
+        ids = [str(item) for item in work_item_ids if item]
+        if not ids or not self.checkpoint_path.exists():
+            return 0
+        conn = sqlite3.connect(str(self.checkpoint_path), timeout=30.0)
+        deleted = 0
+        try:
+            conn.execute("PRAGMA busy_timeout=30000")
+            tables = {
+                row[0]
+                for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            for work_id in ids:
+                base = f"work:{work_id}"
+                like = base + ":%"
+                if "checkpoints" in tables:
+                    cur = conn.execute(
+                        "DELETE FROM checkpoints WHERE thread_id=? OR thread_id LIKE ?",
+                        (base, like),
+                    )
+                    deleted += max(cur.rowcount or 0, 0)
+                if "writes" in tables:
+                    conn.execute(
+                        "DELETE FROM writes WHERE thread_id=? OR thread_id LIKE ?",
+                        (base, like),
+                    )
+            conn.commit()
+            try:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.Error:
+                pass
+            try:
+                conn.execute("VACUUM")
+            except sqlite3.Error:
+                pass
+        finally:
+            conn.close()
+        return deleted
+
     # ------------------------------------------------------------------ context rendering
     def _task_header(self, inv: RuntimeInvocation) -> str:
         task_context = inv.model_task.task or {}

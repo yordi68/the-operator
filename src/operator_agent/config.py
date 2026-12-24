@@ -80,6 +80,8 @@ class Settings:
     max_follow_ups: int = 3
     follow_up_delay_hours: int = 72
     weekly_report_interval_days: int = 7
+    stale_opportunity_hours: int = 168
+    delivery_status_check_interval_hours: int = 24
     langfuse_public_key: str | None = None
     langfuse_secret_key: str | None = None
     langfuse_base_url: str | None = None

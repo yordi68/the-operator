@@ -681,6 +681,28 @@ class Database:
                 applied.append(version)
         return applied
 
+    def compact(self) -> None:
+        """Checkpoint WAL contents into the DB and rebuild the file after forgetting."""
+        if self._memory_conn is not None:
+            with self._lock:
+                try:
+                    self._memory_conn.execute("VACUUM")
+                except sqlite3.Error:
+                    pass
+            return
+        conn = self._new_connection()
+        try:
+            try:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.Error:
+                pass
+            try:
+                conn.execute("VACUUM")
+            except sqlite3.Error:
+                pass
+        finally:
+            conn.close()
+
     def close(self) -> None:
         if self._memory_conn is not None:
             self._memory_conn.close()

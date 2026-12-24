@@ -1426,7 +1426,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 (reason, now_iso, row["action_id"]),
             )
             conn.execute(
-                "UPDATE approvals SET status='stale', reason=? WHERE action_id=? AND status='pending'",
+                "UPDATE approvals SET status='stale', reason=? WHERE action_id=? AND status IN ('pending','approved')",
                 (reason, row["action_id"]),
             )
             affected.append(
@@ -1768,7 +1768,25 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 "owner", owner_data, status="active", effective_at=now, created_at=now,
                 change_reason=f"stakeholder answer recorded for {cmd.topic}", supersede=True, conn=conn,
             )
-            rule_result = {"rule_id": rule_id, "owner_registry_version": new_version}
+            if cmd.scope.startswith("product:"):
+                scope_type, target = "product", cmd.scope.split(":", 1)[1]
+            elif cmd.scope.startswith("agent:"):
+                scope_type, target = "agent", cmd.scope.split(":", 1)[1]
+            else:
+                scope_type, target = "business", None
+            affected = self._invalidate_actions_for_change(
+                conn,
+                scope_type=scope_type,
+                target_id=target,
+                new_version=new_version,
+                reason="rule_version_changed",
+                now_iso=now_iso,
+            )
+            rule_result = {
+                "rule_id": rule_id,
+                "owner_registry_version": new_version,
+                "invalidated_actions": [a["action_id"] for a in affected],
+            }
         self._trace(
             conn,
             TraceKind.MEMORY,
@@ -1854,8 +1872,60 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 "original_cause": original_cause, "requeued": True}
 
     # ---- forgetting
+    def _forget_work_ids(self, conn, scope: str, scope_id: str) -> list[str]:
+        if scope == "work":
+            row = conn.execute(
+                "SELECT work_item_id FROM work_items WHERE work_item_id=?", (scope_id,)
+            ).fetchone()
+            return [row["work_item_id"]] if row else []
+        if scope == "prospect":
+            return [
+                r["work_item_id"]
+                for r in conn.execute(
+                    "SELECT work_item_id FROM work_items WHERE prospect_id=? ORDER BY rowid", (scope_id,)
+                ).fetchall()
+            ]
+        if scope == "contact":
+            contact = conn.execute(
+                "SELECT prospect_id FROM contacts WHERE contact_id=?", (scope_id,)
+            ).fetchone()
+            if contact is None:
+                return []
+            return [
+                r["work_item_id"]
+                for r in conn.execute(
+                    "SELECT work_item_id FROM work_items WHERE prospect_id=? ORDER BY rowid",
+                    (contact["prospect_id"],),
+                ).fetchall()
+            ]
+        return [
+            r["work_item_id"]
+            for r in conn.execute("SELECT work_item_id FROM work_items ORDER BY rowid").fetchall()
+        ]
+
+    def _forget_flow_trace_ids(
+        self, conn, scope: str, scope_id: str, work_ids: list[str]
+    ) -> list[str]:
+        ids: set[str] = set()
+        work_set = set(work_ids)
+        for row in conn.execute("SELECT work_item_id, prospect_id, data FROM traces").fetchall():
+            if row["work_item_id"] not in work_set:
+                if scope == "prospect" and row["prospect_id"] != scope_id:
+                    continue
+                if scope not in {"prospect", "business"} and row["work_item_id"] not in work_set:
+                    continue
+                if scope == "contact":
+                    continue
+            data = self._safe_json(row["data"])
+            flow = data.get("flow_trace_id") or data.get("langfuse_trace_id")
+            if flow:
+                ids.add(str(flow))
+        return sorted(ids)
+
     def _handle_forget_command(self, principal: Principal, cmd: ForgetSubjectCommand) -> dict[str, Any]:
         with self.db.transaction() as conn:
+            work_ids = self._forget_work_ids(conn, cmd.scope, cmd.scope_id)
+            flow_ids = self._forget_flow_trace_ids(conn, cmd.scope, cmd.scope_id, work_ids)
             result, terms = forget_in_transaction(
                 conn,
                 scope=cmd.scope,
@@ -1864,10 +1934,40 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 requested_by=principal.actor_id,
                 now_iso=self._now_iso(),
             )
+            result["graph_threads_scrubbed"] = len(work_ids)
             self._trace(conn, TraceKind.MEMORY, data={"event": "subject_forgotten", **result})
             self._record_command(conn, principal, cmd, "applied", result)
         files_changed = scrub_files(self.scrub_roots, terms)
+        graph_scrub = 0
+        try:
+            graph_scrub = self.agent_runtime.scrub_threads(work_ids)
+        except Exception:
+            graph_scrub = 0
+        telemetry_redactions = 0
+        if flow_ids:
+            try:
+                telemetry_redactions = self.telemetry.delete_traces(flow_ids)
+            except Exception:
+                telemetry_redactions = 0
+        try:
+            self.db.compact()
+        except Exception:
+            pass
         result["files_scrubbed"] = files_changed
+        result["graph_checkpoint_rows_removed"] = graph_scrub
+        result["telemetry_traces_redacted"] = telemetry_redactions
+        self._trace_now(
+            TraceKind.MEMORY,
+            data={
+                "event": "retention_scrubbed",
+                "scope": cmd.scope,
+                "scope_id": cmd.scope_id,
+                "files_scrubbed": files_changed,
+                "graph_checkpoint_rows_removed": graph_scrub,
+                "telemetry_traces_redacted": telemetry_redactions,
+                "work_ids": work_ids[:50],
+            },
+        )
         return result
 
     # ---- candidate registration helper (used by eval runner/tests)

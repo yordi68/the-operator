@@ -138,6 +138,26 @@ class Telemetry:
             self.last_error = f"span:{type(exc).__name__}:{str(exc)[:200]}"
             return None
 
+    def delete_traces(self, trace_ids: list[str] | set[str]) -> int:
+        """Best-effort redaction of managed Langfuse traces for forgotten subjects."""
+        ids = [str(item) for item in trace_ids if item]
+        if not ids or not self.enabled:
+            return 0
+        client = self._ensure_client()
+        if client is None:
+            return 0
+        try:
+            api = getattr(client, "api", None)
+            trace_api = getattr(api, "trace", None) if api is not None else None
+            if trace_api is None or not hasattr(trace_api, "delete_multiple"):
+                return 0
+            for start in range(0, len(ids), 50):
+                trace_api.delete_multiple(trace_ids=ids[start : start + 50])
+            return len(ids)
+        except Exception as exc:  # noqa: BLE001
+            self.last_error = f"delete_traces:{type(exc).__name__}:{str(exc)[:200]}"
+            return 0
+
     def flush(self) -> None:
         if not self.enabled:
             return
