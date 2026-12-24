@@ -35,7 +35,6 @@ from ..telemetry import Telemetry
 from .scripted_chat import ScriptedChatModel, _message_text
 from .tools import (
     SCRATCH_TOOL_DESCRIPTIONS,
-    SCRATCH_TOOL_NAMES,
     ToolAuditMiddleware,
     ToolScope,
 )
@@ -292,15 +291,25 @@ class DeepAgentsRuntime:
                 "operator_prospect_id": inv.work.get("prospect_id"),
                 "operator_flow_trace_id": trace_id,
                 "operator_attempt": 1,
+                "operator_framework": FRAMEWORK_NAME,
+                "operator_framework_entrypoint": FRAMEWORK_ENTRYPOINT,
+                "operator_graph_runtime": GRAPH_RUNTIME,
+                "operator_graph_runnable": "CompiledStateGraph",
                 "langfuse_session_id": trace_id,
                 "langfuse_tags": [
                     "operator",
+                    f"framework:{FRAMEWORK_ENTRYPOINT}",
                     f"agent:{agent.agent_id}",
                     f"task:{inv.task_kind}",
                 ],
             },
-            "run_name": f"operator-{agent.agent_id}-{inv.task_kind}",
-            "tags": ["operator", f"agent:{agent.agent_id}", f"task:{inv.task_kind}"],
+            "run_name": f"{FRAMEWORK_ENTRYPOINT}:operator-{agent.agent_id}-{inv.task_kind}",
+            "tags": [
+                "operator",
+                f"framework:{FRAMEWORK_ENTRYPOINT}",
+                f"agent:{agent.agent_id}",
+                f"task:{inv.task_kind}",
+            ],
             "recursion_limit": max(50, int(agent.model.max_turns) * 10 + 5),
         }
 
@@ -358,7 +367,7 @@ class DeepAgentsRuntime:
         permissions = [
             FilesystemPermission(
                 operations=["read", "write"],
-                paths=[f"/work/**"],
+                paths=["/work/**"],
                 mode="allow",
             ),
             FilesystemPermission(

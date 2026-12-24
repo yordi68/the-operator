@@ -142,6 +142,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             record_tool=self._record_tool_event,
             clock=self.clock,
         )
+        self.runtime = self.agent_runtime
         self._ensure_control()
         self._seed_goal_from_registry()
         self.recover_calls = 0
@@ -1889,7 +1890,12 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             )
             self._trace(conn, TraceKind.CHECKPOINT, work_item_id=work_item_id,
                         data={"thread_id": thread_id, "step": step, "stage": state.get("stage"),
-                              "agent_id": state.get("agent_id"), "control_version": state.get("control_version")})
+                              "agent_id": state.get("agent_id"), "control_version": state.get("control_version"),
+                              "framework": state.get("framework"),
+                              "framework_entrypoint": state.get("framework_entrypoint"),
+                              "graph_thread_id": state.get("graph_thread_id"),
+                              "graph_checkpoint_id": state.get("graph_checkpoint_id"),
+                              "langfuse_trace_id": state.get("langfuse_trace_id")})
             return step
 
     def _latest_checkpoint(self, work_item_id: str):
@@ -2215,6 +2221,15 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         results = []
         for proposal in proposals:
             results.append(self.commit_proposal(run_id, proposal))
+        runtime_session = next(
+            (
+                session
+                for session in reversed(self.agent_runtime.sessions())
+                if session.get("work_item_id") == work["work_item_id"]
+                and session.get("agent_id") == specialist_agent
+            ),
+            {},
+        )
         self._save_checkpoint(
             work["work_item_id"],
             {
@@ -2223,6 +2238,11 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 "task_kind": task_kind,
                 "proposal_ids": [p.proposal_id for p in proposals],
                 "control_version": int(run["control_version"]),
+                "framework": runtime_session.get("framework", FRAMEWORK_NAME),
+                "framework_entrypoint": runtime_session.get("framework_entrypoint", FRAMEWORK_ENTRYPOINT),
+                "graph_thread_id": runtime_session.get("thread_id"),
+                "graph_checkpoint_id": runtime_session.get("checkpoint_id"),
+                "langfuse_trace_id": runtime_session.get("langfuse_trace_id"),
             },
         )
         self._finish_run(run_id, run["lease_id"], work["work_item_id"])
@@ -2456,6 +2476,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 "graph_checkpoint_id": result.graph_checkpoint_id,
                 "graph_run_id": result.graph_run_id,
                 "graph_root_name": result.graph_root_name,
+                "checkpoint_path": str(self.agent_runtime.checkpoint_path),
                 "langfuse_trace_id": result.langfuse_trace_id,
                 "langfuse_run_id": result.langfuse_run_id,
                 "resumed_from_checkpoint": result.resumed_from_checkpoint,
@@ -2468,6 +2489,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 "task_kind": task_kind,
                 "variant": variant,
                 "run_id": run["run_id"],
+                "telemetry_enabled": self.telemetry.enabled,
                 "telemetry_error": result.telemetry_error,
             },
         )

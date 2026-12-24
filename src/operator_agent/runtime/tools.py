@@ -16,7 +16,7 @@ from typing import Any, Callable
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import StructuredTool
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from ..context.assembler import AssembledContext
 from ..contracts.registry import AgentEntry
@@ -108,7 +108,7 @@ class ToolScope:
         provided_contact = args.get("contact_id")
         if provided_contact not in (None, ""):
             allowed_contacts = self._scope_contact_ids()
-            if allowed_contacts and str(provided_contact) not in allowed_contacts:
+            if str(provided_contact) not in allowed_contacts:
                 return False, "cross_contact_scope"
         path = args.get("path") or args.get("file_path")
         if path not in (None, "") and not self._is_scratch_path(str(path)):

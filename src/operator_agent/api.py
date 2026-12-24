@@ -94,6 +94,10 @@ def create_app(
         try:
             yield
         finally:
+            try:
+                service.close()
+            except Exception:
+                pass
             db.close()
             await async_db.close()
 
