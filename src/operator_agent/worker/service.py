@@ -5596,7 +5596,20 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 facts_p = active_facts(conn, "prospect", prospect_id)
                 facts_c = active_facts(conn, "contact", contact_id) if contact_id else []
                 facts_w = active_facts(conn, "work", work["work_item_id"])
-                memory_facts = facts_p + facts_c + facts_w
+                # Business-level stakeholder answers apply to every prospect;
+                # prospect/contact/work facts stay scoped to this prospect only.
+                facts_b = active_facts(conn, "business", "stakeholder_answers")
+                memory_facts = facts_p + facts_c + facts_w + facts_b
+                if agent_id == "prospect_engagement":
+                    # Outreach needs sourced research facts and stakeholder
+                    # answers, not duplicate sent-message copies or work action
+                    # logs that would crowd the reply budget.
+                    memory_facts = [
+                        fact
+                        for fact in memory_facts
+                        if str(fact.get("key") or "").startswith(("fact:", "answer:"))
+                        or fact.get("source_type") == "stakeholder_answer"
+                    ]
                 for f in facts_p:
                     if f["key"] == "thread_summary":
                         thread_summary = f["value"]

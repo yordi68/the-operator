@@ -232,6 +232,7 @@
           "terms",
           "offer_claims",
           "fit_finding",
+          "memory_facts",
           "calendar_slots"
         ],
         "excluded": [
