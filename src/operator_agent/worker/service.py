@@ -53,6 +53,7 @@ from ..contracts.model import ModelTask
 from ..contracts.registry import InstructionTemplate, OwnerEntry, OwnerGoal, OwnerRule, SpendLimits
 from ..core.auth import FakeAuthProvider, Principal, UnauthorizedError
 from ..core.injection import detect_injection
+from ..core.follow_up_limits import effective_follow_up_limits
 from ..core.memory_ops import active_facts, forget_in_transaction, new_id as mem_new_id, remember, scrub_files
 from ..core.policy import GateInput, ReleaseInput, evaluate_gate, recheck_release
 from ..core.render import ClaimBlocked, payload_hash, render_message, validate_free_text_claims
@@ -541,23 +542,43 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         times.sort()
         return times
 
+    def _follow_up_limits(self) -> dict[str, int]:
+        """Owner rule R11 caps, tightened by runtime settings."""
+        try:
+            owner = self.registry.owner()
+        except RegistryValidationError:
+            owner = None
+        return effective_follow_up_limits(
+            owner,
+            max_follow_ups=getattr(self.settings, "max_follow_ups", None),
+            max_follow_ups_per_week=getattr(self.settings, "max_follow_ups_per_week", None),
+        )
+
     def _follow_ups_in_window(
-        self, conn, contact_id: str | None, now: datetime
+        self, conn, contact_id: str | None, now: datetime, *, limits: dict[str, int] | None = None
     ) -> int:
-        cutoff = now - timedelta(days=7)
+        limits = limits or self._follow_up_limits()
+        cutoff = now - timedelta(days=int(limits["window_days"]))
         return sum(
             1 for sent_at in self._follow_up_receipt_times(conn, contact_id, now)
             if sent_at > cutoff
         )
 
     def _follow_up_window_opens_at(
-        self, conn, contact_id: str | None, now: datetime
+        self,
+        conn,
+        contact_id: str | None,
+        now: datetime,
+        *,
+        limits: dict[str, int] | None = None,
     ) -> datetime | None:
         """Earliest time the rolling weekly limit allows another follow-up."""
-        limit = int(getattr(self.settings, "max_follow_ups_per_week", 2))
-        if limit <= 0 or not contact_id:
+        limits = limits or self._follow_up_limits()
+        limit = int(limits["max_follow_ups_per_week"])
+        window_days = int(limits["window_days"])
+        if limit <= 0 or window_days <= 0 or not contact_id:
             return None
-        cutoff = now - timedelta(days=7)
+        cutoff = now - timedelta(days=window_days)
         window = [
             sent_at
             for sent_at in self._follow_up_receipt_times(conn, contact_id, now)
@@ -565,7 +586,31 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         ]
         if len(window) < limit:
             return None
-        return window[len(window) - limit] + timedelta(days=7)
+        return window[len(window) - limit] + timedelta(days=window_days)
+
+    def _follow_up_span_opens_at(
+        self,
+        conn,
+        contact_id: str | None,
+        now: datetime,
+        *,
+        limits: dict[str, int] | None = None,
+    ) -> datetime | None:
+        """Earliest time the rolling span cap allows another follow-up."""
+        limits = limits or self._follow_up_limits()
+        limit = int(limits["max_follow_ups"])
+        span_days = int(limits["span_days"])
+        if limit <= 0 or span_days <= 0 or not contact_id:
+            return None
+        cutoff = now - timedelta(days=span_days)
+        window = [
+            sent_at
+            for sent_at in self._follow_up_receipt_times(conn, contact_id, now)
+            if sent_at > cutoff
+        ]
+        if len(window) < limit:
+            return None
+        return window[len(window) - limit] + timedelta(days=span_days)
 
     def _model_event_log(self) -> list[dict[str, Any]] | None:
         current = self.model

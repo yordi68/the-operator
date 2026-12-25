@@ -18,6 +18,15 @@ def _check_semver(value: str) -> str:
     return value
 
 
+FOLLOW_UP_RULE_ID = "R11"
+FOLLOW_UP_RULE_PARAM_DEFAULTS: dict[str, int] = {
+    "max_follow_ups": 3,
+    "max_follow_ups_per_week": 2,
+    "window_days": 7,
+    "span_days": 14,
+}
+
+
 class OwnerRule(ContractModel):
     rule_id: str = Field(min_length=1)
     text: str = Field(min_length=1)
@@ -28,6 +37,20 @@ class OwnerRule(ContractModel):
     # Optional machine-readable rule parameters (for example follow-up caps on
     # R11). They live on the owner rule entry, never on product/agent entries.
     params: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _check_follow_up_params(self) -> "OwnerRule":
+        if self.rule_id != FOLLOW_UP_RULE_ID:
+            return self
+        for key in FOLLOW_UP_RULE_PARAM_DEFAULTS:
+            if key not in self.params or self.params[key] is None:
+                continue
+            value = self.params[key]
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(
+                    f"rule {FOLLOW_UP_RULE_ID} param {key!r} must be a positive integer, got {value!r}"
+                )
+        return self
 
 
 class OwnerGoal(ContractModel):

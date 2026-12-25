@@ -267,6 +267,7 @@ class ReleaseInput:
     template_kind: str | None = None
     follow_ups_in_window: int = 0
     max_follow_ups_per_week: int = 2
+    follow_up_window_days: int = 7
 
 
 @dataclass
@@ -315,7 +316,7 @@ def recheck_release(inp: ReleaseInput) -> ReleaseOutcome:
             "weekly_follow_up_limit",
             (
                 f"{inp.follow_ups_in_window} follow-up(s) already sent to this contact in the "
-                f"last 7 days (limit {inp.max_follow_ups_per_week})"
+                f"last {inp.follow_up_window_days} days (limit {inp.max_follow_ups_per_week})"
             ),
         )
 

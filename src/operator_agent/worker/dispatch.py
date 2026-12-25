@@ -230,12 +230,15 @@ class DispatchMixin:
         on_hold = self._on_hold(conn, action["contact_id"])
         stopped = bool(self._control(conn)["stopped"])
         follow_ups_in_window = 0
-        max_follow_ups_per_week = int(
-            getattr(self.settings, "max_follow_ups_per_week", 2)
-        )
+        follow_up_limits = self._follow_up_limits()
+        max_follow_ups_per_week = int(follow_up_limits["max_follow_ups_per_week"])
+        follow_up_window_days = int(follow_up_limits["window_days"])
         if action["action_type"] == "follow_up":
             follow_ups_in_window = self._follow_ups_in_window(
-                conn, action["contact_id"] or action["recipient"], now
+                conn,
+                action["contact_id"] or action["recipient"],
+                now,
+                limits=follow_up_limits,
             )
         inp = ReleaseInput(
             action_type=action["action_type"],
@@ -263,6 +266,7 @@ class DispatchMixin:
             action_id=action["action_id"],
             follow_ups_in_window=follow_ups_in_window,
             max_follow_ups_per_week=max_follow_ups_per_week,
+            follow_up_window_days=follow_up_window_days,
         )
         outcome = recheck_release(inp)
         if outcome.allowed:
@@ -1286,6 +1290,7 @@ class DispatchMixin:
         source: str,
         reconciled: bool,
     ) -> str:
+        follow_up_limits = self._follow_up_limits()
         with self._write_tx() as conn:
             action_row = self._action_row(conn, action_id)
             if action_row is None:
@@ -1461,7 +1466,7 @@ class DispatchMixin:
                         fields["last_outreach_receipt_id"] = receipt_id
                         if stage in {"new", "researching", "researched", "qualified"}:
                             stage = "contacted"
-                        if count >= self.settings.max_follow_ups:
+                        if count >= int(follow_up_limits["max_follow_ups"]):
                             next_fu = None
                             fields["cadence_exhausted"] = True
                             stage = "handed_to_owner"

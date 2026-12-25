@@ -269,6 +269,7 @@ class HeartbeatMixin:
         return None
 
     def _schedule_follow_ups(self, conn, now: datetime, now_iso: str, counts: dict[str, int]) -> None:
+        limits = self._follow_up_limits()
         rows = conn.execute(
             "SELECT * FROM opportunities WHERE next_follow_up_at IS NOT NULL "
             "AND next_follow_up_at <= ? ORDER BY next_follow_up_at, rowid",
@@ -298,29 +299,46 @@ class HeartbeatMixin:
                 )
                 continue
             if (
-                follow_up_count >= int(self.settings.max_follow_ups)
+                follow_up_count >= int(limits["max_follow_ups"])
                 or fields.get("cadence_exhausted")
                 or self._is_suppressed(conn, contact_id)
                 or self._on_hold(conn, contact_id)
             ):
                 continue
-            window_opens = self._follow_up_window_opens_at(conn, contact_id, now)
-            if window_opens is not None:
+            weekly_opens = self._follow_up_window_opens_at(
+                conn, contact_id, now, limits=limits
+            )
+            span_opens = self._follow_up_span_opens_at(
+                conn, contact_id, now, limits=limits
+            )
+            blocked_opens = [dt for dt in (weekly_opens, span_opens) if dt is not None]
+            if blocked_opens:
+                window_opens = max(blocked_opens)
                 next_due = iso(window_opens)
                 conn.execute(
                     "UPDATE opportunities SET next_follow_up_at=?, updated_at=? WHERE opportunity_id=?",
                     (next_due, now_iso, opp["opportunity_id"]),
+                )
+                weekly_binds = weekly_opens is not None and (
+                    span_opens is None or weekly_opens >= span_opens
                 )
                 self._trace(
                     conn,
                     TraceKind.HEARTBEAT,
                     prospect_id=opp["prospect_id"],
                     data={
-                        "event": "follow_up_deferred_weekly_limit",
+                        "event": (
+                            "follow_up_deferred_weekly_limit"
+                            if weekly_binds
+                            else "follow_up_deferred_span_limit"
+                        ),
                         "opportunity_id": opp["opportunity_id"],
                         "contact_id": contact_id,
                         "next_follow_up_at": next_due,
-                        "max_follow_ups_per_week": int(self.settings.max_follow_ups_per_week),
+                        "max_follow_ups": int(limits["max_follow_ups"]),
+                        "max_follow_ups_per_week": int(limits["max_follow_ups_per_week"]),
+                        "window_days": int(limits["window_days"]),
+                        "span_days": int(limits["span_days"]),
                         "model_calls": 0,
                     },
                 )
@@ -365,6 +383,7 @@ class HeartbeatMixin:
         stale_hours = int(getattr(self.settings, "stale_opportunity_hours", 168))
         if stale_hours <= 0:
             return
+        limits = self._follow_up_limits()
         cutoff = iso(now - timedelta(hours=stale_hours))
         rows = conn.execute(
             "SELECT o.* FROM opportunities o WHERE o.next_follow_up_at IS NULL "
@@ -399,7 +418,7 @@ class HeartbeatMixin:
                 )
                 continue
             if (
-                follow_up_count >= int(self.settings.max_follow_ups)
+                follow_up_count >= int(limits["max_follow_ups"])
                 or fields.get("cadence_exhausted")
                 or self._is_suppressed(conn, contact_id)
                 or self._on_hold(conn, contact_id)
@@ -407,23 +426,40 @@ class HeartbeatMixin:
                 continue
             if self._opportunity_has_follow_up_work(conn, opp["opportunity_id"]):
                 continue
-            window_opens = self._follow_up_window_opens_at(conn, contact_id, now)
-            if window_opens is not None:
+            weekly_opens = self._follow_up_window_opens_at(
+                conn, contact_id, now, limits=limits
+            )
+            span_opens = self._follow_up_span_opens_at(
+                conn, contact_id, now, limits=limits
+            )
+            blocked_opens = [dt for dt in (weekly_opens, span_opens) if dt is not None]
+            if blocked_opens:
+                window_opens = max(blocked_opens)
                 next_due = iso(window_opens)
                 conn.execute(
                     "UPDATE opportunities SET next_follow_up_at=?, updated_at=? WHERE opportunity_id=?",
                     (next_due, now_iso, opp["opportunity_id"]),
+                )
+                weekly_binds = weekly_opens is not None and (
+                    span_opens is None or weekly_opens >= span_opens
                 )
                 self._trace(
                     conn,
                     TraceKind.HEARTBEAT,
                     prospect_id=opp["prospect_id"],
                     data={
-                        "event": "stale_follow_up_deferred_weekly_limit",
+                        "event": (
+                            "stale_follow_up_deferred_weekly_limit"
+                            if weekly_binds
+                            else "stale_follow_up_deferred_span_limit"
+                        ),
                         "opportunity_id": opp["opportunity_id"],
                         "contact_id": contact_id,
                         "next_follow_up_at": next_due,
-                        "max_follow_ups_per_week": int(self.settings.max_follow_ups_per_week),
+                        "max_follow_ups": int(limits["max_follow_ups"]),
+                        "max_follow_ups_per_week": int(limits["max_follow_ups_per_week"]),
+                        "window_days": int(limits["window_days"]),
+                        "span_days": int(limits["span_days"]),
                         "model_calls": 0,
                     },
                 )
