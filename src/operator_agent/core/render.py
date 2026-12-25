@@ -37,9 +37,20 @@ def payload_hash(payload: Any) -> str:
     return "sha256:" + hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
 
 
+# "does not include a full production migration or a guaranteed delivery date":
+# the negation also covers the second limit. Deliberately limited to these two.
+_NEGATED_LIMIT_PAIR = re.compile(
+    r"\b(?:not|no|never)\s+(?:(?:include|offer|promise|cover|provide)s?\s+)?(?:an?\s+|any\s+)?"
+    r"(?:full production migration|(?:guaranteed delivery date|delivery[- ]date guarantee))"
+    r"\s+(?:or|nor)\s+(?:an?\s+|any\s+)?(?:delivery[- ]date\s+)?$"
+)
+
+
 def _negated(text: str, start: int) -> bool:
     window = text[max(0, start - 32):start].lower()
-    return any(neg in window for neg in _NEGATIONS)
+    if any(neg in window for neg in _NEGATIONS):
+        return True
+    return bool(_NEGATED_LIMIT_PAIR.search(text[max(0, start - 100):start].lower()))
 
 
 def validate_free_text_claims(free_text: str) -> None:
