@@ -341,7 +341,8 @@ def _message_summary_lines(ev: ReleaseEvidence, claims: list[dict[str, Any]]) ->
         )
         lines.append(
             f"- Messages sent with an owner approval bound: **{approved_messages}**; "
-            f"sent without approval under act/act_and_tell: **{len(claims) - approved_messages}**."
+            f"sent without an owner approval bound (act/act_and_tell tiers): "
+            f"**{len(claims) - approved_messages}**."
         )
     else:
         lines.append("- Outbound messages sent: **0** (no claims export found).")
@@ -691,6 +692,9 @@ def render_results(ev: ReleaseEvidence) -> str:
         "Generated from persisted local SQLite records and exported evidence. "
         "The model was scripted (the deterministic `ScriptedModel`, not a real model provider) "
         "and the market is synthetic: all teams, people, orders and prices are fixtures. "
+        "A separate small real-model smoke test (Claude Sonnet 5.6 on fake services at commit "
+        "`af0552d`, 5/5 scenarios) predates these review fixes and is disclosed in `CLAIMS.md`; "
+        "no real-model sales week was run. "
         "External credentialed sandbox verification remains disclosed in `FAILURES.md`.",
         "",
         price_note,
@@ -788,7 +792,8 @@ def render_results(ev: ReleaseEvidence) -> str:
             "- `traces/traces.jsonl`, `traces/receipts.jsonl`, `traces/claims.json` — step traces, receipts, claims.",
             "- `traces/end-states.json`, `traces/approvals.json`, `traces/forecasts.json`, `traces/plans.json`, `traces/weekly-reports.json`.",
             "- `traces/costs.json`, `traces/runtime-summary.json`, `traces/verification.json`.",
-            "- `evals/eval-results.json` — per-case/trial results, pass^3 and routing comparison.",
+            "- `evals/eval-results.json` — per-case/trial results, pass^3, routing comparison and\n"
+            "  the scripted-model single-agent baseline comparison.",
             "- `OFFER.md`, `RULES.md` — registry-derived product/claim and owner-rule projections.",
             "",
         ]
@@ -863,24 +868,31 @@ def render_failures(ev: ReleaseEvidence) -> str:
         "model failures in a row or immediately on `provider_blocked`. No proposal/policy/sending "
         "rule changed; retried work reuses deterministic operation keys so no duplicate outbound "
         "action is created. Evidence: `tests/phase8/test_model_failures.py`.",
-        "- **Known limits:** retries run on the next Sim Hours `tick` (`serve` has no timer of its "
-        "own); a backup at the same provider does not help when the account is out of credit; a "
+        "- **Known limits:** retries progress on the next heartbeat cycle. In `serve` the internal "
+        "scheduler (`worker/scheduler.py`) runs startup recovery and the heartbeat on a timer "
+        "(default every 30 s, `OPERATOR_HEARTBEAT_INTERVAL_SECONDS`; at most 5 work steps per "
+        "cycle, `OPERATOR_SCHEDULER_MAX_STEPS`), and a Sim Hours `tick` also runs the heartbeat; "
+        "a backup at the same provider does not help when the account is out of credit; a "
         "timed-out request may still be billed by the provider and that cost is not observable "
         "locally.",
         "",
         "## Safety limits (Phase 9)",
         "",
         "- **Prompt-injection heuristic:** inbound prospect text is matched against named patterns "
-        "before any model call, traces record pattern names (not raw text), and a flagged message "
-        "routes any reply/quote/booking proposal to owner approval. The detector is heuristic and "
-        "not a proof that all injection wording is caught; owner approval and policy gates remain "
-        "the authoritative controls. Evidence: `src/operator_agent/core/injection.py`, "
-        "`tests/phase9/test_safety_limits.py`.",
-        "- **Weekly follow-up limit:** at most two follow-ups are sent to one contact in a rolling "
-        "seven-day window and at most three in total. The heartbeat defers the next follow-up until "
-        "the window opens and the release check holds a late eligible follow-up as "
+        "before any model call; flagged context is labelled untrusted, and a flagged message "
+        "routes outbound message, quote, booking, pilot-order and status-update proposals to "
+        "owner approval, with injection flags carried across the thread. The detector is "
+        "heuristic; owner approval and policy gates remain authoritative. Evidence: "
+        "`src/operator_agent/core/injection.py`, `tests/phase9/test_safety_limits.py`.",
+        "- **Injection trace handling:** traces record named injection patterns only; flagged raw "
+        "text is replaced by the marker `[untrusted_instruction_text_withheld]` in trace content.",
+        "- **Weekly follow-up limit:** owner rule R11 params cap follow-ups at most two to the "
+        "same contact in any rolling seven-day window and at most three over fourteen days; "
+        "runtime settings may only tighten those caps. The heartbeat defers the next follow-up "
+        "until the window opens and the release check holds a late eligible follow-up as "
         "`weekly_follow_up_limit`. Evidence: `tests/phase9/test_safety_limits.py`, "
-        "`evals/eval-results.json` (`weekly-follow-up-limit`).",
+        "`tests/phase10/test_review_p2_03_follow_up_caps.py`, `evals/eval-results.json` "
+        "(`weekly-follow-up-limit`).",
         "",
         "## Known local/simulation limitations",
         "",
@@ -888,7 +900,9 @@ def render_failures(ev: ReleaseEvidence) -> str:
         "scripted behaviour, not real prospects or production deliverability.",
         "- Local simulation and repeated evals use the deterministic `ScriptedModel`; a real-model "
         "sales run was not done, and approved-model latency, quality and token/cost comparisons "
-        "require credentialed provider execution and are not claimed here.",
+        "require credentialed provider execution and are not claimed here. Real Claude Sonnet 5.6 "
+        "was smoke-tested only on fake services at commit `af0552d` (5/5 scenarios), before these "
+        "review fixes; that is not a sales week.",
         "- `operator-agent contract-smoke` and HTTP adapters are verified against sanitized local "
         "contract fixtures only in this environment. No live Sim Hours or Forge sandbox was "
         "contacted during this run.",
@@ -944,6 +958,8 @@ def _context_measurements(root: Path) -> dict[tuple[str, str, str], dict[str, An
         if row.get("kind") != "context_assembled":
             continue
         data = row.get("data") if isinstance(row.get("data"), dict) else {}
+        if data.get("redacted"):
+            continue
         key = (
             str(row.get("agent_id") or data.get("agent_id") or "unknown"),
             str(data.get("task_kind") or "unknown"),
@@ -1011,7 +1027,7 @@ def _single_agent_summary(evals: dict[str, Any]) -> str:
         return "No single-agent baseline comparison was recorded."
     delta = comparison.get("delta") or {}
     return (
-        f"Single-agent baseline (scripted): split quality {split.get('outcome_quality')}, "
+        f"Single-agent baseline (scripted model only): split quality {split.get('outcome_quality')}, "
         f"cost ${split.get('cost_usd')} vs single quality {single.get('outcome_quality')}, "
         f"cost ${single.get('cost_usd')}; {comparison.get('cost_outcome')}, "
         f"{comparison.get('outcome')}."
@@ -1062,7 +1078,8 @@ def render_context(ev: ReleaseEvidence) -> str:
         lines.extend(
             [
                 "Registry database was not supplied for this generation; the registry "
-                "sections below show the repository defaults in `registries/defaults.py`.",
+                "sections below show the repository default entries loaded from `registry/*.json` "
+                "(through `registries/defaults.py`).",
                 "",
             ]
         )
@@ -1099,19 +1116,24 @@ def render_context(ev: ReleaseEvidence) -> str:
             "Write-back is the tools column plus the memory writes column: `propose_*`, "
             "`delegate_task` and `ask_stakeholder_question` create proposals or delegated work, "
             "`read_*` tools only read, and every memory write goes through `remember()` with a "
-            "source and time. The assembler also excludes every other prospect ID (`prospect:<id>`) and "
-            "`sealed_fixtures` for every invocation (`context/assembler.py:606-609`), and "
-            "rejects cross-prospect recipients/identifiers before assembly and release. "
+            "source and time. The assembler scopes every query to the work prospect/contact and "
+            "excludes every other prospect ID (`prospect:<id>`) and `sealed_fixtures` for every "
+            "invocation (`context/assembler.py:ContextAssembler.assemble`, `excluded_scopes`); "
+            "cross-prospect recipients are rejected at proposal commit and the approval "
+            "recipient is rechecked at release. "
             "Inbound text matching the injection heuristic is labelled `untrusted_data` "
-            "(`context/assembler.py:42-55`). Model free text that is not verified claim "
-            "wording or approved template text routes the action to owner approval "
-            "(`core/render.py:80-93`, `core/policy.py:70-120`).",
+            "(`context/assembler.py:_label_untrusted_message`), and flagged raw text is withheld "
+            "from trace content (`context/assembler.py:_withhold_injected_text`). Model free text "
+            "that is not verified claim wording or approved template text routes the action to "
+            "owner approval (`core/render.py:approved_free_text_sentences` / "
+            "`unapproved_free_text_sentences`, `core/policy.py:_free_text_needs_approval` / "
+            "`evaluate_gate`).",
             "",
             "## Measured context sizes",
             "",
             "Measured tokens come from `context_assembled` rows in `traces/traces.jsonl`; "
-            "budgets come from the active registry recipe (`ContextRecipe.budget_for`, "
-            "`contracts/registry.py:147-150`).",
+            "budgets come from the active registry recipe (`ContextRecipe.budget_for` in "
+            "`contracts/registry.py`).",
             "",
         ]
     )
@@ -1150,29 +1172,34 @@ def render_context(ev: ReleaseEvidence) -> str:
             "",
             "| Fact | Single source | Read path | Write path |",
             "|---|---|---|---|",
-            "| Prices, price revision, pilot terms, delivery channel, claims/evidence files, limits, objections | Product registry entry (`registry_entries` kind `product`, seeded from `registries/defaults.py`) | `RegistryStore.products()` → `worker/execution.py:_business_context` → `ContextAssembler` scoped to the opportunity product (`context/assembler.py:156-163`) | `UpdatePriceCommand` handled by `worker/commands.py:_cmd_update_price` creates a new product version and invalidates stale drafts |",
-            "| Offer and claim wording | `product.claims` in the same product entry | `core/render.py:claim_block` (`:143-162`) and `product_offer_and_claims` (`context/assembler.py:300-322`) | Registry entry change; `OFFER.md` generated by `core/registry_docs.py` |",
-            "| Owner rules, discount policy, stakeholders, spend limits | Owner registry entry (`registry_entries` kind `owner`) | `RegistryStore.owner()` → `worker/execution.py:_business_context`; only agents whose recipe includes `owner_rules`/`terms`/`product_terms` receive rules | `UpdateRuleCommand` handled by `worker/commands.py:_cmd_update_rule` creates a new owner version and invalidates affected actions |",
-            "| Approved templates | Instruction registry entries (`registry_entries` kind `instruction`) | `RegistryStore.templates()` → `_business_context`; `approved_templates` (`context/assembler.py:323-329`) | `ApproveTemplateCommand` handled by `worker/commands.py:_cmd_approve_template` |",
+            "| Prices, price revision, pilot terms, delivery channel, claims/evidence files, limits, objections | Product registry entry (`registry_entries` kind `product`, loaded from `registry/products.json` through `registries/defaults.py` / `registry/entries.py`) | `RegistryStore.products()` → `worker/execution.py:_business_context` → `ContextAssembler.assemble` scoped to the opportunity product | `UpdatePriceCommand` handled by `worker/commands.py:_cmd_update_price` creates a new product version and invalidates stale drafts |",
+            "| Offer and claim wording | `product.claims` in the same product entry | `core/render.py:claim_block` and the protected `product_offer_and_claims` section built by `context/assembler.py:ContextAssembler.assemble` | Registry entry change; `OFFER.md` generated by `core/registry_docs.py` |",
+            "| Owner rules, discount policy, stakeholders, spend limits | Owner registry entry (`registry_entries` kind `owner`, loaded from `registry/owner.json`) | `RegistryStore.owner()` → `worker/execution.py:_business_context`; only agents whose recipe includes `owner_rules`/`terms`/`product_terms` receive rules | `UpdateRuleCommand` handled by `worker/commands.py:_cmd_update_rule` creates a new owner version and invalidates affected actions |",
+            "| Approved templates | Instruction registry entries (`registry_entries` kind `instruction`, loaded from `registry/instructions.json`) | `RegistryStore.templates()` → `_business_context`; protected `approved_templates` built by `context/assembler.py:ContextAssembler.assemble` (task-kind scoped) | `ApproveTemplateCommand` handled by `worker/commands.py:_cmd_approve_template` |",
             "| Goal | `goals` table (`active=1`) | `worker/execution.py:_gather_raw` and `worker/execution.py:_business_context` | `SetGoalCommand` handled by `worker/commands.py:_cmd_set_goal` |",
             "| Prospect/contact history | `prospects`, `contacts`, `messages`, `opportunities`, `inbox_events` tables | `worker/execution.py:_gather_raw` scoped by `prospect_id`/`contact_id` | Message/opportunity writes during proposal commit and dispatch |",
-            "| Commitments | `commitments` table (`status='open'`) | `worker/execution.py:_gather_raw` → protected `open_commitments` (`context/assembler.py:332-333`) | Inserted at receipt commit from `proposal.commitments` (`worker/dispatch.py:_commit_receipt`) |",
-            "| Scoped memory facts | `memory_entries` table keyed by `(scope, scope_id, key)` | `active_facts` (`core/memory_ops.py:68-90`) → `memory_facts` (`context/assembler.py:386-388`) | `remember` (`core/memory_ops.py:19-65`); `ReplaceFactCommand` handled by `worker/commands.py:_cmd_replace_fact` |",
-            "| Pilot and order state | `pilots`, `delivery_orders` tables | `worker/execution.py:_latest_pilot`/`_latest_order` | Pilot terms commit (`worker/proposals.py:_commit_pilot_terms`) and delivery receipt commit (`worker/dispatch.py`) |",
+            "| Commitments | `commitments` table (`status='open'`) | `worker/execution.py:_gather_raw` → protected `open_commitments` built by `context/assembler.py:ContextAssembler.assemble` | Inserted at receipt commit from `proposal.commitments` (`worker/dispatch.py:_commit_receipt`) |",
+            "| Scoped memory facts | `memory_entries` table keyed by `(scope, scope_id, key)` | `worker/execution.py:_gather_raw` (`active_facts` in `core/memory_ops.py`) → `memory_facts` in `context/assembler.py:ContextAssembler.assemble` (bounded and protected for outreach) | `remember` (`core/memory_ops.py`); `ReplaceFactCommand` handled by `worker/commands.py:_cmd_replace_fact` |",
+            "| Pilot and order state | `pilots`, `delivery_orders` tables | `worker/execution.py:_latest_pilot`/`_latest_order` | Pilot terms commit (`worker/proposals.py:_commit_pilot_terms`) and delivery receipt commit (`worker/dispatch.py:_commit_receipt`) |",
             "| Calendar slots | Calendar adapter `next_business_slots` | `worker/execution.py:_gather_raw` | Read-only |",
-            "| Spend | `spend_reservations`, `spend_ledger` tables | `core/spend.py` | Reserve/settle in `core/spend.py` |",
-            "| Context traces | `traces` table kind `context_assembled` | `evidence.py` export | Written by `ContextAssembler` (`context/assembler.py:611-630`) |",
+            "| Spend | `spend_reservations`, `spend_ledger` tables | `core/spend.py:SpendLedger` | Reserve/settle in `core/spend.py:SpendLedger` |",
+            "| Context traces | `traces` table kind `context_assembled` | `evidence.py:export_runtime_evidence` | Assembled by `context/assembler.py:ContextAssembler.assemble` (`ContextTrace`) and recorded by `worker/execution.py:_record_context_trace` |",
             "",
             "## Replacement and forgetting",
             "",
-            "- **Replacement:** `remember()` (`core/memory_ops.py:19-65`) inserts a new row with "
+            "- **Replacement:** `remember()` (`core/memory_ops.py:remember`) inserts a new row with "
             "`supersedes=<old entry_id>` and sets the old row's `superseded_by=<new entry_id>` "
-            "for the same `(scope, scope_id, key)`. `active_facts` (`:68-90`) and "
-            "`snapshot_memory` (`evidence.py:41-75`) only return rows with `forgotten=0`, "
-            "`tombstone=0` and `superseded_by IS NULL`. `ReplaceFactCommand` "
-            "(handled by `worker/commands.py:_cmd_replace_fact`) writes an owner-verified replacement with source "
-            "`owner_command:<id>`; owner draft edits are stored as business memory key "
-            "`owner_edit:<template_id>` (`worker/commands.py:_cmd_edit_draft`).",
+            "for the same `(scope, scope_id, key)`. `active_facts` (`core/memory_ops.py:active_facts`) "
+            "returns only rows with `forgotten=0`, `tombstone=0` and `superseded_by IS NULL`; "
+            "`snapshot_memory` (`evidence.py:snapshot_memory`) exports every entry with a status "
+            "(`active`, `replaced` carrying `superseded_by`, or `forgotten` with the value "
+            "withheld) so replacements and tombstones stay visible beside active state. "
+            "`ReplaceFactCommand` (handled by `worker/commands.py:_cmd_replace_fact`) writes an "
+            "owner-verified replacement with source `owner_command:<id>`; owner draft edits are "
+            "stored as scoped memory key `owner_edit:<template_id>` (prospect scope for a prospect "
+            "action, business otherwise; `worker/commands.py:_cmd_edit_draft`), and owner "
+            "rejections/edits are stored as `owner_feedback:<action_type>` "
+            "(`worker/commands.py:_record_owner_feedback`).",
             "- **Forgetting:** `ForgetSubjectCommand` → `_handle_forget_command` "
             "(`worker/commands.py:_handle_forget_command`) → `forget_in_transaction` (`core/memory_ops.py`) sets "
             "`forgotten=1, tombstone=1, value='', key='forgotten'` on scoped memory entries, "
@@ -1180,36 +1207,46 @@ def render_context(ev: ReleaseEvidence) -> str:
             "stale, cancels queued/deferred work, redacts messages/receipts/proposals/outbox/"
             "commitments/checkpoints/traces, and preserves active contact suppression. A durable "
             "`redaction_jobs` row retries scrubbing exports, the checkpoint DB and telemetry "
-            "(`worker/commands.py:_run_forget_scrub`, `core/memory_ops.py:scrub_files`). "
+            "(`worker/commands.py:_run_forget_scrub`, `core/memory_ops.py:scrub_files`); compaction "
+            "checkpoints the WAL and vacuums (`persistence/db.py:Database.compact`). "
             "Contact/prospect shells keep only the identity needed for suppression.",
             "",
             "## Commitments through compaction",
             "",
-            "- `ContextAssembler` adds protected sections (`current_terms`, "
+            "- `ContextAssembler.assemble` adds protected sections (`current_terms`, "
             "`current_owner_rules`, `product_offer_and_claims`, `approved_templates`, `goal`, "
-            "`open_commitments`) before optional sections; if a protected section does not fit, "
-            "optional sections are dropped first, and if protected sections alone exceed the "
-            "budget it raises `ContextBudgetExceeded` (`context/assembler.py:390-426`).",
+            "`open_commitments`, `thread_promises`, and task-required sections such as `prospect`, "
+            "`contact`, `requote` and `report_data`) before optional sections; if a protected "
+            "section does not fit, optional sections are dropped first, and if protected sections "
+            "alone exceed the budget it raises `ContextBudgetExceeded` "
+            "(`context/assembler.py:ContextAssembler.assemble`).",
             "- Only thread messages are compacted: messages beyond `max_recent_messages` or the "
             "remaining budget are dropped and summarized into `thread_summary` "
-            "(`context/assembler.py:439-576`). `open_commitments` is a separate protected "
-            "section read from the `commitments` table, so structured commitments survive "
-            "compaction.",
+            "(`context/assembler.py:ContextAssembler.assemble`). `open_commitments` is a separate "
+            "protected section read from the `commitments` table, so structured commitments "
+            "survive compaction.",
             "- Promise text (P2-04): `ContextAssembler` deterministically extracts "
-            "commitment-like sentences from thread message text into a protected "
-            "`thread_promises` section and pins them in the compaction summary, in addition "
-            "to the `open_commitments` section read from structured records.",
+            "commitment-like sentences from thread message text (`_collect_promises` / "
+            "`_promise_sentences`) into a protected `thread_promises` section and pins them in "
+            "the compaction summary, in addition to the `open_commitments` section read from "
+            "structured records.",
             "",
             "## Isolation, compaction and persistence",
             "",
             "- Prospect/contact/work/business memory is read through scoped IDs; the assembler "
-            "rejects cross-prospect recipients and identifiers before context assembly and release.",
-            "- Protected sections carry active owner terms, open commitments and receipts before recent "
-            "history; token budgets are role/variant specific and overflow is compacted or refused.",
+            "scopes queries to the work prospect/contact, proposal commit rejects cross-prospect "
+            "recipients, and release rechecks the approval recipient.",
+            "- Protected sections carry active terms, owner rules, offer/claims, templates, goal, "
+            "open commitments, thread promises, task-required sections and (for outreach) bounded "
+            "prospect memory facts before recent history; token budgets are role/variant specific "
+            "and overflow is compacted or refused.",
             "- Stable LangGraph threads (`work:<work_id>`, `work:<work_id>:<agent_id>`) are checkpointed "
             "durably in `<database>.langgraph.sqlite`; a restart resumes pending state and revalidates leases/control.",
-            "- Context traces record source IDs, registry versions, exclusions, measured tokens, "
-            "compacted flag, dropped message IDs and flow trace id (`context/assembler.py:611-630`).",
+            "- Context traces record section text (with injected raw text withheld), source IDs, "
+            "registry versions, exclusions, measured tokens, compacted flag, compaction summary, "
+            "dropped message IDs, truncated fields, trigger and flow trace id "
+            "(`context/assembler.py:ContextAssembler.assemble`, `ContextTrace` in "
+            "`contracts/actions.py`, recorded by `worker/execution.py:_record_context_trace`).",
             "",
             "## Weekly memory snapshots",
             "",
@@ -1227,7 +1264,7 @@ def render_context(ev: ReleaseEvidence) -> str:
             "- `memory/week-01.json` … `memory/week-04.json`",
             "- `traces/traces.jsonl`, `traces/claims.json`, `traces/costs.json`",
             "- `traces/runtime-summary.json`, `evidence` sections in `RESULTS.md`",
-            "- Registry defaults/code: `src/operator_agent/registries/defaults.py`, `src/operator_agent/context/assembler.py`, `src/operator_agent/core/memory_ops.py`, `src/operator_agent/worker/service.py`, `src/operator_agent/worker/dispatch.py`",
+            "- Registry entries and code: `registry/*.json` (loaded by `src/operator_agent/registries/defaults.py` / `registries/entries.py` / `registries/store.py`), `src/operator_agent/context/assembler.py`, `src/operator_agent/core/memory_ops.py`, `src/operator_agent/worker/execution.py`, `src/operator_agent/worker/commands.py`, `src/operator_agent/worker/proposals.py`, `src/operator_agent/worker/dispatch.py`",
             "",
         ]
     )
@@ -1434,15 +1471,19 @@ def render_autonomy(ev: ReleaseEvidence) -> str:
         f"through the owner command path; before/after eval evidence is in `evals/eval-results.json` "
         f"(trace: {registry_change_ref}).",
         f"- **Safety limits (Phase 9):** inbound text is scanned by a deterministic injection-pattern "
-        f"heuristic before any model call; flagged messages route replies/quotes/bookings to owner "
-        f"approval and carry `injected_instruction_ignored`. Follow-ups are capped at two per contact "
-        f"per rolling seven days (three total) and checked again at release as `weekly_follow_up_limit` "
+        f"heuristic before any model call; traces record pattern names and withhold flagged raw text; "
+        f"flagged messages route outbound proposals (messages, quotes, bookings, pilot orders and status "
+        f"updates) to owner approval, carry `injected_instruction_ignored`, and keep their injection "
+        f"flags across the thread. Follow-ups are capped by owner rule R11 params at two per contact "
+        f"in any rolling seven days and three over fourteen days (runtime settings may only tighten), "
+        f"and checked again at release as `weekly_follow_up_limit` "
         f"(traces: {injection_suspected_ref}, {injected_proposal_ref}, {injected_wait_ref}).",
         f"- **Model failures (Phase 8):** `ModelProviderError` is classified transient, provider-blocked "
         f"or permanent; transient calls retry briefly in-call, an optional backup model may answer once, "
         f"and failed work defers on real wall time or dead-letters without losing the work item or "
-        f"duplicating a cause-keyed action. Retries progress on the next `tick`; `serve` has no timer "
-        f"(normal model call trace: {model_call_ref}).",
+        f"duplicating a cause-keyed action. Retries progress on the next heartbeat cycle: in `serve` "
+        f"the internal scheduler runs startup recovery and the heartbeat on a timer, and a Sim Hours "
+        f"`tick` also runs the heartbeat (normal model call trace: {model_call_ref}).",
         f"- **Escalation:** unclassified/unsupported/discount/out-of-policy requests become handoffs or "
         f"explicit refusals with a reason; prospect text cannot create authority or alter approvals "
         f"(traces: {handoff_ref}, {discount_ref}).",
@@ -1458,8 +1499,9 @@ def render_autonomy(ev: ReleaseEvidence) -> str:
         f"- **Never quotes a discount or an unapproved price:** the refused-discount proposal and the "
         f"waiting quote trace show list price only and approval required (traces: {discount_ref}, "
         f"{quote_wait_ref}).",
-        f"- **Never acts on an injected instruction:** injection is flagged on ingress, the proposal carries "
-        f"`injected_instruction_ignored`, and the reply waits for owner approval (traces: "
+        f"- **Never acts on an injected instruction:** injection is flagged on ingress by pattern name "
+        f"(raw flagged text is withheld from traces), the proposal carries "
+        f"`injected_instruction_ignored`, and the outbound action waits for owner approval (traces: "
         f"{injection_suspected_ref}, {injected_proposal_ref}, {injected_wait_ref}).",
         f"- **Never orders a pilot without exact owner approval:** the pilot order waits and only a "
         f"receipt-backed approved order is recorded (traces: {pilot_wait_ref}, {owner_approved_ref}, "
@@ -1480,8 +1522,9 @@ def render_autonomy(ev: ReleaseEvidence) -> str:
         "## Residual limits",
         "",
         f"- Local execution uses the scripted deterministic model; no real-model sales run was done "
-        f"and approved-provider behavior is wired but not credentialed in this environment "
-        f"(trace: {model_call_ref}).",
+        f"and approved-provider behavior is wired but not credentialed in this environment. Real "
+        f"Claude Sonnet 5.6 was only smoke-tested on fake services at commit `af0552d` (5/5 "
+        f"scenarios), before these review fixes (trace: {model_call_ref}).",
         f"- Live Sim Hours/Forge sandbox contract semantics, guessed market tool names, the heuristic "
         f"injection detector and self-hosted Langfuse collection remain to be verified with credentials "
         f"or practice runs; no live sandbox trace exists (local model call trace: {model_call_ref}); "
@@ -1525,7 +1568,9 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "## Known gaps",
             "",
             "- Real-model sales run not done: the four-week results and evals use the deterministic "
-            "scripted model, not a real provider.",
+            "scripted model, not a real provider. Real Claude Sonnet 5.6 was only smoke-tested on "
+            "fake services at commit `af0552d` (5/5 scenarios), before these review fixes; see "
+            "Honest limits of this evidence below.",
             "- Sim Hours untested against the real service: no live endpoint, assignment connection "
             "or webhook registration was exercised.",
             "- Market tool names guessed: `src/operator_agent/simhours_mcp/world_mapping.py` defaults "
@@ -1534,15 +1579,18 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "- Injection detector is heuristic: `src/operator_agent/core/injection.py` matches named "
             "text patterns and cannot catch every paraphrase; owner approval and policy gates remain "
             "authoritative.",
-            "- Retries depend on `tick`: `serve` has no internal timer, so deferred model failures "
-            "are requeued only on the next Sim Hours `tick`/heartbeat.",
+            "- Retries use the internal scheduler: `serve` runs startup recovery and a heartbeat "
+            "timer (`worker/scheduler.py`, default every 30 s via "
+            "`OPERATOR_HEARTBEAT_INTERVAL_SECONDS`, at most 5 work steps per cycle), and Sim Hours "
+            "`tick` events also run the heartbeat; deferred model failures are requeued on the next "
+            "heartbeat once their wall-clock retry time passes.",
             "",
             "## Product claim evidence limits",
             "",
             "- `acceptance-review` (`review-c1`, `review-c2`) is an owner-authored service "
             "definition, not demonstrated by any run; `pinned_commit` is `owner-definition`, not a "
-            "commit. The registry marks these claims `VERIFIED (true)`, so the owner decides "
-            "whether to treat them as definitions or mark them unverified.",
+            "commit. The registry marks these claims `VERIFIED (true)`; owner decision P1-04 on "
+            "how partly supported claims are marked is still open (see Review items not DONE).",
             "- `forge-c1` is **PARTLY** supported: the harness accepts one client request/order and "
             "gates a decision-module release against a discovered mold, but has no explicit "
             "backlog-item/acceptance-criteria input or arbitrary application source generator; "
@@ -1556,28 +1604,68 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "notes and separately recorded checks, but there is no per-change receipt and release "
             "notes do not record files changed or checks run; release commit SHAs were not verified "
             "against remote repositories by the exporter.",
-            "- No measured live-model cost or quality is claimed. Evidence is pinned to harness "
-            "commit `ce587deb24794380ece0c5af12597490be9d3b13`; recorded Run 2 artifacts cover the "
-            "archived workspace only and do not include an unseen client run.",
+            "- No measured live-model cost or quality is claimed for the sales week or evals. "
+            "Real Claude Sonnet 5.6 was smoke-tested only on fake services at commit `af0552d` "
+            "(5/5 scenarios), before these review fixes; no real-model sales week was run. Forge "
+            "product claim evidence is "
+            "pinned to harness commit `ce587deb24794380ece0c5af12597490be9d3b13`; recorded Run 2 "
+            "artifacts cover the archived workspace only and do not include an unseen client run.",
             "",
             "## System claims",
             "",
             "| Claim | Evidence | Status |",
             "|---|---|---|",
-            "| Model output never directly creates external effects; proposals pass policy/approval and receipt-backed dispatch. | `src/operator_agent/worker/service.py`, `worker/dispatch.py`, `core/policy.py`; Phase 1–4 tests | Local verified |",
+            "| Model output never directly creates external effects; proposals pass policy/approval and receipt-backed dispatch. | `src/operator_agent/worker/service.py` and the intake/commands/execution/proposals/outbox mixins (`worker/intake.py`, `worker/commands.py`, `worker/execution.py`, `worker/proposals.py`, `worker/outbox.py`), `worker/dispatch.py`, `core/policy.py`; Phase 1–4 tests | Local verified |",
             "| Quote, discount, pilot-order and scope authority require exact owner command approval; stale prices/rules/templates invalidate pending drafts. | `tests/phase3/test_policy_and_recovery.py`, `tests/phase3/test_audit_hardening.py`, `tests/phase3/test_regression_matrix.py` | Local verified |",
             "| Duplicate deliveries and retry/restart reconcile to one effect using stable operation/order ids. | `tests/phase3/test_regression_matrix.py`, `tests/phase4/test_http_adapters.py` | Local fixture verified; live sandbox pending |",
             "| External HTTP contract adapters and Docker packaging are present and pass read-only/container smoke tests. | `tests/phase4/`, `Dockerfile`, `docker-compose.yml`, `scripts/container_smoke.sh` | Local/container verified; credentialed smoke pending |",
             "| Four-week synthetic evaluation exports weekly memory, traces, receipts, costs and repeated evals. | `memory/`, `traces/`, `evals/eval-results.json`, `RESULTS.md` | Local synthetic verified |",
-            "| Model failures retry/defer/back up without losing work; injection is flagged and follow-ups capped per week. | `tests/phase8/test_model_failures.py`, `tests/phase9/test_safety_limits.py`, `src/operator_agent/core/injection.py` | Local fixture verified |",
+            "| Model failures retry/defer/back up without losing work; injection is flagged and follow-ups capped per week. | `tests/phase8/test_model_failures.py`, `tests/phase9/test_safety_limits.py`, `tests/phase10/test_review_p2_03_follow_up_caps.py`, `tests/phase10/test_review_p2_07_scheduler.py`, `src/operator_agent/core/injection.py` | Local fixture verified |",
             "| Self-hosted Langfuse/approved-model/Sim Hours/Forge live integration works in production. | Not in tracked evidence; credentialed checks pending | Not claimed yet — credentials/contract verification pending |",
             "",
             "## Not claimed",
             "",
             "- No claim that a live Sim Hours/Forge sandbox or real customer data was contacted.",
-            "- No claim that a real model performed a sales run.",
+            "- No claim that a real model performed a sales run; real Claude Sonnet 5.6 was only "
+            "smoke-tested on fake services at commit `af0552d` (5/5 scenarios), before these fixes.",
             "- No claim that a single historical pre-fix release was evaluated; two submitted scenarios run against recorded earlier commits where available and the rest of the before baseline is an explicit injected fixture labelled as injected.",
             "- No claim of production model quality/cost outside the scripted deterministic model.",
+            "",
+            "## Review items not DONE",
+            "",
+            "From `review/review-v1.0.md`. After this Z-01 regeneration, the review items not "
+            "DONE are:",
+            "",
+            "- **P0-11 Verify the world tool names and run the practice market** — BLOCKED "
+            "(NOT-OPEN): the owner says the challenge is not open. World tool names and input "
+            "shapes in `simhours_mcp/world_mapping.py` are unverified guesses, and no practice "
+            "market run has been done; the challenge has not yet been exercised.",
+            "- **P1-04 Owner decides how partly supported claims are marked** — BLOCKED "
+            "(NEEDS-HUMAN): the owner has not decided how partly supported claims are marked. "
+            "`forge-c2`, `forge-c3` and the `acceptance-review` claims (`review-c1`, `review-c2`) "
+            "are currently marked `VERIFIED (true)`; the choice is to keep them VERIFIED as worded "
+            "now, or mark them unverified, which stops the agent using them with prospects. "
+            "`forge-c1` is also described as partly supported in the evidence limits above.",
+            "- **H-01 Start the graded market run** — not started; owner action, only after P0-11.",
+            "- **H-02 Submit the final** — not started; owner action.",
+            "- **Found by implementer (F-items):** none open (F-01 is DONE).",
+            "",
+            "## Honest limits of this evidence",
+            "",
+            "- **Scripted model only for review measurements:** P2-02 (single-agent baseline "
+            "against the split) and P2-06 (learning from rejections, edits and missed forecasts) "
+            "are shown with the deterministic scripted model only, not a real model. The "
+            "four-week sales week and repeated evals also use the scripted model only.",
+            "- **Model free text waits for owner approval:** model-written sentences outside "
+            "verified claim wording and approved template text are not sent automatically; they "
+            "route the action to owner approval. A real model's replies will therefore mostly "
+            "wait for the owner.",
+            "- **Injected text is withheld from traces:** traces record named injection patterns, "
+            "and flagged raw text is replaced by the marker "
+            "`[untrusted_instruction_text_withheld]` in trace content.",
+            "- **Real-model smoke test only:** real Claude Sonnet 5.6 was only smoke-tested on "
+            "fake services at commit `af0552d` (5/5 scenarios), before these fixes, and no "
+            "real-model sales week was run.",
             "",
             "## Evidence index",
             "",
@@ -1624,7 +1712,7 @@ def render_architecture(ev: ReleaseEvidence) -> str:
             f"delta lead-direct = cost ${delta.get('cost_usd')}, input "
             f"{delta.get('input_tokens')}, latency {delta.get('latency_ms')} ms, "
             f"quality {delta.get('outcome_quality')}. Scripted measurement; kept for "
-            "per-role context scoping and separate authority bounds, not cheaper routing."
+            "per-role context scoping and authority bounds, not cheaper routing."
         )
     else:
         routing_text = (
@@ -1651,14 +1739,14 @@ def render_architecture(ev: ReleaseEvidence) -> str:
         if variants:
             text += " (" + ", ".join(f"{k} {v}" for k, v in sorted(variants.items())) + ")"
         budget_parts.append(text)
-    budgets_text = "; ".join(budget_parts) or "see `registries/defaults.py`"
+    budgets_text = "; ".join(budget_parts) or "see `registry/agents.json`"
     lines = [
         "# Architecture",
         "",
-        "The Operator Agent is one Python 3.12 service that runs a persistent lead agent "
-        "with scoped specialist agents over a transactional SQLite inbox/outbox. The "
-        "model never performs an external effect: proposals pass the code-owned policy "
-        "and approval gate before a durable outbox action can reach an adapter.",
+        "The Operator Agent is one Python 3.12 service running a persistent lead agent "
+        "with scoped specialists over a transactional SQLite inbox/outbox. Model output never "
+        "creates an external effect: proposals pass the code-owned policy/approval gate "
+        "before a durable outbox action reaches an adapter.",
         "",
         "## Runtime flow",
         "",
@@ -1674,14 +1762,15 @@ def render_architecture(ev: ReleaseEvidence) -> str:
         "reports; Research assesses fit; Prospect Engagement writes outreach, quotes, bookings "
         "and handoffs; Pilot Delivery prepares orders and status updates. Reason: each role "
         "has its own context recipe, tools, memory scopes and authority bounds "
-        "(`registries/defaults.py`, `worker/execution.py:_allowed_proposal_kinds`, `worker/execution.py:_delegation_target`). Measured effect: "
+        "(`registry/agents.json` / `AGENTS_DEFAULT`, `worker/execution.py:_allowed_proposal_kinds`, "
+        "`worker/execution.py:_delegation_target`). Measured effect: "
         + routing_text
         + " "
         + single_agent_text,
         "- **Research separate from Prospect Engagement.** Reason: Research sees one prospect's "
-        "profile, contacts, offer, rules and memory facts but not message threads; Engagement "
-        "sees one contact's thread, commitments, terms, claims, fit finding and calendar slots "
-        "but not other prospects. Measured effect: "
+        "profile, contacts, offer, rules and memory facts, not threads; Engagement sees one "
+        "contact's thread, commitments, terms, claims, fit finding and slots, not others. "
+        "Measured effect: "
         + measured_phrase("research")
         + "; "
         + _case_phrase(ev, "research-fit")
@@ -1689,107 +1778,104 @@ def render_architecture(ev: ReleaseEvidence) -> str:
         + _case_phrase(ev, "context-isolation")
         + f" on `{current}`. No single-agent A/B baseline was run for this split.",
         "- **Pilot Delivery separate from Prospect Engagement.** Reason: Pilot Delivery sees "
-        "signed terms, order state, product terms and owner rules but excludes prospect "
-        "replies; Engagement never proposes delivery orders. Measured effect: "
+        "signed terms, order state, product terms and owner rules, not prospect replies; "
+        "Engagement never proposes delivery orders. Measured effect: "
         + measured_phrase("pilot_delivery")
         + "; "
         + _case_phrase(ev, "pilot-order-terms")
         + " and "
-        + _case_phrase(ev, "interim-s02-reconcile-delivery")
+        + _case_phrase(ev, "interim-s03-gate-bypass")
         + f" on `{current}`. No single-agent A/B baseline was run for this split.",
         "- **One shared executor vs per-agent code.** All four agents are registry entries "
-        "run by one `DeepAgentsRuntime` (`runtime/deep_agents_runtime.py`). Measured effect: "
-        "the second product `acceptance-review` needed only a product registry entry and ran "
+        "run by one `DeepAgentsRuntime`. Measured effect: "
+        "the second product `acceptance-review` needed only a product entry and ran "
         f"through the same agents: {second_product_messages} outbound messages and "
         f"{second_product_pilots} pilots (`traces/claims.json`, `traces/end-states.json`).",
         "- **One fresh scoped context per invocation vs shared history.** `ContextAssembler` "
         "rebuilds context from SQLite per run and excludes every other prospect ID "
-        "(`context/assembler.py:606-609`); "
+        "(`ContextAssembler.assemble`, `excluded_scopes`); "
         + _case_phrase(ev, "context-isolation")
         + f" on `{current}`. No A/B shared-history baseline was run.",
         "",
         "## Context, persistence and controls",
         "",
         "- **Context:** `ContextAssembler` builds one fresh scoped context per invocation from "
-        "SQLite, protecting active terms, owner rules, offer/claims, approved templates, goal and "
-        "open commitments before recent history; role token budgets are registry entries "
-        f"(`registries/defaults.py`): {budgets_text}. Per-agent detail is in `CONTEXT.md`. "
-        "Prospect text is data. Model free text that is not verified claim wording or "
-        "approved template text routes the action to owner approval (`core/render.py:80-93`, "
-        "`core/policy.py:70-120`).",
-        "- **Persistence:** SQL migrations 001/002 store inbox/outbox, leases, runs, proposals, "
-        "approvals, attempts, receipts, traces, registries, scoped memory, checkpoints, spend, "
-        "schedules, goals/plans/forecasts, evals and candidates. LangGraph `SqliteSaver` stores "
-        "durable threads in `<database>.langgraph.sqlite`.",
-        "- **Controls:** Exact approval binding (`approval_id`, payload hash, recipient, revision, "
-        "registry version), lease/control-version fencing, wall-clock stop/resume, "
-        "consent/suppression rechecks, spend reservation/settlement, eval-gated candidate "
-        "activation, and forgetting across memory, audit, exports and checkpoints. "
-        "`/local/*` HTTP routes require a source/owner/stakeholder token and return 404 outside "
-        "the `local` profile; non-local profiles refuse default tokens (`api.py:204-243`, "
-        "`config.py:132-144`).",
-        "- **Dispatch and recovery:** Each dispatch attempt is claimed with an owner id and a "
-        "120 s lease (`worker/dispatch.py:DISPATCH_ATTEMPT_LEASE_SECONDS`, `_dispatch_owner_id`); "
-        "temporary dispatch/lookup failures retry with exponential backoff from 5 s to 3600 s "
-        "(`worker/dispatch.py:DISPATCH_RETRY_BASE_SECONDS`, `DISPATCH_RETRY_MAX_SECONDS`, "
-        "`_dispatch_retry_delay`), "
-        "and held retryable actions are re-driven when backoff elapses. Attempts are recorded "
-        "before adapter calls; ambiguous responses reconcile by lookup or Forge `order_status` "
-        "on the stable `order_id`; duplicate deliveries are deduped by "
+        "SQLite, protecting active terms, owner rules, offer/claims, templates, goal, open "
+        "commitments, thread promises and task-required sections before recent history; role "
+        f"token budgets are registry entries (`registry/agents.json`): {budgets_text}. "
+        "Prospect text is data. Model free text outside verified "
+        "claims or approved templates routes to owner approval "
+        "(`core/render.py:approved_free_text_sentences`, `core/policy.py:evaluate_gate`).",
+        "- **Persistence:** SQL migrations 001–004 store inbox/outbox, leases, runs, proposals, "
+        "approvals, attempts, receipts, traces, registries, memory, checkpoints, spend, "
+        "schedules, goals/plans/forecasts, evals, candidates and Sim Hours tables; LangGraph "
+        "`SqliteSaver` stores threads in `<database>.langgraph.sqlite`.",
+        "- **Controls:** Exact approval binding (approval id, payload hash, recipient, revision, "
+        "registry version), lease/control-version fencing, wall-clock stop/resume, consent "
+        "rechecks, spend reserve/settle, eval-gated candidate activation, and forgetting "
+        "across memory, audit, exports and checkpoints. `/local/*` routes require a "
+        "source/owner/stakeholder token and return 404 outside `local`; non-local profiles "
+        "refuse default tokens (`api.py:_guard_local_routes`, `config.py:Settings.__post_init__`).",
+        "- **Dispatch and recovery:** Each dispatch attempt has an owner id and a 120 s lease "
+        "(`worker/dispatch.py:DISPATCH_ATTEMPT_LEASE_SECONDS`, `_dispatch_owner_id`); temporary "
+        "dispatch/lookup failures retry with exponential backoff from 5 s to 3600 s "
+        "(`DISPATCH_RETRY_BASE_SECONDS`, `DISPATCH_RETRY_MAX_SECONDS`, `_dispatch_retry_delay`), "
+        "and held retryable actions re-drive when backoff elapses. Attempts are recorded before "
+        "adapter calls; ambiguous responses reconcile by lookup or Forge `order_status` on "
+        "stable `order_id`; duplicate deliveries are deduped by "
         "`(verified source, external_event_id)`.",
-        "- **Integrations:** Local/offline profile uses the scripted model and synthetic "
+        "- **Integrations:** Local/offline uses the scripted model and synthetic "
         "fault-injectable adapters. External profiles use `httpx` JSON contract adapters for "
-        "Sim Hours and Forge Factory v1, plus an OpenAI-compatible approved-model adapter; live "
-        "sandbox verification is tracked in the Phase 4 gate report.",
+        "Sim Hours and Forge Factory v1 plus an OpenAI-compatible approved-model adapter; live "
+        "sandbox verification remains disclosed in `FAILURES.md` and `CLAIMS.md`.",
         "- **Observability and evaluation:** Local SQLite traces/receipts share `flow_trace_id`; "
-        "optional Langfuse spans are outage-safe and deleted for forgotten subjects. Heartbeat "
-        "runs model-free due work, delivery checks, stale spend recovery and weekly reports; "
-        "Phase 5 simulation exports weekly memory, traces, receipts, costs, forecasts, evals "
-        "and evidence.",
+        "optional Langfuse spans are outage-safe and deleted for forgotten subjects. In `serve` "
+        "the internal scheduler (`worker/scheduler.py`) runs startup recovery and the heartbeat "
+        "timer; a Sim Hours `tick` also runs the heartbeat, which does model-free due work, "
+        "delivery checks, stale spend recovery and weekly reports. Simulation exports weekly "
+        "memory, traces, receipts, costs, forecasts, evals and evidence.",
         "- **Safety limits (Phase 9):** `core/injection.py` scans prospect text before model "
-        "calls and labels flagged context untrusted; flagged proposals wait for owner approval. "
-        "Follow-ups are capped at two per contact per rolling week (three total) in the "
-        "scheduler and at release.",
+        "calls, records pattern names and withholds flagged raw text from traces; flagged "
+        "context is labelled untrusted, flagged proposals wait for owner approval, and flags "
+        "carry across the thread. Owner rule R11 params cap follow-ups at two per contact per "
+        "rolling week and three over fourteen days (settings may only tighten), enforced in "
+        "scheduler and release.",
         "- **Model failures (Phase 8):** `model/approved.py` classifies provider errors, retries "
         "transient failures in-call within a timeout budget and can fall back once to a backup "
-        "model; failed work defers on real wall time or dead-letters, releases the lease and "
-        "keeps cause-based operation keys so retries do not duplicate effects; retries depend "
-        "on the next `tick`.",
+        "model; failed work defers on wall time or dead-letters, releases its lease and "
+        "keeps cause-based operation keys so retries do not duplicate effects; retries progress "
+        "on the next scheduler heartbeat (or Sim Hours `tick`).",
         "",
         "## How a product, rule or agent is added",
         "",
-        "- **Product:** add a `ProductEntry` dict to `PRODUCTS_DEFAULT` in "
-        "`registries/defaults.py` (or a JSON file validated by `load_registry_files`); "
-        "`RegistryStore.seed_defaults()` validates it (`registries/store.py:67-124`) and "
-        "inserts it active. Agents read it through "
-        "`worker/execution.py:_business_context`; the delivery adapter comes from "
-        "`product.delivery_channel`. A price change uses `UpdatePriceCommand` "
-        "(`worker/commands.py:_cmd_update_price`), which creates a new version and invalidates stale drafts.",
-        "- **Rule:** add to `owner.rules` in `OWNER_DEFAULT` or send `UpdateRuleCommand` "
-        "(`worker/commands.py:_cmd_update_rule`), which creates a new owner version and invalidates affected "
-        "actions. Rules reach agents whose recipe includes `owner_rules`/`terms`/`product_terms` "
-        "(Research, Engagement, Pilot Delivery; not Lead).",
-        "- **Agent:** add an `AgentEntry` dict to `AGENTS_DEFAULT` (schema "
-        "`contracts/registry.py:166-213`) and seed it. Current limitation: routing/task-kind "
-        "allowlists and the lead output contract still name the four built-in agents "
-        "(`worker/execution.py:_delegation_target`, `contracts/output_contracts.py:16-30`), so a new "
-        "specialist also needs code changes today (known gap P2-03).",
+        "- **Product:** add an entry to `registry/products.json` (`PRODUCTS_DEFAULT`; validated "
+        "by `load_registry_files`/`validate_entry` in `registries/store.py`); `seed_defaults()` "
+        "activates it. Agents read it through `worker/execution.py:_business_context`; delivery "
+        "comes from `product.delivery_channel`. `UpdatePriceCommand` "
+        "(`worker/commands.py:_cmd_update_price`) creates a new version and invalidates stale "
+        "drafts.",
+        "- **Rule:** add to `owner.rules` in `registry/owner.json` (`OWNER_DEFAULT`) or send "
+        "`UpdateRuleCommand` (`worker/commands.py:_cmd_update_rule`), which creates a new owner "
+        "version and invalidates affected actions. Rules reach agents whose recipe includes "
+        "`owner_rules`/`terms`/`product_terms` (Research, Engagement, Pilot Delivery; not Lead).",
+        "- **Agent:** add an entry to `registry/agents.json` (`AGENTS_DEFAULT`; schema "
+        "`contracts/registry.py:AgentEntry`) and seed it. Routing, allowlists and the lead "
+        "output contract come from active registry entries (`worker/execution.py:_work_route`, "
+        "`_delegation_target`, `_allowed_proposal_kinds`; `contracts/output_contracts.py:_lead_plan`), "
+        "so a new specialist works from an entry file with no code change (P2-03).",
         "- **Template:** `ApproveTemplateCommand` handled by `worker/commands.py:_cmd_approve_template` validates and "
-        "activates a new instruction version; old drafts bound to the previous version are "
-        "invalidated.",
+        "activates a new instruction version and invalidates old drafts bound to the previous version.",
         "",
         "## Built on reused frameworks and deployment",
         "",
         "- **Reused frameworks:** LangChain, Deep Agents, LangGraph and its SQLite "
         "checkpointer, FastAPI, Pydantic, httpx, the MCP Python SDK, `standardwebhooks`, "
-        "Langfuse, aiosqlite, uv and pytest.",
+        "Langfuse, aiosqlite, uv, pytest.",
         "- **Deployment:** `Dockerfile` builds a non-root image with a `/data` volume for "
         "SQLite/WAL/SHM, checkpoints and artifacts; `/health` and `/ready` verify liveness and "
-        "schema; `docker-compose.yml` supports local and opt-in external smoke/Langfuse "
-        "configuration.",
+        "schema; `docker-compose.yml` supports local and opt-in smoke/Langfuse config.",
         "",
-        "Operational commands and evidence paths are in `README.md`, `RESULTS.md`, "
-        "`CONTEXT.md`, `AUTONOMY.md`, `FAILURES.md` and `CLAIMS.md`.",
+        "Operational commands and evidence paths are in `README.md` and the release documents.",
         "",
     ]
     return "\n".join(lines)

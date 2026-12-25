@@ -109,7 +109,19 @@ def test_generated_docs_keep_known_gaps_interim_results_and_no_raw_dumps(tmp_pat
         "Sim Hours untested against the real service",
         "Market tool names guessed",
         "Injection detector is heuristic",
-        "Retries depend on `tick`",
+        "Retries use the internal scheduler",
+    ):
+        assert phrase in claims
+    assert "## Review items not DONE" in claims
+    for phrase in ("P0-11", "P1-04", "H-01", "H-02", "F-items"):
+        assert phrase in claims
+    assert "## Honest limits of this evidence" in claims
+    for phrase in (
+        "P2-02",
+        "P2-06",
+        "Model free text waits for owner approval",
+        "Injected text is withheld from traces",
+        "Claude Sonnet 5.6",
     ):
         assert phrase in claims
     for name, path in docs.items():
