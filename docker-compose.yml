@@ -10,6 +10,11 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:${OPERATOR_PORT:-8000}:8000"
+    # Passes every other setting in .env (webhook secret, model timeout and
+    # backup model, Sim Hours options) through to the service.
+    env_file:
+      - path: .env
+        required: false
     environment:
       # Persistent paths on the single /data volume: SQLite database,
       # -wal/-shm sidecars, LangGraph checkpoint DB and artifacts.
