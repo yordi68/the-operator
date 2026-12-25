@@ -279,13 +279,31 @@ class RequiredContextMissing(RuntimeError):
 
 
 _REQUIRED_SECTIONS_BY_TASK: dict[str, tuple[str, ...]] = {
-    "engagement.first_contact": ("product_offer_and_claims", "approved_templates"),
-    "engagement.follow_up": ("product_offer_and_claims", "approved_templates"),
-    "engagement.reply": ("product_offer_and_claims", "approved_templates"),
-    "engagement.requote": ("product_offer_and_claims", "approved_templates"),
+    "engagement.first_contact": (
+        "product_offer_and_claims", "approved_templates", "prospect", "contact",
+    ),
+    "engagement.follow_up": (
+        "product_offer_and_claims", "approved_templates", "prospect", "contact",
+    ),
+    "engagement.reply": (
+        "product_offer_and_claims", "approved_templates", "prospect", "contact",
+    ),
+    "engagement.requote": (
+        "product_offer_and_claims", "approved_templates", "requote", "prospect", "contact",
+    ),
     "pilot.prepare_order": ("product_offer_and_claims", "approved_templates"),
     "pilot.status_update": ("product_offer_and_claims", "approved_templates"),
-    "research.assess": ("product_offer_and_claims",),
+    "research.assess": ("product_offer_and_claims", "prospect"),
+    "lead.report": ("report_data",),
+}
+
+
+_TEMPLATE_KINDS_BY_TASK: dict[str, set[str]] = {
+    "engagement.first_contact": {"first_contact"},
+    "engagement.follow_up": {"follow_up"},
+    "engagement.reply": {"reply", "quote"},
+    "engagement.requote": {"quote"},
+    "pilot.status_update": {"status_update"},
 }
 
 
@@ -327,7 +345,8 @@ WORK_SOURCE_KEYS = {
     "signed_terms": ["pilot"],
     "order_state": ["order", "delivery_orders"],
     "memory_facts": ["memory_facts"],
-    "work_brief": ["work_item", "work_brief", "requote"],
+    "work_brief": ["work_item", "work_brief", "requote", "owner_discovery"],
+    "requote": ["requote"],
     "pipeline_aggregates": ["pipeline_aggregates"],
     "exceptions": ["exceptions"],
     "report_data": ["report_data"],
@@ -368,6 +387,8 @@ class ContextAssembler:
             protected_names.add("pilot")
         if task_kind == "pilot.status_update":
             protected_names.add("order")
+        if task_kind == "engagement.requote":
+            protected_names.add("requote")
         # Scope product data to the opportunity's product when one is known.
         scoped_products = list(raw_business.get("products", []) or [])
         scope_product_id = raw.get("opportunity_product_id")
@@ -433,7 +454,13 @@ class ContextAssembler:
                 registry_versions[f"product:{p['product_id']}"] = p.get("registry_version", p.get("version", ""))
                 source_ids.append(f"product:{p['product_id']}@{p.get('registry_version', p.get('version', ''))}")
         if sources & {"product_offer", "offer_claims", "terms", "product_terms", "owner_rules"}:
-            business["templates"] = raw_business.get("templates", {})
+            allowed_template_kinds = _TEMPLATE_KINDS_BY_TASK.get(task_kind)
+            business["templates"] = {
+                tid: tpl
+                for tid, tpl in (raw_business.get("templates") or {}).items()
+                if allowed_template_kinds is None
+                or tpl.get("kind") in allowed_template_kinds
+            }
             for tid, tpl in business["templates"].items():
                 registry_versions[f"instruction:{tid}"] = tpl.get("version", "")
                 source_ids.append(f"instruction:{tid}@{tpl.get('version', '')}")
@@ -531,7 +558,9 @@ class ContextAssembler:
             add("current_terms", {"prices": terms}, 1, protected=True)
         if source_ids and "products" in business:
             pass
-        if "owner" in business and ("terms" in sources or "product_terms" in sources):
+        if "owner" in business and (
+            "terms" in sources or "product_terms" in sources or "owner_rules" in sources
+        ):
             add("current_owner_rules", business["owner"], 2, protected=True)
         if business.get("products"):
             add(
@@ -610,6 +639,7 @@ class ContextAssembler:
             "latest_event",
             "calendar_slots",
             "owner_discovery",
+            "requote",
             "work_item",
             "work_brief",
             "pipeline_aggregates",

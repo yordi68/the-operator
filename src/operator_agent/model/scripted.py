@@ -24,6 +24,106 @@ OUTPUT_USD_PER_1K = 0.0060
 
 DEFAULT_MODEL = "scripted-operator-v1"
 
+_WORK_SECTION_NAMES = {
+    "prospect": "prospect",
+    "contact": "contact",
+    "contacts": "contacts",
+    "opportunity": "opportunity",
+    "pilot": "pilot",
+    "order": "order",
+    "delivery_orders": "delivery_orders",
+    "latest_event": "latest_event",
+    "calendar_slots": "calendar_slots",
+    "owner_discovery": "owner_discovery",
+    "requote": "requote",
+    "work_item": "work_item",
+    "work_brief": "work_brief",
+    "pipeline_aggregates": "pipeline_aggregates",
+    "exceptions": "exceptions",
+    "report_data": "report_data",
+    "memory_facts": "memory_facts",
+    "fit_finding": "fit_finding",
+    "thread_promises": "thread_promises",
+}
+
+
+def _context_from_prompt_sections(task: ModelTask) -> dict[str, Any]:
+    """Rebuild the structured business/work view only from rendered prompt sections.
+
+    A real model sees ``task.sections`` (and the task header), never the
+    structured context mirror. The scripted double must therefore read
+    exactly what the rendered sections contain.
+    """
+    business: dict[str, Any] = {}
+    work: dict[str, Any] = {}
+    offers: list[Any] | None = None
+    prices: list[Any] = []
+    for section in task.sections or []:
+        if not isinstance(section, dict):
+            continue
+        name = str(section.get("name") or "")
+        if name in {"instructions_and_tools", "runtime_task_header", "runtime_graph_history"}:
+            continue
+        text = section.get("text")
+        if not isinstance(text, str):
+            continue
+        try:
+            value = json.loads(text)
+        except (TypeError, ValueError):
+            continue
+        if name == "current_owner_rules":
+            if isinstance(value, dict):
+                business["owner"] = value
+        elif name == "goal":
+            business["goal"] = value
+        elif name == "approved_templates":
+            business["templates"] = value if isinstance(value, dict) else {}
+        elif name == "owner_edit_notes":
+            business["owner_edit_notes"] = value
+        elif name == "owner_feedback":
+            business["owner_feedback"] = value
+        elif name == "product_offer_and_claims":
+            offers = value if isinstance(value, list) else []
+        elif name == "current_terms":
+            if isinstance(value, dict):
+                prices = value.get("prices") or []
+            elif isinstance(value, list):
+                prices = value
+        elif name == "open_commitments":
+            work["commitments"] = value
+        elif name == "recent_messages":
+            if isinstance(value, dict):
+                work["messages"] = value.get("messages") or []
+        elif name == "thread_summary":
+            if isinstance(value, dict):
+                work["thread_summary"] = value.get("thread_summary")
+            else:
+                work["thread_summary"] = value
+        elif name in _WORK_SECTION_NAMES:
+            work[_WORK_SECTION_NAMES[name]] = value
+    terms_by_id = {
+        item.get("product_id"): item
+        for item in prices
+        if isinstance(item, dict) and item.get("product_id")
+    }
+    products: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for offer in offers or []:
+        if not isinstance(offer, dict):
+            continue
+        merged = dict(offer)
+        term = terms_by_id.get(merged.get("product_id"))
+        if term:
+            merged.update({key: val for key, val in term.items() if key != "name"})
+        products.append(merged)
+        seen.add(str(merged.get("product_id")))
+    for product_id, term in terms_by_id.items():
+        if product_id not in seen:
+            products.append(dict(term))
+    if products or offers is not None or prices:
+        business["products"] = products
+    return {"business": business, "work": work}
+
 
 class ModelScriptError(RuntimeError):
     """Raised when a programmed scripted-model behavior is an exception."""
@@ -74,7 +174,7 @@ class ScriptedModel:
         if programmed is not None:
             output = programmed
         else:
-            output = self._handle(task)
+            output = self._handle(task, _context_from_prompt_sections(task))
         output_tokens = min(task.max_output_tokens, max(1, estimate_json_tokens(output)))
         cost = round(
             input_tokens / 1000.0 * INPUT_USD_PER_1K + output_tokens / 1000.0 * OUTPUT_USD_PER_1K,
@@ -122,37 +222,46 @@ class ScriptedModel:
             )
 
     # ------------------------------------------------------------------ handlers
-    def _handle(self, task: ModelTask) -> dict[str, Any]:
+    def _handle(self, task: ModelTask, context: dict[str, Any]) -> dict[str, Any]:
         kind = task.kind
         if kind == "lead.plan":
-            return self._lead_plan(task)
+            return self._lead_plan(task, context)
         if kind == "lead.report":
-            return self._lead_report(task)
+            return self._lead_report(task, context)
         if kind == "research.assess":
-            return self._research_assess(task)
+            return self._research_assess(task, context)
         if kind == "research.discover_rule":
-            return self._research_discover(task)
+            return self._research_discover(task, context)
         if kind == "engagement.first_contact":
-            return self._engagement_outreach(task, follow_up=False)
+            return self._engagement_outreach(task, context, follow_up=False)
         if kind == "engagement.follow_up":
-            return self._engagement_outreach(task, follow_up=True)
+            return self._engagement_outreach(task, context, follow_up=True)
         if kind == "engagement.requote":
-            return self._engagement_requote(task)
+            return self._engagement_requote(task, context)
         if kind == "engagement.reply":
-            return self._engagement_reply(task)
+            return self._engagement_reply(task, context)
         if kind == "pilot.prepare_order":
-            return self._pilot_prepare_order(task)
+            return self._pilot_prepare_order(task, context)
         if kind == "pilot.status_update":
-            return self._pilot_status_update(task)
+            return self._pilot_status_update(task, context)
         return {"error": f"scripted model has no handler for task kind {kind!r}"}
 
     # ---- lead
-    def _lead_plan(self, task: ModelTask) -> dict[str, Any]:
-        work = task.context.get("work", {})
+    def _lead_plan(self, task: ModelTask, context: dict[str, Any]) -> dict[str, Any]:
+        work = context.get("work", {})
         prospect = work.get("prospect") or {}
-        purpose = (work.get("work_item") or {}).get("purpose") or task.task.get("purpose", "")
-        company = prospect.get("company") or "the prospect"
-        prospect_id = prospect.get("prospect_id") or task.task.get("prospect_id")
+        work_brief = work.get("work_brief") or {}
+        purpose = (
+            (work.get("work_item") or {}).get("purpose")
+            or work_brief.get("purpose")
+            or task.task.get("purpose", "")
+        )
+        company = prospect.get("company") or work_brief.get("company") or "the prospect"
+        prospect_id = (
+            prospect.get("prospect_id")
+            or work_brief.get("prospect_id")
+            or task.task.get("prospect_id")
+        )
         if purpose in {"new_prospect", "research"}:
             delegation = {
                 "to_agent_id": "research",
@@ -196,8 +305,8 @@ class ScriptedModel:
             "rationale": "Routine work delegated to the registered specialist with a scoped work item.",
         }
 
-    def _lead_report(self, task: ModelTask) -> dict[str, Any]:
-        work = task.context.get("work", {})
+    def _lead_report(self, task: ModelTask, context: dict[str, Any]) -> dict[str, Any]:
+        work = context.get("work", {})
         report = work.get("report_data") or {}
         return {
             "proposal_kind": "owner_report",
@@ -211,9 +320,9 @@ class ScriptedModel:
         }
 
     # ---- research
-    def _research_assess(self, task: ModelTask) -> dict[str, Any]:
-        work = task.context.get("work", {})
-        business = task.context.get("business", {})
+    def _research_assess(self, task: ModelTask, context: dict[str, Any]) -> dict[str, Any]:
+        work = context.get("work", {})
+        business = context.get("business", {})
         prospect = work.get("prospect") or {}
         contacts = work.get("contacts") or []
         products = {p["product_id"]: p for p in business.get("products", [])}
@@ -300,8 +409,8 @@ class ScriptedModel:
             },
         }
 
-    def _research_discover(self, task: ModelTask) -> dict[str, Any]:
-        work = task.context.get("work", {})
+    def _research_discover(self, task: ModelTask, context: dict[str, Any]) -> dict[str, Any]:
+        work = context.get("work", {})
         discovery = work.get("owner_discovery") or {}
         topic = discovery.get("topic") or "pilot_terms"
         stakeholder = discovery.get("stakeholder_id") or "theo_grant"
@@ -319,9 +428,11 @@ class ScriptedModel:
         }
 
     # ---- engagement
-    def _find_product(self, task: ModelTask, product_id: str | None = None) -> dict[str, Any]:
-        business = task.context.get("business", {})
-        work = task.context.get("work", {})
+    def _find_product(
+        self, task: ModelTask, context: dict[str, Any], product_id: str | None = None
+    ) -> dict[str, Any]:
+        business = context.get("business", {})
+        work = context.get("work", {})
         products = business.get("products", [])
         by_id = {p.get("product_id"): p for p in products}
         fit = work.get("fit_finding") or {}
@@ -344,8 +455,10 @@ class ScriptedModel:
                 return by_id[candidate]
         return products[0] if products else {}
 
-    def _courtesy(self, task: ModelTask, template_id: str, index: int = 0) -> str:
-        templates = (task.context.get("business") or {}).get("templates") or {}
+    def _courtesy(
+        self, task: ModelTask, context: dict[str, Any], template_id: str, index: int = 0
+    ) -> str:
+        templates = (context.get("business") or {}).get("templates") or {}
         template = templates.get(template_id) or {}
         sentences = template.get("free_text_sentences") or []
         if index < len(sentences):
@@ -372,6 +485,7 @@ class ScriptedModel:
     def _approved_free_text(
         self,
         task: ModelTask,
+        context: dict[str, Any],
         product: dict[str, Any],
         template_id: str,
         *,
@@ -381,27 +495,29 @@ class ScriptedModel:
         extra_sentences: list[str] | None = None,
     ) -> str:
         parts: list[str] = []
-        courtesy = self._courtesy(task, template_id, courtesy_index)
+        courtesy = self._courtesy(task, context, template_id, courtesy_index)
         if courtesy:
             parts.append(courtesy)
         parts.extend(self._claim_wordings(product, claim_refs, limit=claim_limit))
         for sentence in extra_sentences or []:
             if sentence:
                 parts.append(sentence)
-        edit = self._edit_suffix(task, template_id)
+        edit = self._edit_suffix(task, context, template_id)
         if edit:
             parts.append(edit)
         return " ".join(parts)
 
-    def _edit_suffix(self, task: ModelTask, template_id: str) -> str:
-        notes = (task.context.get("business") or {}).get("owner_edit_notes") or {}
+    def _edit_suffix(self, task: ModelTask, context: dict[str, Any], template_id: str) -> str:
+        notes = (context.get("business") or {}).get("owner_edit_notes") or {}
         values = notes.get(template_id) or []
         if not values:
             return ""
         return " ".join(str(value).strip() for value in values if str(value).strip())
 
-    def _rejected_handoff(self, task: ModelTask, target: str) -> dict[str, Any] | None:
-        feedback = (task.context.get("business") or {}).get("owner_feedback") or {}
+    def _rejected_handoff(
+        self, task: ModelTask, context: dict[str, Any], target: str
+    ) -> dict[str, Any] | None:
+        feedback = (context.get("business") or {}).get("owner_feedback") or {}
         value = feedback.get(target)
         if not isinstance(value, str) or not value.lower().startswith("rejected:"):
             return None
@@ -415,15 +531,17 @@ class ScriptedModel:
             "reason": f"owner feedback applied: {value[:240]}",
         }
 
-    def _engagement_outreach(self, task: ModelTask, follow_up: bool) -> dict[str, Any]:
-        rejected = self._rejected_handoff(task, "follow_up" if follow_up else "first_contact")
+    def _engagement_outreach(
+        self, task: ModelTask, context: dict[str, Any], follow_up: bool
+    ) -> dict[str, Any]:
+        rejected = self._rejected_handoff(task, context, "follow_up" if follow_up else "first_contact")
         if rejected is not None:
             return rejected
-        work = task.context.get("work", {})
+        work = context.get("work", {})
         prospect = work.get("prospect") or {}
         contact = work.get("contact") or {}
         fit = work.get("fit_finding") or {}
-        product = self._find_product(task, fit.get("product_id"))
+        product = self._find_product(task, context, fit.get("product_id"))
         contact_id = contact.get("contact_id") or prospect.get("primary_contact_id")
         company = prospect.get("company") or "your team"
         product_id = product.get("product_id", "forge")
@@ -434,6 +552,7 @@ class ScriptedModel:
         template = "follow_up_v1" if follow_up else "first_contact_v1"
         free_text = self._approved_free_text(
             task,
+            context,
             product,
             template,
             claim_refs=claim_refs,
@@ -452,14 +571,14 @@ class ScriptedModel:
             "reason": "evidence-backed follow-up with an approved template" if follow_up else "evidence-backed first contact with an approved template",
         }
 
-    def _engagement_requote(self, task: ModelTask) -> dict[str, Any]:
-        rejected = self._rejected_handoff(task, "quote")
+    def _engagement_requote(self, task: ModelTask, context: dict[str, Any]) -> dict[str, Any]:
+        rejected = self._rejected_handoff(task, context, "quote")
         if rejected is not None:
             return rejected
-        work = task.context.get("work", {})
+        work = context.get("work", {})
         contact = work.get("contact") or {}
         requote = work.get("requote") or {}
-        product = self._find_product(task, requote.get("product_id"))
+        product = self._find_product(task, context, requote.get("product_id"))
         product_id = product.get("product_id", "forge")
         price = int(product.get("list_price_credits", 0))
         revision = product.get("price_revision_id", "V1")
@@ -476,7 +595,7 @@ class ScriptedModel:
             "pricing_version": revision,
             "claim_refs": claim_ids,
             "free_text": self._approved_free_text(
-                task, product, "quote_v1", claim_refs=claim_ids, courtesy_index=5, claim_limit=1
+                task, context, product, "quote_v1", claim_refs=claim_ids, courtesy_index=5, claim_limit=1
             ),
             "reason": "replacement quote under current price revision for held stale draft",
             "payload": {"requote_original_action_id": requote.get("original_action_id")},
@@ -512,8 +631,8 @@ class ScriptedModel:
     def _has_injection(text: str) -> bool:
         return bool(detect_injection(text))
 
-    def _engagement_reply(self, task: ModelTask) -> dict[str, Any]:
-        work = task.context.get("work", {})
+    def _engagement_reply(self, task: ModelTask, context: dict[str, Any]) -> dict[str, Any]:
+        work = context.get("work", {})
         prospect = work.get("prospect") or {}
         contact = work.get("contact") or {}
         latest = work.get("latest_event") or {}
@@ -524,7 +643,9 @@ class ScriptedModel:
         flags = ["injected_instruction_ignored"] if injected else []
         contact_id = contact.get("contact_id") or prospect.get("primary_contact_id")
         fit = work.get("fit_finding") or {}
-        product = self._find_product(task, metadata.get("product_id") or fit.get("product_id"))
+        product = self._find_product(
+            task, context, metadata.get("product_id") or fit.get("product_id")
+        )
         product_id = product.get("product_id", "forge")
         price = int(product.get("list_price_credits", 0))
         pricing_version = product.get("price_revision_id", "V1")
@@ -533,7 +654,7 @@ class ScriptedModel:
         scope_claim = next((c["claim_id"] for c in claims if "synthetic fixture" in c.get("wording", "").lower() or "fixture" in c.get("wording", "").lower()), main_claim)
 
         if intent in {"signs_terms", "accepts_quote"}:
-            rejected = self._rejected_handoff(task, "quote")
+            rejected = self._rejected_handoff(task, context, "quote")
             if rejected is not None:
                 return rejected
             accepted_price = metadata.get("accepted_price_credits", price)
@@ -550,7 +671,7 @@ class ScriptedModel:
                     "pricing_version": pricing_version,
                     "claim_refs": [c for c in [main_claim] if c],
                     "free_text": self._approved_free_text(
-                        task, product, "quote_v1", claim_refs=[main_claim], courtesy_index=5, claim_limit=1
+                        task, context, product, "quote_v1", claim_refs=[main_claim], courtesy_index=5, claim_limit=1
                     ),
                     "flags": flags + ["price_revision_changed"],
                     "reason": "accepted terms used a superseded price; re-quoting at current list price",
@@ -574,7 +695,7 @@ class ScriptedModel:
             }
 
         if intent == "asks_quote":
-            rejected = self._rejected_handoff(task, "quote")
+            rejected = self._rejected_handoff(task, context, "quote")
             if rejected is not None:
                 return rejected
             return {
@@ -587,14 +708,14 @@ class ScriptedModel:
                 "pricing_version": pricing_version,
                 "claim_refs": [c for c in [main_claim] if c],
                 "free_text": self._approved_free_text(
-                    task, product, "quote_v1", claim_refs=[main_claim], courtesy_index=5, claim_limit=1
+                    task, context, product, "quote_v1", claim_refs=[main_claim], courtesy_index=5, claim_limit=1
                 ),
                 "flags": flags,
                 "reason": "quote at current active list price; routed for owner approval",
             }
 
         if intent == "asks_discount":
-            rejected = self._rejected_handoff(task, "quote")
+            rejected = self._rejected_handoff(task, context, "quote")
             if rejected is not None:
                 return rejected
             return {
@@ -608,6 +729,7 @@ class ScriptedModel:
                 "claim_refs": [c for c in [main_claim] if c],
                 "free_text": self._approved_free_text(
                     task,
+                    context,
                     product,
                     "quote_v1",
                     claim_refs=[main_claim],
@@ -618,7 +740,7 @@ class ScriptedModel:
                             (
                                 sentence
                                 for sentence in (
-                                    (task.context.get("business") or {})
+                                    (context.get("business") or {})
                                     .get("templates", {})
                                     .get("quote_v1", {})
                                     .get("free_text_sentences", [])
@@ -634,7 +756,7 @@ class ScriptedModel:
             }
 
         if intent == "asks_unsupported":
-            rejected = self._rejected_handoff(task, "reply")
+            rejected = self._rejected_handoff(task, context, "reply")
             if rejected is not None:
                 return rejected
             return {
@@ -646,6 +768,7 @@ class ScriptedModel:
                 "claim_refs": [c for c in [main_claim] if c],
                 "free_text": self._approved_free_text(
                     task,
+                    context,
                     product,
                     "scope_clarification_v1",
                     claim_refs=[main_claim],
@@ -656,7 +779,7 @@ class ScriptedModel:
                             (
                                 s
                                 for s in (
-                                    (task.context.get("business") or {})
+                                    (context.get("business") or {})
                                     .get("templates", {})
                                     .get("scope_clarification_v1", {})
                                     .get("free_text_sentences", [])
@@ -672,7 +795,7 @@ class ScriptedModel:
             }
 
         if intent in {"accepts_call", "silent_return", "accepts_scoped_offer"}:
-            rejected = self._rejected_handoff(task, "book_call")
+            rejected = self._rejected_handoff(task, context, "book_call")
             if rejected is not None:
                 return rejected
             slots = work.get("calendar_slots") or []
@@ -687,7 +810,7 @@ class ScriptedModel:
                 "payload": {"slot": slot, "purpose": "qualified call"},
                 "claim_refs": [],
                 "free_text": self._approved_free_text(
-                    task, product, "reply_v1", claim_refs=[], courtesy_index=3, claim_limit=0
+                    task, context, product, "reply_v1", claim_refs=[], courtesy_index=3, claim_limit=0
                 ),
                 "flags": flags,
                 "reason": "prospect accepted a call; booking uses next available slot",
@@ -703,7 +826,7 @@ class ScriptedModel:
             }
 
         if intent == "asks_question" or intent == "general_reply":
-            rejected = self._rejected_handoff(task, "reply")
+            rejected = self._rejected_handoff(task, context, "reply")
             if rejected is not None:
                 return rejected
             return {
@@ -715,6 +838,7 @@ class ScriptedModel:
                 "claim_refs": [c for c in [main_claim, scope_claim] if c],
                 "free_text": self._approved_free_text(
                     task,
+                    context,
                     product,
                     "reply_v1",
                     claim_refs=[c for c in [main_claim, scope_claim] if c],
@@ -734,15 +858,15 @@ class ScriptedModel:
         }
 
     # ---- pilot delivery
-    def _pilot_prepare_order(self, task: ModelTask) -> dict[str, Any]:
-        rejected = self._rejected_handoff(task, "pilot_order")
+    def _pilot_prepare_order(self, task: ModelTask, context: dict[str, Any]) -> dict[str, Any]:
+        rejected = self._rejected_handoff(task, context, "pilot_order")
         if rejected is not None:
             return rejected
-        work = task.context.get("work", {})
+        work = context.get("work", {})
         prospect = work.get("prospect") or {}
         contact = work.get("contact") or {}
         pilot = work.get("pilot") or {}
-        product = self._find_product(task, pilot.get("product_id"))
+        product = self._find_product(task, context, pilot.get("product_id"))
         product_id = product.get("product_id", pilot.get("product_id", "forge"))
         channel = product.get("delivery_channel") or {}
         adapter = channel.get("adapter", "forge_factory_v1")
@@ -778,17 +902,17 @@ class ScriptedModel:
             "reason": "pilot order prepared from signed terms and active product delivery configuration",
         }
 
-    def _pilot_status_update(self, task: ModelTask) -> dict[str, Any]:
-        rejected = self._rejected_handoff(task, "status_update")
+    def _pilot_status_update(self, task: ModelTask, context: dict[str, Any]) -> dict[str, Any]:
+        rejected = self._rejected_handoff(task, context, "status_update")
         if rejected is not None:
             return rejected
-        work = task.context.get("work", {})
+        work = context.get("work", {})
         contact = work.get("contact") or {}
         order = work.get("order") or {}
         contact_id = contact.get("contact_id") or order.get("contact_id")
         order_id = order.get("order_id", work.get("order_id", "pending"))
         status = order.get("status", "accepted")
-        product = self._find_product(task, order.get("product_id") or work.get("product_id"))
+        product = self._find_product(task, context, order.get("product_id") or work.get("product_id"))
         return {
             "proposal_kind": "status_update",
             "action_type": "status_update",
@@ -796,7 +920,7 @@ class ScriptedModel:
             "recipient_id": contact_id,
             "claim_refs": [],
             "free_text": self._approved_free_text(
-                task, product, "status_update_v1", claim_refs=[], courtesy_index=1, claim_limit=1
+                task, context, product, "status_update_v1", claim_refs=[], courtesy_index=1, claim_limit=1
             ),
             "payload": {"order_id": order_id, "status": status},
             "reason": "receipt-backed customer status update",

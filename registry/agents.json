@@ -141,7 +141,8 @@
           "contacts",
           "product_offer",
           "owner_rules",
-          "memory_facts"
+          "memory_facts",
+          "owner_discovery"
         ],
         "excluded": [
           "other_prospects",
@@ -233,7 +234,8 @@
           "offer_claims",
           "fit_finding",
           "memory_facts",
-          "calendar_slots"
+          "calendar_slots",
+          "requote"
         ],
         "excluded": [
           "other_prospects",
