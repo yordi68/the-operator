@@ -18,7 +18,7 @@ import json
 import os
 import sys
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -382,16 +382,21 @@ def _run_scenario(
     db = Database(settings.db_path)
     # Use the deployment's timeouts, prices and spend limits, not the defaults.
     from_env = Settings.from_profile("local")
-    for name in (
-        "model_timeout_seconds",
-        "model_retry_budget_seconds",
-        "model_input_usd_per_1k",
-        "model_output_usd_per_1k",
-        "spend_total_usd",
-        "spend_daily_usd",
-        "spend_agent_daily_usd",
-    ):
-        setattr(settings, name, getattr(from_env, name))
+    settings = replace(
+        settings,
+        **{
+            name: getattr(from_env, name)
+            for name in (
+                "model_timeout_seconds",
+                "model_retry_budget_seconds",
+                "model_input_usd_per_1k",
+                "model_output_usd_per_1k",
+                "spend_total_usd",
+                "spend_daily_usd",
+                "spend_agent_daily_usd",
+            )
+        },
+    )
     adapter = ApprovedChatModel(
         base_url=base_url,
         api_key=api_key,
