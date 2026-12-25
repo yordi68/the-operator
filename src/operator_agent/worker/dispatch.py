@@ -31,6 +31,8 @@ from ..registries.store import RegistryValidationError, validate_entry
 
 DISPATCH_RETRY_BASE_SECONDS = 5.0
 DISPATCH_RETRY_MAX_SECONDS = 3600.0
+DISPATCH_ATTEMPT_LEASE_SECONDS = 120.0
+APPROVAL_REQUEST_LEASE_SECONDS = 120.0
 RETRYABLE_HELD_REASONS = {
     "max_attempts_exceeded",
     "transient_dispatch_failure",
@@ -73,11 +75,17 @@ class DispatchMixin:
                             (
                                 ("next_retry_at", "TEXT"),
                                 ("reconcile_failures", "INTEGER NOT NULL DEFAULT 0"),
+                                ("owner_id", "TEXT"),
+                                ("lease_expires_at", "TEXT"),
                             ),
                         ),
                         (
                             "approval_requests",
-                            (("next_retry_at", "TEXT"),),
+                            (
+                                ("next_retry_at", "TEXT"),
+                                ("owner_id", "TEXT"),
+                                ("lease_expires_at", "TEXT"),
+                            ),
                         ),
                     ):
                         existing = {
@@ -100,6 +108,28 @@ class DispatchMixin:
             except Exception:  # noqa: BLE001 - schema helper must not break dispatch
                 pass
             self._dispatch_schema_ready = True
+
+    def _dispatch_owner_id(self) -> str:
+        owner = getattr(self, "_dispatch_owner_token", None)
+        if owner:
+            return owner
+        with _DISPATCH_SCHEMA_LOCK:
+            owner = getattr(self, "_dispatch_owner_token", None)
+            if not owner:
+                owner = f"dispatcher-{uuid.uuid4().hex[:12]}"
+                self._dispatch_owner_token = owner
+        return owner
+
+    def _release_attempt_lease(self, attempt_id: str) -> None:
+        try:
+            with self._write_tx() as conn:
+                conn.execute(
+                    "UPDATE attempts SET owner_id=NULL, lease_expires_at=NULL, updated_at=? "
+                    "WHERE attempt_id=?",
+                    (self._now_iso(), attempt_id),
+                )
+        except Exception:  # noqa: BLE001 - lease release must not mask the failure
+            pass
     def _adapter_for(self, action_type: str) -> str | None:
         return {
             "first_contact": "mail",
@@ -304,6 +334,8 @@ class DispatchMixin:
         sent = 0
         now = self._now()
         now_iso = iso(now)
+        owner = self._dispatch_owner_id()
+        lease_until = iso(now + timedelta(seconds=APPROVAL_REQUEST_LEASE_SECONDS))
         rows = self.db.fetch_all(
             "SELECT ar.*, ap.status AS approval_status FROM approval_requests ar "
             "LEFT JOIN approvals ap ON ap.approval_id = ar.approval_id "
@@ -316,10 +348,14 @@ class DispatchMixin:
             if row.get("approval_status") not in (None, "pending"):
                 with self._write_tx() as conn:
                     conn.execute(
-                        "UPDATE approval_requests SET status='cancelled', updated_at=? "
+                        "UPDATE approval_requests SET status='cancelled', owner_id=NULL, "
+                        "lease_expires_at=NULL, updated_at=? "
                         "WHERE approval_id=? AND status IN ('eligible','attempted')",
                         (now_iso, row["approval_id"]),
                     )
+                continue
+            active_lease = parse_iso(row.get("lease_expires_at"))
+            if active_lease is not None and active_lease > now:
                 continue
             next_retry_at = parse_iso(row.get("next_retry_at"))
             if next_retry_at is not None and next_retry_at > now:
@@ -327,18 +363,20 @@ class DispatchMixin:
             try:
                 payload = json.loads(row["payload"] or "{}")
             except Exception:  # noqa: BLE001
+                payload = None
+            if not isinstance(payload, dict):
                 with self._write_tx() as conn:
                     conn.execute(
-                        "UPDATE approval_requests SET status='held', last_error=?, updated_at=? "
-                        "WHERE approval_id=?",
+                        "UPDATE approval_requests SET status='held', last_error=?, owner_id=NULL, "
+                        "lease_expires_at=NULL, updated_at=? WHERE approval_id=?",
                         ("invalid_payload", now_iso, row["approval_id"]),
                     )
                 continue
             if payload_hash(payload) != row["payload_hash"]:
                 with self._write_tx() as conn:
                     conn.execute(
-                        "UPDATE approval_requests SET status='held', last_error=?, updated_at=? "
-                        "WHERE approval_id=?",
+                        "UPDATE approval_requests SET status='held', last_error=?, owner_id=NULL, "
+                        "lease_expires_at=NULL, updated_at=? WHERE approval_id=?",
                         ("payload_hash_mismatch", now_iso, row["approval_id"]),
                     )
                 continue
@@ -350,7 +388,26 @@ class DispatchMixin:
                 action_id=str(payload.get("action_id") or row["action_id"]),
                 metadata=dict(payload.get("metadata") or {}),
             )
+            attempts_before = int(row.get("attempts") or 0)
             if row["status"] == "attempted":
+                # Claim the unknown-outcome row before looking it up. Another
+                # dispatcher's unexpired lease means it owns this attempt.
+                with self._write_tx() as conn:
+                    claimed = conn.execute(
+                        "UPDATE approval_requests SET owner_id=?, lease_expires_at=?, updated_at=? "
+                        "WHERE approval_id=? AND status='attempted' AND attempts=? "
+                        "AND (lease_expires_at IS NULL OR lease_expires_at <= ?)",
+                        (
+                            owner,
+                            lease_until,
+                            now_iso,
+                            row["approval_id"],
+                            attempts_before,
+                            now_iso,
+                        ),
+                    ).rowcount
+                if claimed != 1:
+                    continue
                 # The previous attempt may have been accepted. Look it up
                 # before considering any resend.
                 try:
@@ -363,7 +420,8 @@ class DispatchMixin:
                     with self._write_tx() as conn:
                         conn.execute(
                             "UPDATE approval_requests SET status='attempted', last_error=?, "
-                            "next_retry_at=?, updated_at=? WHERE approval_id=?",
+                            "next_retry_at=?, owner_id=NULL, lease_expires_at=NULL, updated_at=? "
+                            "WHERE approval_id=?",
                             (
                                 f"lookup_indeterminate:{type(exc).__name__}",
                                 retry_at,
@@ -395,7 +453,8 @@ class DispatchMixin:
                     with self._write_tx() as conn:
                         conn.execute(
                             "UPDATE approval_requests SET status='attempted', last_error=?, "
-                            "next_retry_at=?, updated_at=? WHERE approval_id=?",
+                            "next_retry_at=?, owner_id=NULL, lease_expires_at=NULL, updated_at=? "
+                            "WHERE approval_id=?",
                             (
                                 f"lookup_unavailable:{type(exc).__name__}",
                                 retry_at,
@@ -424,7 +483,8 @@ class DispatchMixin:
                     with self._write_tx() as conn:
                         conn.execute(
                             "UPDATE approval_requests SET status='sent', provider_ref=?, "
-                            "last_error=NULL, sent_at=?, next_retry_at=NULL, updated_at=? "
+                            "last_error=NULL, sent_at=?, next_retry_at=NULL, owner_id=NULL, "
+                            "lease_expires_at=NULL, updated_at=? "
                             "WHERE approval_id=? AND status='attempted'",
                             (
                                 str(provider_ref) if provider_ref is not None else None,
@@ -452,11 +512,23 @@ class DispatchMixin:
                 # Confirmed absent: safe to send again with the same key.
             try:
                 with self._write_tx() as conn:
-                    conn.execute(
+                    claimed_send = conn.execute(
                         "UPDATE approval_requests SET status='attempted', attempts=attempts+1, "
-                        "next_retry_at=NULL, updated_at=? WHERE approval_id=?",
-                        (now_iso, row["approval_id"]),
-                    )
+                        "next_retry_at=NULL, owner_id=?, lease_expires_at=?, updated_at=? "
+                        "WHERE approval_id=? AND attempts=? AND status IN ('eligible','attempted') "
+                        "AND (lease_expires_at IS NULL OR lease_expires_at <= ? OR owner_id=?)",
+                        (
+                            owner,
+                            lease_until,
+                            now_iso,
+                            row["approval_id"],
+                            attempts_before,
+                            now_iso,
+                            owner,
+                        ),
+                    ).rowcount
+                if claimed_send != 1:
+                    continue
                 result = self.services.approvals.notify(notification)
                 provider_ref = (result or {}).get("provider_ref")
                 if provider_ref is None and isinstance(result, dict):
@@ -464,7 +536,7 @@ class DispatchMixin:
                 with self._write_tx() as conn:
                     conn.execute(
                         "UPDATE approval_requests SET status='sent', provider_ref=?, last_error=NULL, "
-                        "next_retry_at=NULL, sent_at=?, updated_at=? "
+                        "next_retry_at=NULL, owner_id=NULL, lease_expires_at=NULL, sent_at=?, updated_at=? "
                         "WHERE approval_id=? AND status IN ('attempted','eligible')",
                         (
                             str(provider_ref) if provider_ref is not None else None,
@@ -489,23 +561,25 @@ class DispatchMixin:
                     )
                 sent += 1
             except AmbiguousEffectError as exc:
-                attempts = int(row.get("attempts") or 0) + 1
+                attempts = attempts_before + 1
                 retry_delay = self._dispatch_retry_delay(max(1, attempts))
                 retry_at = iso(now + timedelta(seconds=retry_delay))
                 with self._write_tx() as conn:
                     conn.execute(
                         "UPDATE approval_requests SET status='attempted', last_error=?, "
-                        "next_retry_at=?, updated_at=? WHERE approval_id=?",
+                        "next_retry_at=?, owner_id=NULL, lease_expires_at=NULL, updated_at=? "
+                        "WHERE approval_id=?",
                         (str(exc)[:200], retry_at, now_iso, row["approval_id"]),
                     )
             except (AdapterUnavailable, AdapterRejected) as exc:
-                attempts = int(row.get("attempts") or 0) + 1
+                attempts = attempts_before + 1
                 retry_delay = self._dispatch_retry_delay(max(1, attempts))
                 retry_at = iso(now + timedelta(seconds=retry_delay))
                 with self._write_tx() as conn:
                     conn.execute(
                         "UPDATE approval_requests SET status='eligible', last_error=?, "
-                        "next_retry_at=?, updated_at=? WHERE approval_id=?",
+                        "next_retry_at=?, owner_id=NULL, lease_expires_at=NULL, updated_at=? "
+                        "WHERE approval_id=?",
                         (
                             f"{type(exc).__name__}: {str(exc)[:160]}",
                             retry_at,
@@ -514,13 +588,14 @@ class DispatchMixin:
                         ),
                     )
             except Exception as exc:  # noqa: BLE001 - outcome unknown: look up later
-                attempts = int(row.get("attempts") or 0) + 1
+                attempts = attempts_before + 1
                 retry_delay = self._dispatch_retry_delay(max(1, attempts))
                 retry_at = iso(now + timedelta(seconds=retry_delay))
                 with self._write_tx() as conn:
                     conn.execute(
                         "UPDATE approval_requests SET status='attempted', last_error=?, "
-                        "next_retry_at=?, updated_at=? WHERE approval_id=?",
+                        "next_retry_at=?, owner_id=NULL, lease_expires_at=NULL, updated_at=? "
+                        "WHERE approval_id=?",
                         (
                             f"{type(exc).__name__}: {str(exc)[:160]}",
                             retry_at,
@@ -689,6 +764,10 @@ class DispatchMixin:
                 self._trace(conn, TraceKind.DISPATCH_GATE, action_id=action_id, data={"decision": "deny", "reason": "unknown_action_type", "external_call": False})
                 return "held"
             attempt_id = self._id("att")
+            attempt_owner = self._dispatch_owner_id()
+            attempt_lease_until = iso(
+                now + timedelta(seconds=DISPATCH_ATTEMPT_LEASE_SECONDS)
+            )
             attempt_control_version = int(control["control_version"])
             order_data = payload.get("order") or {}
             order_id = order_data.get("order_id") if action["action_type"] == "pilot_order" else None
@@ -699,10 +778,12 @@ class DispatchMixin:
             )
             conn.execute(
                 "INSERT INTO attempts(attempt_id, action_id, operation_id, adapter, provider_key, order_id, started_at, "
-                "status, request_fingerprint, updated_at, control_version) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                "status, request_fingerprint, updated_at, control_version, owner_id, lease_expires_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     attempt_id, action_id, action["operation_id"], adapter, provider_key, order_id, now_iso,
                     "started", action["payload_hash"], now_iso, attempt_control_version,
+                    attempt_owner, attempt_lease_until,
                 ),
             )
             self._trace(
@@ -723,7 +804,8 @@ class DispatchMixin:
             stopped_now = bool(current_control["stopped"])
             with self._write_tx() as conn:
                 conn.execute(
-                    "UPDATE attempts SET status=?, error=?, resolved_at=?, updated_at=? WHERE attempt_id=?",
+                    "UPDATE attempts SET status=?, error=?, resolved_at=?, owner_id=NULL, "
+                    "lease_expires_at=NULL, updated_at=? WHERE attempt_id=?",
                     (
                         "failed" if stopped_now else "fenced",
                         "stopped_before_call" if stopped_now else "control_version_changed",
@@ -754,7 +836,8 @@ class DispatchMixin:
         except AmbiguousEffectError as exc:
             with self._write_tx() as conn:
                 conn.execute(
-                    "UPDATE attempts SET status='ambiguous', error=?, updated_at=? WHERE attempt_id=?",
+                    "UPDATE attempts SET status='ambiguous', error=?, owner_id=NULL, "
+                    "lease_expires_at=NULL, updated_at=? WHERE attempt_id=?",
                     (str(exc)[:200], now_iso, attempt_id),
                 )
                 conn.execute(
@@ -772,7 +855,7 @@ class DispatchMixin:
             with self._write_tx() as conn:
                 conn.execute(
                     "UPDATE attempts SET status='failed', error=?, resolved_at=?, next_retry_at=NULL, "
-                    "updated_at=? WHERE attempt_id=?",
+                    "owner_id=NULL, lease_expires_at=NULL, updated_at=? WHERE attempt_id=?",
                     (str(exc)[:200], now_iso, now_iso, attempt_id),
                 )
                 failed_count = int(conn.execute(
@@ -800,7 +883,8 @@ class DispatchMixin:
         except Exception as exc:  # noqa: BLE001 - malformed request or programming error recorded as held
             with self._write_tx() as conn:
                 conn.execute(
-                    "UPDATE attempts SET status='failed', error=?, resolved_at=?, updated_at=? WHERE attempt_id=?",
+                    "UPDATE attempts SET status='failed', error=?, resolved_at=?, owner_id=NULL, "
+                    "lease_expires_at=NULL, updated_at=? WHERE attempt_id=?",
                     (f"{type(exc).__name__}: {str(exc)[:160]}", now_iso, now_iso, attempt_id),
                 )
                 conn.execute(
@@ -814,12 +898,18 @@ class DispatchMixin:
                           "message": str(exc)[:200], "external_call": False},
                 )
             return "errors"
+        except BaseException:
+            # A process death must release the attempt's lease so a restarted
+            # or peer dispatcher can reconcile it by lookup.
+            self._release_attempt_lease(attempt_id)
+            raise
 
         after_control = self._control()
         if after_control["stopped"] or int(after_control["control_version"]) != attempt_control_version:
             with self._write_tx() as conn:
                 conn.execute(
-                    "UPDATE attempts SET status='ambiguous', error='control_version_changed_after_accept', updated_at=? WHERE attempt_id=?",
+                    "UPDATE attempts SET status='ambiguous', error='control_version_changed_after_accept', "
+                    "owner_id=NULL, lease_expires_at=NULL, updated_at=? WHERE attempt_id=?",
                     (now_iso, attempt_id),
                 )
                 conn.execute(
@@ -845,6 +935,11 @@ class DispatchMixin:
         # Explicitly labeled crash fault: provider accepted but local receipt was not committed.
         if "crash_before_receipt_commit" in self.faults:
             self.faults.discard("crash_before_receipt_commit")
+            with self._write_tx() as conn:
+                conn.execute(
+                    "UPDATE attempts SET owner_id=NULL, lease_expires_at=NULL, updated_at=? WHERE attempt_id=?",
+                    (now_iso, attempt_id),
+                )
             self._trace_now(
                 TraceKind.ERROR, action_id=action_id, work_item_id=action["work_item_id"],
                 prospect_id=action["prospect_id"],
@@ -854,6 +949,7 @@ class DispatchMixin:
         try:
             self._commit_receipt(action_id, attempt_id, result_data, source="response", reconciled=False)
         except Exception as exc:  # noqa: BLE001 - commit failure leaves attempt started for reconciliation
+            self._release_attempt_lease(attempt_id)
             self._trace_now(
                 TraceKind.ERROR, action_id=action_id, work_item_id=action["work_item_id"],
                 prospect_id=action["prospect_id"],
@@ -1054,6 +1150,18 @@ class DispatchMixin:
             if self.is_stopped():
                 break
             now_iso = iso(now)
+            owner = self._dispatch_owner_id()
+            lease_until = iso(now + timedelta(seconds=DISPATCH_ATTEMPT_LEASE_SECONDS))
+            with self._write_tx() as conn:
+                claimed = conn.execute(
+                    "UPDATE attempts SET owner_id=?, lease_expires_at=?, updated_at=? "
+                    "WHERE attempt_id=? AND status IN ('started','ambiguous') "
+                    "AND (lease_expires_at IS NULL OR lease_expires_at <= ?)",
+                    (owner, lease_until, now_iso, attempt["attempt_id"], now_iso),
+                ).rowcount
+            if claimed != 1:
+                # Another dispatcher owns this in-flight attempt.
+                continue
             try:
                 lookup, result_data = self._lookup_adapter(attempt, action)
             except (LookupUnavailable, LookupIndeterminate) as exc:
@@ -1063,7 +1171,8 @@ class DispatchMixin:
                 with self._write_tx() as conn:
                     conn.execute(
                         "UPDATE attempts SET status='ambiguous', error=?, reconcile_failures=?, "
-                        "next_retry_at=?, updated_at=? WHERE attempt_id=?",
+                        "next_retry_at=?, owner_id=NULL, lease_expires_at=NULL, updated_at=? "
+                        "WHERE attempt_id=?",
                         (
                             f"lookup_indeterminate:{type(exc).__name__}",
                             failures,
@@ -1093,7 +1202,8 @@ class DispatchMixin:
                 with self._write_tx() as conn:
                     conn.execute(
                         "UPDATE attempts SET status='ambiguous', error=?, reconcile_failures=?, "
-                        "next_retry_at=?, updated_at=? WHERE attempt_id=?",
+                        "next_retry_at=?, owner_id=NULL, lease_expires_at=NULL, updated_at=? "
+                        "WHERE attempt_id=?",
                         (
                             f"lookup_unsupported:{type(exc).__name__}",
                             failures,
@@ -1120,7 +1230,8 @@ class DispatchMixin:
                 next_retry_at = iso(now + timedelta(seconds=DISPATCH_RETRY_MAX_SECONDS))
                 with self._write_tx() as conn:
                     conn.execute(
-                        "UPDATE attempts SET status='ambiguous', next_retry_at=?, updated_at=? WHERE attempt_id=?",
+                        "UPDATE attempts SET status='ambiguous', next_retry_at=?, owner_id=NULL, "
+                        "lease_expires_at=NULL, updated_at=? WHERE attempt_id=?",
                         (next_retry_at, now_iso, attempt["attempt_id"]),
                     )
                     conn.execute(
@@ -1135,12 +1246,14 @@ class DispatchMixin:
                 continue
             if self.is_stopped():
                 # Leave the attempt/action reconcilable until resume.
+                self._release_attempt_lease(attempt["attempt_id"])
                 break
             if lookup == "absent":
                 with self._write_tx() as conn:
                     conn.execute(
                         "UPDATE attempts SET status='failed', error='confirmed_absent', resolved_at=?, "
-                        "next_retry_at=NULL, reconcile_failures=0, updated_at=? WHERE attempt_id=?",
+                        "next_retry_at=NULL, reconcile_failures=0, owner_id=NULL, lease_expires_at=NULL, "
+                        "updated_at=? WHERE attempt_id=?",
                         (now_iso, now_iso, attempt["attempt_id"]),
                     )
                     conn.execute(
@@ -1194,7 +1307,8 @@ class DispatchMixin:
                 if attempt:
                     conn.execute(
                         "UPDATE attempts SET status='reconciled', receipt_id=?, resolved_at=?, "
-                        "next_retry_at=NULL, reconcile_failures=0, updated_at=? WHERE attempt_id=?",
+                        "next_retry_at=NULL, reconcile_failures=0, owner_id=NULL, lease_expires_at=NULL, "
+                        "updated_at=? WHERE attempt_id=?",
                         (existing["receipt_id"], now_iso, now_iso, attempt["attempt_id"]),
                     )
                 if action["status"] in {"attempted", "ambiguous", "held"}:
@@ -1248,7 +1362,8 @@ class DispatchMixin:
             if attempt:
                 conn.execute(
                     "UPDATE attempts SET status=?, receipt_id=?, order_id=?, resolved_at=?, "
-                    "next_retry_at=NULL, reconcile_failures=0, updated_at=? WHERE attempt_id=?",
+                    "next_retry_at=NULL, reconcile_failures=0, owner_id=NULL, lease_expires_at=NULL, "
+                    "updated_at=? WHERE attempt_id=?",
                     (
                         "reconciled" if reconciled else "succeeded", receipt_id,
                         result_data.get("order_id") or attempt.get("order_id"), now_iso, now_iso,
