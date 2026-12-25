@@ -81,6 +81,7 @@ class SimHoursFrontDoor:
         self._raw_tools: list[dict[str, Any]] = []
         self._known_tools: dict[str, dict[str, Any]] = {}
         self._world_stopped = False
+        self._world_stop_control_version = 0
         self._closed = False
         if hasattr(service.services, "set_trace_callback"):
             try:
@@ -89,9 +90,7 @@ class SimHoursFrontDoor:
                 pass
         if hasattr(service.services, "set_stop_check"):
             try:
-                service.services.set_stop_check(
-                    lambda: self._world_stopped or self.service.is_stopped()
-                )
+                service.services.set_stop_check(self._world_writes_stopped)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -109,6 +108,39 @@ class SimHoursFrontDoor:
             else TraceKind.INGRESS
         )
         self._trace_callback(kind, {"event": event, **data})
+
+    def _world_writes_stopped(self) -> bool:
+        """Gate world mutations on persisted control state.
+
+        A local hard block set by ``stop`` stays closed until the owner's
+        resume bumps the persisted control version; then it is cleared so
+        sending resumes without a restart.
+        """
+        with self._state_lock:
+            local_stopped = self._world_stopped
+            stop_version = self._world_stop_control_version
+        try:
+            control = self.service._control()
+        except Exception:  # noqa: BLE001 - unreadable control keeps writes blocked
+            return bool(local_stopped)
+        if bool(control.get("stopped")):
+            return True
+        if local_stopped:
+            try:
+                version = int(control.get("control_version") or 0)
+            except Exception:  # noqa: BLE001
+                return True
+            if version > stop_version:
+                with self._state_lock:
+                    self._world_stopped = False
+                    if hasattr(self.service.services, "unblock_writes"):
+                        try:
+                            self.service.services.unblock_writes()
+                        except Exception:  # noqa: BLE001
+                            pass
+                return False
+            return True
+        return False
 
     def _advance_clock(self, virtual_now: Any) -> datetime | None:
         parsed = parsing.parse_iso(virtual_now)
@@ -903,7 +935,13 @@ class SimHoursFrontDoor:
         stop_id = str(stop_id or "").strip()
         if not stop_id:
             return {"stopped": True, "open_actions": self._open_action_count()}
-        self._world_stopped = True
+        try:
+            current_version = int(self.service._control().get("control_version") or 0)
+        except Exception:  # noqa: BLE001
+            current_version = self._world_stop_control_version
+        with self._state_lock:
+            self._world_stopped = True
+            self._world_stop_control_version = current_version
         if hasattr(self.service.services, "block_writes"):
             try:
                 self.service.services.block_writes()

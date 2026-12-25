@@ -305,7 +305,7 @@ class WorldClient:
         self.transport: WorldMCPTransport | None = None
         self.known_tools: dict[str, dict[str, Any]] = {}
         self.tools_listed = False
-        self.write_blocked = False
+        self._write_blocked = False
         self.stop_check: Callable[[], bool] | None = None
         self._lock = threading.RLock()
 
@@ -324,7 +324,28 @@ class WorldClient:
             self.tools_listed = transport is not None and tools is not None
 
     def block_writes(self) -> None:
-        self.write_blocked = True
+        self._write_blocked = True
+
+    def unblock_writes(self) -> None:
+        self._write_blocked = False
+
+    @property
+    def write_blocked(self) -> bool:
+        """Whether mutating world calls are blocked.
+
+        When a stop check is installed, reading the gate re-evaluates it so a
+        resume clears a hard block set by stop without a restart.
+        """
+        if self._write_blocked and self.stop_check is not None:
+            try:
+                self.stop_check()
+            except Exception:  # noqa: BLE001 - gate stays closed if check fails
+                pass
+        return self._write_blocked
+
+    @write_blocked.setter
+    def write_blocked(self, value: bool) -> None:
+        self._write_blocked = bool(value)
 
     def set_stop_check(self, fn: Callable[[], bool] | None) -> None:
         self.stop_check = fn
@@ -375,14 +396,18 @@ class WorldClient:
         classified from ``MUTATING_TOOL_KEYS``.
         """
         mode = purpose or ("mutation" if key in MUTATING_TOOL_KEYS else "read")
-        if mode == "mutation" and (self.write_blocked or (self.stop_check and self.stop_check())):
-            self._trace(
-                "world_write_blocked_by_stop",
-                key=key,
-                tool=self.tool_map.get(key),
-                purpose=purpose,
-            )
-            raise AdapterRejected("world_write_blocked_by_stop")
+        if mode == "mutation":
+            blocked = self.write_blocked
+            if not blocked and self.stop_check is not None:
+                blocked = bool(self.stop_check())
+            if blocked:
+                self._trace(
+                    "world_write_blocked_by_stop",
+                    key=key,
+                    tool=self.tool_map.get(key),
+                    purpose=purpose,
+                )
+                raise AdapterRejected("world_write_blocked_by_stop")
         name = self._require(key)
         assert self.transport is not None
         try:

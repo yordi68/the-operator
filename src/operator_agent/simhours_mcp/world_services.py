@@ -387,6 +387,9 @@ class WorldServices:
     def block_writes(self) -> None:
         self.world_client.block_writes()
 
+    def unblock_writes(self) -> None:
+        self.world_client.unblock_writes()
+
     def effect_counts(self) -> dict[str, int]:
         return {
             "mail": int(self.mail.effect_count),
