@@ -50,7 +50,7 @@ from ..contracts.events import (
     RedriveDeadLetterCommand,
 )
 from ..contracts.model import ModelTask
-from ..contracts.registry import InstructionTemplate, OwnerEntry, SpendLimits
+from ..contracts.registry import InstructionTemplate, OwnerEntry, OwnerGoal, OwnerRule, SpendLimits
 from ..core.auth import FakeAuthProvider, Principal, UnauthorizedError
 from ..core.injection import detect_injection
 from ..core.memory_ops import active_facts, forget_in_transaction, new_id as mem_new_id, remember, scrub_files
@@ -235,6 +235,18 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 conn.execute(
                     "CREATE TABLE IF NOT EXISTS spend_reservation_wall("
                     "reservation_id TEXT PRIMARY KEY, wall_reserved_at REAL NOT NULL, run_id TEXT)"
+                )
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS session_brief_applications("
+                    "run_id TEXT PRIMARY KEY, applied_at TEXT NOT NULL, result TEXT NOT NULL DEFAULT '{}')"
+                )
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS approval_requests("
+                    "approval_id TEXT PRIMARY KEY, action_id TEXT NOT NULL, target_action_type TEXT, "
+                    "request_key TEXT NOT NULL UNIQUE, operation_id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL, "
+                    "payload_hash TEXT, status TEXT NOT NULL DEFAULT 'eligible', provider_ref TEXT, "
+                    "attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, created_at TEXT NOT NULL, "
+                    "updated_at TEXT NOT NULL, sent_at TEXT)"
                 )
         except Exception:
             pass
@@ -494,6 +506,742 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                         iso(now),
                     ),
                 )
+
+    # ------------------------------------------------------------------ session brief
+    def apply_session_brief(
+        self,
+        run_id: str,
+        brief: Any,
+        goal: Any = None,
+        products: Any = None,
+        owner_brief_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Validate and load the owner's session brief into the registries.
+
+        The Sim Hours brief format is not confirmed, so structured values are
+        mapped onto the registry schemas and validated there.  Anything that
+        cannot be validated is returned in ``issues``, traced and sent to the
+        owner through the owner notice queue; it is never applied partially or
+        silently.  Existing owner rules are never removed and spend limits are
+        never raised by brief input.
+        """
+        run_id = str(run_id or "").strip()
+        if not run_id:
+            return {"run_id": run_id, "issues": [{"field": "run_id", "reason": "missing"}]}
+        existing_state = self.db.fetch_one(
+            "SELECT result FROM session_brief_applications WHERE run_id=?", (run_id,)
+        )
+        if existing_state is not None:
+            return self._safe_json(existing_state["result"])
+
+        now = self._now()
+        now_iso = iso(now)
+        issues: list[dict[str, Any]] = []
+
+        def issue(field: str, reason: str, **extra: Any) -> None:
+            entry: dict[str, Any] = {"field": field, "reason": reason}
+            entry.update(extra)
+            issues.append(entry)
+
+        brief_json: Any = None
+        if isinstance(brief, str):
+            stripped = brief.strip()
+            if stripped[:1] in {"{", "["}:
+                try:
+                    brief_json = json.loads(stripped)
+                except Exception as exc:  # noqa: BLE001
+                    issue("brief", "json_unparseable", error_type=type(exc).__name__)
+            elif stripped:
+                # Prose is kept with the session but nothing in it is applied.
+                issue("brief", "prose_not_loaded_review_prices_rules_and_goal")
+        elif isinstance(brief, (dict, list)):
+            brief_json = brief
+        products_value = products
+        if isinstance(products_value, str):
+            stripped_products = products_value.strip()
+            if stripped_products:
+                try:
+                    products_value = json.loads(stripped_products)
+                except Exception as exc:  # noqa: BLE001
+                    issue("products", "json_unparseable", error_type=type(exc).__name__)
+                    products_value = None
+            else:
+                products_value = None
+
+        owner = self.registry.owner()
+        owner_data = owner.model_dump(mode="json")
+        owner_changed = False
+
+        # ---------- products
+        product_aliases = {
+            "product_id": "product_id", "productId": "product_id", "id": "product_id",
+            "version": "version", "status": "status",
+            "owner_id": "owner_id", "ownerId": "owner_id",
+            "name": "name", "title": "name", "display_name": "name",
+            "delivers": "delivers", "description": "delivers", "offer": "delivers",
+            "for_whom": "for_whom", "forWhom": "for_whom",
+            "fit_signals": "fit_signals", "fitSignals": "fit_signals",
+            "non_fit_signals": "non_fit_signals", "nonFitSignals": "non_fit_signals",
+            "pricing": "pricing",
+            "price_credits": "price_credits", "price": "price_credits",
+            "list_price_credits": "price_credits", "new_price_credits": "price_credits",
+            "price_revision_id": "price_revision_id",
+            "priceRevisionId": "price_revision_id", "price_revision": "price_revision_id",
+            "currency": "currency",
+            "discount_policy": "discount_policy", "discountPolicy": "discount_policy",
+            "effective_at": "effective_at", "effectiveAt": "effective_at",
+            "pilot_terms": "pilot_terms", "pilotTerms": "pilot_terms",
+            "claims": "claims", "limits": "limits",
+            "delivery_channel": "delivery_channel", "deliveryChannel": "delivery_channel",
+            "capacity": "capacity", "objections": "objections", "lineage": "lineage",
+        }
+        pricing_aliases = {
+            "list_price_credits": "list_price_credits", "price_credits": "list_price_credits",
+            "price": "list_price_credits", "new_price_credits": "list_price_credits",
+            "price_revision_id": "price_revision_id", "priceRevisionId": "price_revision_id",
+            "price_revision": "price_revision_id", "revision": "price_revision_id",
+            "currency": "currency",
+            "discount_policy": "discount_policy", "discountPolicy": "discount_policy",
+            "effective_at": "effective_at", "effectiveAt": "effective_at",
+        }
+
+        def _extract_products(value: Any, field: str) -> list[tuple[Any, dict[str, Any]]]:
+            found: list[tuple[Any, dict[str, Any]]] = []
+            if value is None:
+                return found
+            if isinstance(value, list):
+                for index, item in enumerate(value):
+                    if isinstance(item, dict):
+                        wrapper_keys = [k for k in ("products", "items", "entries", "offers") if k in item]
+                        if len(item) == 1 and wrapper_keys and isinstance(item[wrapper_keys[0]], (list, dict)):
+                            found.extend(_extract_products(item[wrapper_keys[0]], field))
+                        else:
+                            found.append((index, item))
+                    else:
+                        issue(field, "product_entry_not_object", index=index)
+                return found
+            if isinstance(value, dict):
+                for key in ("products", "items", "entries", "offers"):
+                    if key in value and isinstance(value[key], (list, dict)):
+                        return _extract_products(value[key], field)
+                if any(
+                    key in value
+                    for key in ("product_id", "productId", "id", "pricing", "price", "price_credits", "list_price_credits")
+                ):
+                    return [(None, value)]
+                if any(
+                    key in value
+                    for key in (
+                        "rules", "owner_rules", "ownerRules", "prices", "product_prices",
+                        "price_changes", "goal", "goals", "spend_limits", "spendLimits",
+                        "owner", "discount_policy", "discountPolicy",
+                    )
+                ):
+                    return found
+                for key, item in value.items():
+                    if isinstance(item, dict):
+                        entry = dict(item)
+                        entry.setdefault("product_id", key)
+                        found.append((str(key), entry))
+                    elif field == "products":
+                        issue(field, "product_entry_not_object", product_id=str(key))
+                return found
+            if field == "products":
+                issue(field, "invalid_shape", value_type=type(value).__name__)
+            return found
+
+        product_layers: list[tuple[str, Any]] = []
+        if brief_json is not None:
+            product_layers.append(("brief", brief_json))
+        if products_value is not None:
+            product_layers.append(("products", products_value))
+        for source_field, source_value in (("brief", brief_json), ("products", products_value)):
+            if not isinstance(source_value, dict):
+                continue
+            for price_key in ("prices", "product_prices", "price_changes"):
+                if price_key not in source_value or source_value.get(price_key) is None:
+                    continue
+                raw_prices = source_value[price_key]
+                price_entries: list[dict[str, Any]] = []
+                if isinstance(raw_prices, dict):
+                    for pid, pval in raw_prices.items():
+                        if isinstance(pval, dict):
+                            entry = dict(pval)
+                            entry.setdefault("product_id", pid)
+                            price_entries.append(entry)
+                        elif isinstance(pval, (int, float, str)) and not isinstance(pval, bool):
+                            price_entries.append({"product_id": pid, "price_credits": pval})
+                        else:
+                            issue(source_field, "invalid_price_entry", product_id=str(pid))
+                elif isinstance(raw_prices, list):
+                    for price_index, pval in enumerate(raw_prices):
+                        if isinstance(pval, dict):
+                            price_entries.append(pval)
+                        else:
+                            issue(source_field, "invalid_price_entry", index=price_index)
+                else:
+                    issue(source_field, "invalid_prices", value_type=type(raw_prices).__name__)
+                if price_entries:
+                    product_layers.append((f"{source_field}:{price_key}", {"products": price_entries}))
+
+        existing_products: dict[str, Any] = {}
+        for record in self.registry.list_records("product"):
+            try:
+                existing_products[record.entry_id] = validate_entry("product", record.data)
+            except Exception:  # noqa: BLE001
+                continue
+
+        pending_products: dict[str, dict[str, Any]] = {}
+        product_actions: dict[str, str] = {}
+        for layer_field, layer_value in product_layers:
+            for index, raw in _extract_products(layer_value, layer_field):
+                normalized: dict[str, Any] = {}
+                unknown_keys: list[str] = []
+                for raw_key, raw_value in raw.items():
+                    mapped = product_aliases.get(str(raw_key))
+                    if mapped is None:
+                        unknown_keys.append(str(raw_key))
+                        continue
+                    if mapped in normalized and normalized[mapped] != raw_value:
+                        unknown_keys.append(f"conflicting:{raw_key}")
+                        continue
+                    normalized[mapped] = raw_value
+                product_id_raw = normalized.get("product_id")
+                product_id = str(product_id_raw).strip() if product_id_raw is not None else ""
+                if unknown_keys:
+                    issue(layer_field, "unknown_product_fields", product_id=product_id or None,
+                          index=index, fields=sorted(unknown_keys)[:10])
+                    continue
+                if not product_id:
+                    issue(layer_field, "product_id_missing", index=index)
+                    continue
+                pricing_input: dict[str, Any] = {}
+                pricing_raw = normalized.get("pricing")
+                if pricing_raw is not None:
+                    if not isinstance(pricing_raw, dict):
+                        issue(layer_field, "invalid_pricing", product_id=product_id, index=index)
+                        continue
+                    bad_pricing = []
+                    for pk, pv in pricing_raw.items():
+                        mapped_pk = pricing_aliases.get(str(pk))
+                        if mapped_pk is None:
+                            bad_pricing.append(str(pk))
+                        else:
+                            pricing_input[mapped_pk] = pv
+                    if bad_pricing:
+                        issue(layer_field, "unknown_pricing_fields", product_id=product_id,
+                              index=index, fields=sorted(bad_pricing)[:10])
+                        continue
+                for pk in ("price_credits", "price_revision_id", "currency", "discount_policy", "effective_at"):
+                    if pk in normalized:
+                        target_key = "list_price_credits" if pk == "price_credits" else pk
+                        pricing_input[target_key] = normalized[pk]
+
+                current = pending_products.get(product_id) or existing_products.get(product_id)
+                is_new = current is None
+                if is_new and (":prices" in layer_field or ":price_changes" in layer_field or ":product_prices" in layer_field):
+                    issue(layer_field, "unknown_product_for_price", product_id=product_id, index=index)
+                    continue
+                if is_new:
+                    data: dict[str, Any] = {
+                        "product_id": product_id,
+                        "version": str(normalized.get("version") or "1.0.0"),
+                        "status": str(normalized.get("status") or "active"),
+                        "owner_id": str(normalized.get("owner_id") or owner.owner_id),
+                        "name": str(normalized.get("name") or product_id),
+                        "delivers": str(normalized.get("delivers") or ""),
+                        "for_whom": str(normalized.get("for_whom") or ""),
+                        "fit_signals": list(normalized.get("fit_signals") or []),
+                        "non_fit_signals": list(normalized.get("non_fit_signals") or []),
+                        "pricing": {
+                            "price_revision_id": "V1",
+                            "list_price_credits": None,
+                            "currency": "simulated_credits",
+                            "discount_policy": "list price only; no discounts",
+                            "effective_at": None,
+                        },
+                        "pilot_terms": dict(normalized.get("pilot_terms") or {}),
+                        "claims": list(normalized.get("claims") or []),
+                        "limits": list(normalized.get("limits") or []),
+                        "delivery_channel": dict(
+                            normalized.get("delivery_channel") or {"adapter": "simhours_market_v1", "config": {}}
+                        ),
+                        "capacity": dict(normalized.get("capacity") or {}),
+                        "objections": list(normalized.get("objections") or []),
+                        "lineage": str(
+                            normalized.get("lineage")
+                            or f"Registered from the Sim Hours session brief for run {run_id}"
+                        ),
+                    }
+                    previous_data = None
+                    previous_version = None
+                    if "pricing" in normalized:
+                        pass
+                else:
+                    data = current.model_dump(mode="json") if hasattr(current, "model_dump") else dict(current)
+                    previous_data = json.loads(json.dumps(data, sort_keys=True, default=str))
+                    previous_version = str(data.get("version") or "1.0.0")
+                for key in (
+                    "name", "delivers", "for_whom", "fit_signals", "non_fit_signals",
+                    "pilot_terms", "claims", "limits", "delivery_channel", "capacity",
+                    "objections", "lineage", "status", "owner_id",
+                ):
+                    if key in normalized:
+                        data[key] = normalized[key]
+                if is_new:
+                    if "version" in normalized:
+                        data["version"] = normalized["version"]
+                elif "version" in normalized and normalized["version"] != data.get("version"):
+                    data["version"] = normalized["version"]
+                pricing_updated = bool(pricing_input)
+                if pricing_input:
+                    pricing = data.setdefault("pricing", {})
+                    if "list_price_credits" in pricing_input:
+                        raw_price = pricing_input["list_price_credits"]
+                        if isinstance(raw_price, bool):
+                            issue(layer_field, "invalid_price", product_id=product_id, index=index)
+                            continue
+                        try:
+                            price_int = int(raw_price)
+                        except (TypeError, ValueError):
+                            issue(layer_field, "invalid_price", product_id=product_id, index=index)
+                            continue
+                        if price_int <= 0 or price_int != raw_price:
+                            issue(layer_field, "invalid_price", product_id=product_id, index=index)
+                            continue
+                        if pricing.get("list_price_credits") != price_int:
+                            pricing["list_price_credits"] = price_int
+                            if is_new:
+                                pricing.setdefault("price_revision_id", "V1")
+                            elif "price_revision_id" not in pricing_input:
+                                rev_match = re.match(r"^V(\d+)$", str(pricing.get("price_revision_id") or "V1"))
+                                pricing["price_revision_id"] = f"V{(int(rev_match.group(1)) + 1) if rev_match else 2}"
+                            if "effective_at" not in pricing_input:
+                                pricing["effective_at"] = now_iso
+                        pricing_updated = True
+                    for pk in ("price_revision_id", "currency", "discount_policy", "effective_at"):
+                        if pk in pricing_input:
+                            pricing[pk] = pricing_input[pk]
+                if is_new and data.get("pricing", {}).get("list_price_credits") is None:
+                    issue(layer_field, "product_price_missing", product_id=product_id, index=index)
+                    continue
+                if (
+                    not is_new
+                    and previous_data is not None
+                    and json.loads(json.dumps(data, sort_keys=True, default=str)) == previous_data
+                ):
+                    continue
+                if not is_new:
+                    if "version" not in normalized:
+                        data["version"] = next_version(previous_version or "1.0.0", "minor")
+                    if "lineage" not in normalized and pricing_updated:
+                        old_price = (previous_data or {}).get("pricing", {}).get("list_price_credits")
+                        new_price = data.get("pricing", {}).get("list_price_credits")
+                        suffix = f" | brief update {now_iso}: price {old_price} -> {new_price}"
+                        data["lineage"] = str(data.get("lineage") or "") + suffix
+                try:
+                    validated = validate_entry("product", data)
+                    data = validated.model_dump(mode="json")
+                except Exception as exc:  # noqa: BLE001
+                    issue(layer_field, "product_validation_failed", product_id=product_id,
+                          index=index, error=str(exc)[:240])
+                    continue
+                pending_products[product_id] = validated
+                product_actions[product_id] = "created" if is_new else "updated"
+
+        # ---------- owner rules, limits, discount policy and goals
+        owner_sources: list[dict[str, Any]] = []
+        for candidate in (brief_json, products_value):
+            if isinstance(candidate, dict):
+                if id(candidate) not in {id(src) for src in owner_sources}:
+                    owner_sources.append(candidate)
+                nested_owner = candidate.get("owner")
+                if isinstance(nested_owner, dict) and id(nested_owner) not in {id(src) for src in owner_sources}:
+                    owner_sources.append(nested_owner)
+
+        rule_aliases = {
+            "rule_id": "rule_id", "ruleId": "rule_id", "id": "rule_id",
+            "text": "text", "rule": "text", "rule_text": "text",
+            "description": "text", "value": "text",
+            "scope": "scope", "owner_id": "owner_id", "ownerId": "owner_id",
+            "source": "source", "created_at": "created_at", "createdAt": "created_at",
+        }
+        rule_inputs: list[Any] = []
+        for src in owner_sources:
+            for key in ("rules", "owner_rules", "ownerRules"):
+                if key not in src or src.get(key) is None:
+                    continue
+                value = src.get(key)
+                if isinstance(value, list):
+                    rule_inputs.extend(value)
+                elif isinstance(value, dict):
+                    for rule_key, rule_value in value.items():
+                        if isinstance(rule_value, dict):
+                            entry = dict(rule_value)
+                            entry.setdefault("rule_id", rule_key)
+                            rule_inputs.append(entry)
+                        else:
+                            rule_inputs.append({"rule_id": rule_key, "text": str(rule_value)})
+                else:
+                    issue("rules", "invalid_rule_list", value_type=type(value).__name__)
+
+        rules_by_id: dict[str, dict[str, Any]] = {
+            str(rule.get("rule_id")): dict(rule) for rule in owner_data.get("rules") or []
+        }
+        rules_applied: list[str] = []
+        for rule_index, raw_rule in enumerate(rule_inputs):
+            if isinstance(raw_rule, str):
+                if not raw_rule.strip():
+                    issue("rules", "empty_rule", index=rule_index)
+                    continue
+                candidate = {
+                    "rule_id": f"brief-rule-{rule_index + 1:02d}",
+                    "text": raw_rule.strip(),
+                    "scope": "business",
+                }
+            elif isinstance(raw_rule, dict):
+                candidate = {"scope": "business", "owner_id": owner.owner_id}
+                bad_rule_keys: list[str] = []
+                for rk, rv in raw_rule.items():
+                    mapped = rule_aliases.get(str(rk))
+                    if mapped is None:
+                        bad_rule_keys.append(str(rk))
+                        continue
+                    candidate[mapped] = rv
+                if bad_rule_keys:
+                    issue("rules", "unknown_rule_fields", index=rule_index,
+                          fields=sorted(bad_rule_keys)[:10])
+                    continue
+                if not candidate.get("rule_id"):
+                    candidate["rule_id"] = f"brief-rule-{rule_index + 1:02d}"
+                candidate["rule_id"] = str(candidate["rule_id"])
+                candidate.setdefault("owner_id", owner.owner_id)
+            else:
+                issue("rules", "rule_not_object", index=rule_index)
+                continue
+            try:
+                validated_rule = OwnerRule.model_validate(candidate).model_dump(mode="json")
+            except Exception as exc:  # noqa: BLE001
+                issue("rules", "invalid_rule", index=rule_index, error=str(exc)[:240])
+                continue
+            previous_rule = rules_by_id.get(validated_rule["rule_id"])
+            if (
+                previous_rule
+                and previous_rule.get("text") == validated_rule.get("text")
+                and previous_rule.get("scope", "business") == validated_rule.get("scope", "business")
+            ):
+                continue
+            rules_by_id[validated_rule["rule_id"]] = validated_rule
+            rules_applied.append(validated_rule["rule_id"])
+            owner_changed = True
+        owner_data["rules"] = list(rules_by_id.values())
+
+        limit_aliases = {
+            "total_usd": "total_usd", "totalUsd": "total_usd", "total": "total_usd",
+            "daily_usd": "daily_usd", "dailyUsd": "daily_usd", "daily": "daily_usd",
+            "per_agent_daily_usd": "per_agent_daily_usd",
+            "perAgentDailyUsd": "per_agent_daily_usd",
+            "per_agent_daily": "per_agent_daily_usd",
+        }
+        for src in owner_sources:
+            for key in ("spend_limits", "spendLimits"):
+                if key not in src or src.get(key) is None:
+                    continue
+                raw_limits = src.get(key)
+                if not isinstance(raw_limits, dict):
+                    issue("limits", "invalid_spend_limits", value_type=type(raw_limits).__name__)
+                    continue
+                normalized_limits: dict[str, Any] = {}
+                bad_limit_keys = []
+                for lk, lv in raw_limits.items():
+                    mapped = limit_aliases.get(str(lk))
+                    if mapped is None:
+                        bad_limit_keys.append(str(lk))
+                    else:
+                        normalized_limits[mapped] = lv
+                if bad_limit_keys:
+                    issue("limits", "unknown_limit_fields", fields=sorted(bad_limit_keys)[:10])
+                    continue
+                try:
+                    validated_limits = SpendLimits.model_validate(normalized_limits)
+                except Exception as exc:  # noqa: BLE001
+                    issue("limits", "invalid_spend_limits", error=str(exc)[:240])
+                    continue
+                current_limits = SpendLimits.model_validate(owner_data.get("spend_limits") or owner.spend_limits.model_dump())
+                new_limits = validated_limits.model_dump()
+                current_map = current_limits.model_dump()
+                if any(
+                    float(new_limits[k]) > float(current_map[k]) + 1e-9
+                    for k in ("total_usd", "daily_usd", "per_agent_daily_usd")
+                ):
+                    issue(
+                        "limits",
+                        "spend_limit_increase_not_allowed",
+                        requested=new_limits,
+                        current=current_map,
+                    )
+                    continue
+                if new_limits != current_map:
+                    owner_data["spend_limits"] = new_limits
+                    owner_changed = True
+        for src in owner_sources:
+            for key in ("discount_policy", "discountPolicy"):
+                if key not in src or src.get(key) is None:
+                    continue
+                value = src.get(key)
+                if not isinstance(value, str) or not value.strip():
+                    issue("discount_policy", "invalid_discount_policy")
+                    continue
+                if value.strip() != owner_data.get("discount_policy"):
+                    owner_data["discount_policy"] = value.strip()
+                    owner_changed = True
+
+        goal_inputs: list[Any] = []
+        if goal is not None:
+            goal_inputs.append(goal)
+        for src in owner_sources:
+            for key in ("goal", "goals"):
+                if key not in src or src.get(key) is None:
+                    continue
+                value = src.get(key)
+                if isinstance(value, list):
+                    goal_inputs.extend(value)
+                else:
+                    goal_inputs.append(value)
+        goal_alias = {
+            "goal_id": "goal_id", "goalId": "goal_id",
+            "metric": "metric", "measure": "metric",
+            "target": "target", "goal_target": "target", "goalTarget": "target",
+            "window_days": "window_days", "windowDays": "window_days", "window": "window_days",
+            "counting_rule": "counting_rule", "countingRule": "counting_rule",
+            "text": "text",
+        }
+        active_goal_row = self.db.fetch_one(
+            "SELECT * FROM goals WHERE active=1 ORDER BY created_at DESC, rowid DESC LIMIT 1"
+        )
+        fallback_target: float | None = None
+        if active_goal_row is not None:
+            try:
+                fallback_target = float(active_goal_row["target"])
+            except Exception:  # noqa: BLE001
+                fallback_target = None
+        if fallback_target is None and owner.goals:
+            fallback_target = float(owner.goals[0].target)
+
+        validated_goals: list[OwnerGoal] = []
+        goal_applied: dict[str, Any] | None = None
+        seen_goal_signatures: set[str] = set()
+        for goal_index, raw_goal in enumerate(goal_inputs):
+            if not isinstance(raw_goal, dict):
+                issue("goal", "invalid_goal", index=goal_index, value_type=type(raw_goal).__name__)
+                continue
+            normalized_goal: dict[str, Any] = {}
+            for gk, gv in raw_goal.items():
+                mapped = goal_alias.get(str(gk))
+                if mapped is not None:
+                    normalized_goal[mapped] = gv
+            metric = normalized_goal.get("metric")
+            text = normalized_goal.get("text")
+            if metric is None or not str(metric).strip():
+                issue("goal", "goal_measure_missing", index=goal_index)
+                continue
+            metric = str(metric).strip()
+            target_raw = normalized_goal.get("target")
+            target_source = "brief"
+            if target_raw is None:
+                target = fallback_target
+                target_source = "existing_owner_goal"
+            else:
+                if isinstance(target_raw, bool):
+                    issue("goal", "invalid_goal_target", index=goal_index)
+                    continue
+                try:
+                    target = float(target_raw)
+                except (TypeError, ValueError):
+                    issue("goal", "invalid_goal_target", index=goal_index)
+                    continue
+            if target is None or target <= 0:
+                issue("goal", "invalid_goal_target", index=goal_index)
+                continue
+            window_raw = normalized_goal.get("window_days", 28)
+            if isinstance(window_raw, bool):
+                issue("goal", "invalid_goal_window", index=goal_index)
+                continue
+            try:
+                window_days = int(window_raw)
+            except (TypeError, ValueError):
+                issue("goal", "invalid_goal_window", index=goal_index)
+                continue
+            if window_days <= 0:
+                issue("goal", "invalid_goal_window", index=goal_index)
+                continue
+            counting_rule = str(
+                normalized_goal.get("counting_rule")
+                or text
+                or f"{metric} measured as stated in the owner brief"
+            )
+            goal_id = str(normalized_goal.get("goal_id") or f"simhours-{run_id}")
+            candidate_goal = {
+                "goal_id": goal_id,
+                "metric": metric,
+                "target": target,
+                "window_days": window_days,
+                "counting_rule": counting_rule,
+            }
+            signature = json.dumps(
+                [metric, target, window_days, counting_rule, goal_id], sort_keys=True, default=str
+            )
+            if signature in seen_goal_signatures:
+                continue
+            seen_goal_signatures.add(signature)
+            try:
+                validated_goal = OwnerGoal.model_validate(candidate_goal)
+            except Exception as exc:  # noqa: BLE001
+                issue("goal", "invalid_goal", index=goal_index, error=str(exc)[:240])
+                continue
+            validated_goals.append(validated_goal)
+            goal_rows = list(owner_data.get("goals") or [])
+            replaced = False
+            for idx, existing_goal in enumerate(goal_rows):
+                if existing_goal.get("goal_id") == validated_goal.goal_id:
+                    goal_rows[idx] = validated_goal.model_dump(mode="json")
+                    replaced = True
+                    break
+            if not replaced:
+                goal_rows.append(validated_goal.model_dump(mode="json"))
+            owner_data["goals"] = goal_rows
+            owner_changed = True
+            goal_applied = {
+                **validated_goal.model_dump(mode="json"),
+                "target_source": target_source,
+            }
+
+        owner_version_after = owner.version
+        owner_validated = None
+        if owner_changed:
+            owner_data["version"] = next_version(owner.version, "minor")
+            try:
+                owner_validated = validate_entry("owner", owner_data)
+            except Exception as exc:  # noqa: BLE001
+                issue("owner", "owner_validation_failed", error=str(exc)[:240])
+                owner_validated = None
+                owner_changed = False
+            else:
+                owner_version_after = owner_validated.version
+
+        result: dict[str, Any] = {
+            "run_id": run_id,
+            "owner_brief_id": owner_brief_id,
+            "products_applied": [
+                {"product_id": pid, "version": validated.version, "action": product_actions.get(pid, "updated")}
+                for pid, validated in pending_products.items()
+            ],
+            "owner_version": owner_version_after,
+            "rules_applied": rules_applied,
+            "goal_applied": goal_applied,
+            "issues": issues,
+        }
+        try:
+            with self._write_tx() as conn:
+                for product_id, validated_product in pending_products.items():
+                    self.registry.insert_entry(
+                        "product",
+                        validated_product.model_dump(mode="json"),
+                        status="active",
+                        effective_at=now,
+                        created_at=now,
+                        change_reason="simhours_session_brief",
+                        supersede=True,
+                        conn=conn,
+                    )
+                if owner_changed and owner_validated is not None:
+                    self.registry.insert_entry(
+                        "owner",
+                        owner_validated.model_dump(mode="json"),
+                        status="active",
+                        effective_at=now,
+                        created_at=now,
+                        change_reason="simhours_session_brief",
+                        supersede=True,
+                        conn=conn,
+                    )
+                if goal_applied is not None:
+                    conn.execute("UPDATE goals SET active=0")
+                    conn.execute(
+                        "INSERT INTO goals(goal_id, metric, target, window_start, window_end, counting_rule, created_at, active) "
+                        "VALUES(?,?,?,?,?,?,?,1)",
+                        (
+                            goal_applied["goal_id"],
+                            goal_applied["metric"],
+                            float(goal_applied["target"]),
+                            now_iso,
+                            iso(now + timedelta(days=int(goal_applied["window_days"]))),
+                            goal_applied["counting_rule"],
+                            now_iso,
+                        ),
+                    )
+                conn.execute(
+                    "INSERT INTO session_brief_applications(run_id, applied_at, result) VALUES(?,?,?)",
+                    (run_id, now_iso, json.dumps(result, sort_keys=True, default=str)),
+                )
+                self._trace(
+                    conn,
+                    TraceKind.INGRESS,
+                    data={
+                        "event": "session_brief_applied",
+                        "run_id": run_id,
+                        "products_applied": result["products_applied"],
+                        "rules_applied": rules_applied,
+                        "owner_version": owner_version_after,
+                        "goal_metric": goal_applied.get("metric") if goal_applied else None,
+                        "issue_count": len(issues),
+                    },
+                )
+                if issues:
+                    self._trace(
+                        conn,
+                        TraceKind.ERROR,
+                        data={
+                            "event": "session_brief_unloadable",
+                            "run_id": run_id,
+                            "issues": issues[:50],
+                        },
+                    )
+        except Exception as exc:  # noqa: BLE001
+            issue("brief", "application_failed", error=f"{type(exc).__name__}: {str(exc)[:200]}")
+            result["issues"] = issues
+            try:
+                self._trace_now(
+                    TraceKind.ERROR,
+                    data={"event": "session_brief_unloadable", "run_id": run_id, "issues": issues[:50]},
+                )
+            except Exception:  # noqa: BLE001
+                pass
+            return result
+        if pending_products:
+            for product_id in pending_products:
+                try:
+                    self.terms_cache.invalidate(product_id)
+                except Exception:  # noqa: BLE001
+                    pass
+        if issues:
+            try:
+                summary = "; ".join(
+                    f"{item.get('field')}:{item.get('reason')}" for item in issues[:10]
+                )
+                with self._write_tx() as conn:
+                    self._insert_owner_notice_action(
+                        conn,
+                        action_ref=f"brief:{run_id}",
+                        title="Session brief input needs owner review",
+                        body=f"Some owner brief input could not be loaded: {summary}",
+                        prospect_id=None,
+                        now_iso=now_iso,
+                        metadata={"run_id": run_id, "issues": issues[:50]},
+                    )
+            except Exception:  # noqa: BLE001 - trace already recorded the failures
+                pass
+        return result
 
     # ------------------------------------------------------------------ traces
     @staticmethod
@@ -1784,6 +2532,22 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             ),
         )
         conn.execute("UPDATE outbox_actions SET approval_id=? WHERE action_id=?", (approval_id, cmd.action_id))
+        self._insert_approval_request_action(
+            conn,
+            approval_id=approval_id,
+            action_id=cmd.action_id,
+            action_type=action["action_type"],
+            prospect_id=action["prospect_id"],
+            recipient=action["contact_id"],
+            target_payload_hash=new_hash,
+            registry_version=action["registry_version"],
+            revision=revision,
+            price_credits=action["price_credits"],
+            product_id=payload.get("product_id"),
+            expires_at=expires_at,
+            rendered_body=rendered["body"],
+            now_iso=now_iso,
+        )
         if template_id:
             remember(
                 conn,
@@ -5559,6 +6323,22 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                     recipient, registry_version, price_credits, product_id,
                 ),
             )
+            self._insert_approval_request_action(
+                conn,
+                approval_id=approval_id,
+                action_id=action_id,
+                action_type=action_type,
+                prospect_id=prospect_id,
+                recipient=recipient,
+                target_payload_hash=p_hash,
+                registry_version=registry_version,
+                revision=1,
+                price_credits=price_credits,
+                product_id=product_id,
+                expires_at=expires_at,
+                rendered_body=rendered_body,
+                now_iso=now_iso,
+            )
             self._trace(
                 conn, TraceKind.POLICY_DECISION, work_item_id=work_item_id, prospect_id=prospect_id, action_id=action_id,
                 data={"event": "approval_requested", "approval_id": approval_id, "payload_hash": p_hash,
@@ -5568,6 +6348,112 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         conn.execute("UPDATE policy_decisions SET payload_hash=COALESCE(payload_hash, ?) WHERE action_id=?",
                      (p_hash, action_id))
         return ("pending_approval" if needs_approval else "eligible"), approval_id
+
+    def _insert_approval_request_action(
+        self,
+        conn,
+        *,
+        approval_id: str,
+        action_id: str,
+        action_type: str,
+        prospect_id: str | None,
+        recipient: str | None,
+        target_payload_hash: str,
+        registry_version: str | None,
+        revision: int,
+        price_credits: int | None,
+        product_id: str | None,
+        expires_at: str | None,
+        rendered_body: str,
+        now_iso: str,
+    ) -> str | None:
+        """Queue one durable owner approval request with a stable request key.
+
+        The request is keyed by the local approval row, so restarts and retries
+        reuse the same operation key and idempotency key instead of creating a
+        second request in the owner queue.  Requests live in their own durable
+        queue so they never change the count of outbound action receipts.
+        """
+        request_key = f"approval_request:{approval_id}"
+        operation_id = f"op-approval:{approval_id}"
+        existing = conn.execute(
+            "SELECT approval_id FROM approval_requests WHERE approval_id=? OR request_key=? OR operation_id=?",
+            (approval_id, request_key, operation_id),
+        ).fetchone()
+        if existing:
+            return str(existing["approval_id"])
+        title = f"Approval needed: {action_type} for {prospect_id or recipient or 'prospect'}"
+        body = str(rendered_body or "")
+        if len(body) > 4000:
+            body = body[:3997] + "..."
+        metadata = {
+            "approval_id": approval_id,
+            "action_id": action_id,
+            "action_type": action_type,
+            "payload_hash": target_payload_hash,
+            "registry_version": registry_version,
+            "revision": revision,
+            "price_credits": price_credits,
+            "product_id": product_id,
+            "recipient": recipient,
+            "prospect_id": prospect_id,
+            "expires_at": expires_at,
+        }
+        payload = {
+            "kind": "approval_request",
+            "idempotency_key": request_key,
+            "title": title,
+            "body": body,
+            "action_id": action_id,
+            "metadata": metadata,
+            "approval_id": approval_id,
+            "target_action_id": action_id,
+            "target_action_type": action_type,
+            "target_payload_hash": target_payload_hash,
+            "registry_version": registry_version,
+            "revision": revision,
+            "price_credits": price_credits,
+            "product_id": product_id,
+            "recipient": recipient,
+            "prospect_id": prospect_id,
+            "expires_at": expires_at,
+        }
+        payload_hash_value = payload_hash(payload)
+        try:
+            conn.execute(
+                "INSERT INTO approval_requests(approval_id, action_id, target_action_type, request_key, "
+                "operation_id, payload, payload_hash, status, attempts, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    approval_id,
+                    action_id,
+                    action_type,
+                    request_key,
+                    operation_id,
+                    json.dumps(payload, sort_keys=True),
+                    payload_hash_value,
+                    "eligible",
+                    0,
+                    now_iso,
+                    now_iso,
+                ),
+            )
+        except sqlite3.IntegrityError:
+            return None
+        self._trace(
+            conn,
+            TraceKind.POLICY_DECISION,
+            action_id=action_id,
+            prospect_id=prospect_id,
+            data={
+                "event": "approval_request_queued",
+                "approval_id": approval_id,
+                "target_action_id": action_id,
+                "payload_hash": target_payload_hash,
+                "request_key": request_key,
+            },
+        )
+        return approval_id
 
     def _insert_owner_notice_action(
         self,

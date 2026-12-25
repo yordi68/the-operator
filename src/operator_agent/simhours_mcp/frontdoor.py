@@ -226,21 +226,61 @@ class SimHoursFrontDoor:
         created_at = iso(self.service.clock.now())
         answer: dict[str, Any]
         is_new = False
+        stored_existing: dict[str, Any] | None = None
         with self.db.transaction() as conn:
             existing = conn.execute(
-                "SELECT first_answer FROM simhours_sessions WHERE run_id=?", (run_id,)
+                "SELECT first_answer, status, world_url, world_token "
+                "FROM simhours_sessions WHERE run_id=?",
+                (run_id,),
             ).fetchone()
             if existing is not None:
-                return json.loads(existing["first_answer"])
-            open_row = conn.execute(
-                "SELECT run_id FROM simhours_sessions WHERE status='open' "
-                "ORDER BY created_at DESC, rowid DESC LIMIT 1"
-            ).fetchone()
-            if open_row is not None and open_row["run_id"] != run_id:
-                answer = {
-                    "accepted": False,
-                    "message": f"run_already_open:{open_row['run_id']}",
+                stored_existing = {
+                    "first_answer": json.loads(existing["first_answer"]),
+                    "status": str(existing["status"] or ""),
+                    "world_url": str(existing["world_url"] or ""),
+                    "world_token": str(existing["world_token"] or ""),
                 }
+            else:
+                open_row = conn.execute(
+                    "SELECT run_id FROM simhours_sessions WHERE status='open' "
+                    "ORDER BY created_at DESC, rowid DESC LIMIT 1"
+                ).fetchone()
+                if open_row is not None and open_row["run_id"] != run_id:
+                    answer = {
+                        "accepted": False,
+                        "message": f"run_already_open:{open_row['run_id']}",
+                    }
+                    conn.execute(
+                        "INSERT INTO simhours_sessions(run_id, client_name, brief, goal, world_url, "
+                        "world_token, world_expires_at, virtual_now, owner_brief_id, products, "
+                        "deadline_at, status, first_answer, created_at) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (
+                            run_id,
+                            str(client_name),
+                            str(brief),
+                            json.dumps(goal, sort_keys=True, default=str),
+                            mcp_url,
+                            operator_token,
+                            str(world.get("expires_at") or ""),
+                            now_iso,
+                            owner_brief_id,
+                            json.dumps(products, sort_keys=True, default=str)
+                            if products is not None
+                            else None,
+                            deadline_at,
+                            "rejected",
+                            json.dumps(answer, sort_keys=True),
+                            created_at,
+                        ),
+                    )
+                    self._trace(
+                        "start_session_rejected",
+                        run_id=run_id,
+                        reason="run_already_open",
+                    )
+                    return answer
+                answer = {"accepted": True, "message": "session accepted"}
                 conn.execute(
                     "INSERT INTO simhours_sessions(run_id, client_name, brief, goal, world_url, "
                     "world_token, world_expires_at, virtual_now, owner_brief_id, products, "
@@ -260,43 +300,29 @@ class SimHoursFrontDoor:
                         if products is not None
                         else None,
                         deadline_at,
-                        "rejected",
+                        "open",
                         json.dumps(answer, sort_keys=True),
                         created_at,
                     ),
                 )
-                self._trace(
-                    "start_session_rejected",
-                    run_id=run_id,
-                    reason="run_already_open",
-                )
-                return answer
-            answer = {"accepted": True, "message": "session accepted"}
-            conn.execute(
-                "INSERT INTO simhours_sessions(run_id, client_name, brief, goal, world_url, "
-                "world_token, world_expires_at, virtual_now, owner_brief_id, products, "
-                "deadline_at, status, first_answer, created_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (
+                is_new = True
+        if stored_existing is not None:
+            # Same run_id returns the first answer without redoing session
+            # effects. After a restart the in-memory world transport is gone;
+            # rebind it from the persisted session so pending work can send.
+            if (
+                stored_existing["status"] == "open"
+                and stored_existing["world_url"]
+                and stored_existing["world_token"]
+                and self._world_transport is None
+            ):
+                self._rebind_world_if_needed(
                     run_id,
-                    str(client_name),
-                    str(brief),
-                    json.dumps(goal, sort_keys=True, default=str),
-                    mcp_url,
-                    operator_token,
-                    str(world.get("expires_at") or ""),
-                    now_iso,
-                    owner_brief_id,
-                    json.dumps(products, sort_keys=True, default=str)
-                    if products is not None
-                    else None,
-                    deadline_at,
-                    "open",
-                    json.dumps(answer, sort_keys=True),
-                    created_at,
-                ),
-            )
-            is_new = True
+                    stored_existing["world_url"],
+                    stored_existing["world_token"],
+                    source="start_session_repeat",
+                )
+            return stored_existing["first_answer"]
         if is_new:
             self._advance_clock(virtual_now)
             self._trace(
@@ -304,9 +330,71 @@ class SimHoursFrontDoor:
                 run_id=run_id,
                 client_name=str(client_name),
             )
+            try:
+                self.service.apply_session_brief(
+                    run_id, brief, goal, products, owner_brief_id
+                )
+            except Exception as exc:  # noqa: BLE001 - session still accepted
+                self._trace(
+                    "session_brief_error",
+                    run_id=run_id,
+                    error_type=type(exc).__name__,
+                )
             self._connect_world(run_id, mcp_url, operator_token)
             self._discover_prospects(run_id, brief, goal, products)
         return answer
+
+    def _rebind_world_if_needed(
+        self, run_id: str, mcp_url: str, operator_token: str, *, source: str
+    ) -> None:
+        with self._state_lock:
+            if self._world_transport is not None or self._closed:
+                return
+            self._connect_world(run_id, mcp_url, operator_token)
+            self._trace(
+                "world_rebound",
+                run_id=run_id,
+                source=source,
+                connected=self._world_transport is not None,
+            )
+
+    def reconnect_persisted_session(self) -> bool:
+        """Rebind the world for the open persisted session after a restart.
+
+        Reads the world URL and token only from the local session row and
+        never traces either value.
+        """
+        try:
+            row = self.db.fetch_one(
+                "SELECT run_id, world_url, world_token, brief, goal, products, owner_brief_id "
+                "FROM simhours_sessions WHERE status='open' "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1"
+            )
+        except Exception:  # noqa: BLE001 - startup degrades to no world binding
+            return False
+        if row is None:
+            return False
+        run_id = str(row["run_id"] or "")
+        url = str(row["world_url"] or "")
+        token = str(row["world_token"] or "")
+        if not run_id or not url or not token:
+            return False
+        self._rebind_world_if_needed(run_id, url, token, source="startup")
+        try:
+            goal_value = json.loads(row["goal"] or "{}")
+            products_value = (
+                json.loads(row["products"]) if row["products"] is not None else None
+            )
+            self.service.apply_session_brief(
+                run_id,
+                row["brief"] or "",
+                goal_value,
+                products_value,
+                row["owner_brief_id"],
+            )
+        except Exception:  # noqa: BLE001 - brief loading never blocks reconnect
+            pass
+        return self._world_transport is not None
 
     def _connect_world(self, run_id: str, mcp_url: str, operator_token: str) -> None:
         transport: WorldMCPTransport | None = None
@@ -995,19 +1083,153 @@ class SimHoursFrontDoor:
         }
 
     # ------------------------------------------------------------------ approval.decided
+    def _approval_id_for_reference(self, reference: str) -> str | None:
+        """Map a world notification / request reference back to a local approval id."""
+        reference = str(reference or "").strip()
+        if not reference:
+            return None
+        try:
+            row = self.db.fetch_one(
+                "SELECT approval_id FROM approval_requests "
+                "WHERE provider_ref=? OR request_key=? OR operation_id=? ORDER BY rowid DESC LIMIT 1",
+                (reference, reference, reference),
+            )
+        except Exception:  # noqa: BLE001 - older databases may lack this table
+            row = None
+        if row is not None and row["approval_id"]:
+            return str(row["approval_id"])
+        queries = (
+            (
+                "SELECT o.payload AS payload FROM receipts r "
+                "JOIN outbox_actions o ON o.action_id = r.action_id "
+                "WHERE r.provider_ref = ? AND o.action_type = 'approval_request' "
+                "ORDER BY r.received_at DESC, r.rowid DESC LIMIT 1",
+            ),
+            (
+                "SELECT o.payload AS payload FROM attempts a "
+                "JOIN outbox_actions o ON o.action_id = a.action_id "
+                "WHERE a.provider_key = ? AND o.action_type = 'approval_request' "
+                "ORDER BY a.started_at DESC, a.rowid DESC LIMIT 1",
+            ),
+            (
+                "SELECT payload FROM outbox_actions WHERE action_type = 'approval_request' "
+                "AND (operation_id = ? OR outbox_key = ?) ORDER BY rowid DESC LIMIT 1",
+            ),
+        )
+        for (sql,) in queries:
+            try:
+                if sql.count("?") == 2:
+                    row = self.db.fetch_one(sql, (reference, reference))
+                else:
+                    row = self.db.fetch_one(sql, (reference,))
+            except Exception:  # noqa: BLE001 - unreadable mapping is not a match
+                row = None
+            if row is None:
+                continue
+            try:
+                payload = json.loads(row["payload"] or "{}")
+            except Exception:  # noqa: BLE001
+                payload = {}
+            if isinstance(payload, dict) and payload.get("approval_id"):
+                return str(payload["approval_id"])
+        return None
+
+    def _resolve_approval_row(
+        self, fields: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        direct = fields.get("approval_id")
+        row = None
+        if direct:
+            found = self.db.fetch_one(
+                "SELECT * FROM approvals WHERE approval_id=?", (direct,)
+            )
+            if found is not None:
+                row = dict(found)
+        refs = [
+            value
+            for value in (fields.get("notification_id"), fields.get("idempotency_key"))
+            if value
+        ]
+        mapping_refs = list(refs)
+        if direct:
+            mapping_refs.append(direct)
+        for ref in mapping_refs:
+            mapped = self._approval_id_for_reference(ref)
+            if mapped is None:
+                continue
+            if row is not None and mapped != row["approval_id"]:
+                return None, "approval_binding_mismatch:approval_request_reference"
+            if row is None:
+                found = self.db.fetch_one(
+                    "SELECT * FROM approvals WHERE approval_id=?", (mapped,)
+                )
+                if found is not None:
+                    row = dict(found)
+        if row is None and fields.get("action_id"):
+            candidates = [
+                dict(candidate)
+                for candidate in self.db.fetch_all(
+                    "SELECT * FROM approvals WHERE action_id=? AND status='pending' "
+                    "ORDER BY requested_at DESC, rowid DESC",
+                    (fields["action_id"],),
+                )
+            ]
+
+            def _matches(candidate: dict[str, Any]) -> bool:
+                if (
+                    fields.get("payload_hash")
+                    and fields["payload_hash"] != candidate.get("payload_hash")
+                ):
+                    return False
+                if (
+                    fields.get("registry_version") is not None
+                    and fields["registry_version"] != str(candidate.get("registry_version") or "")
+                ):
+                    return False
+                if fields.get("revision") is not None:
+                    try:
+                        if int(fields["revision"]) != int(candidate["revision"]):
+                            return False
+                    except (TypeError, ValueError):
+                        return False
+                return True
+
+            filtered = [candidate for candidate in candidates if _matches(candidate)]
+            if len(filtered) == 1:
+                row = filtered[0]
+            elif len(candidates) > 1:
+                return None, "approval_binding_ambiguous"
+        if row is None:
+            return None, None
+        # A direct id that is not the local approval id must still resolve to
+        # the same local row through the stored request mapping.
+        if direct and direct != row["approval_id"]:
+            if self._approval_id_for_reference(direct) != row["approval_id"]:
+                return None, "approval_binding_mismatch:approval_id"
+        for ref in refs:
+            mapped = self._approval_id_for_reference(ref)
+            if mapped is not None and mapped != row["approval_id"]:
+                return None, "approval_binding_mismatch:approval_request_reference"
+        return row, None
+
     def _handle_approval(
         self, event_id: str, payload: dict[str, Any]
     ) -> dict[str, Any]:
         fields = parsing.extract_approval_fields(payload)
-        approval_id = fields["approval_id"]
-        if not approval_id:
-            return {"status": "ignored", "summary": "missing_approval_id"}
-        row = self.db.fetch_one(
-            "SELECT * FROM approvals WHERE approval_id=?", (approval_id,)
-        )
-        if row is None:
+        approval, resolve_error = self._resolve_approval_row(fields)
+        if resolve_error is not None:
+            return {"status": "ignored", "summary": resolve_error}
+        if approval is None:
+            approval_id = fields["approval_id"]
+            if not approval_id:
+                if fields.get("notification_id") or fields.get("idempotency_key"):
+                    return {
+                        "status": "ignored",
+                        "summary": "unknown_approval_request_reference",
+                    }
+                return {"status": "ignored", "summary": "missing_approval_id"}
             return {"status": "ignored", "summary": f"unknown_approval:{approval_id}"}
-        approval = dict(row)
+        approval_id = str(approval["approval_id"])
         decision = None
         if fields["approved"] is True:
             decision = "approved"

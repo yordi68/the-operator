@@ -303,6 +303,7 @@ class FakeApprovalsAdapter(_FaultMixin):
                 "title": notification.title,
                 "body": notification.body,
                 "action_id": notification.action_id,
+                "metadata": dict(notification.metadata),
                 "notified_at": self.clock.now().isoformat(),
                 "duplicate": False,
             }

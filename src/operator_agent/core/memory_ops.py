@@ -320,6 +320,14 @@ def forget_in_transaction(
         _collect_rows(conn, "commitments", ["text", "source_message"], "work_item_id=?", (scope_id,), terms)
         _collect_proposal_terms("work_item_id=?", (scope_id,))
         _collect_rows(conn, "outbox_actions", ["rendered_payload"], "work_item_id=?", (scope_id,), terms)
+        _collect_rows(
+            conn,
+            "approval_requests",
+            ["payload"],
+            "action_id IN (SELECT action_id FROM outbox_actions WHERE work_item_id=?)",
+            (scope_id,),
+            terms,
+        )
         event_ids = set()
         if work_row is not None:
             try:
@@ -341,12 +349,28 @@ def forget_in_transaction(
             _collect_inbox_terms("prospect_id=?", (prospect_id,))
             _collect_proposal_terms("prospect_id=?", (prospect_id,))
             _collect_rows(conn, "outbox_actions", ["rendered_payload"], "prospect_id=?", (prospect_id,), terms)
+            _collect_rows(
+                conn,
+                "approval_requests",
+                ["payload"],
+                "action_id IN (SELECT action_id FROM outbox_actions WHERE prospect_id=?)",
+                (prospect_id,),
+                terms,
+            )
             _collect_rows(conn, "commitments", ["text", "source_message"], "prospect_id=?", (prospect_id,), terms)
             _collect_rows(conn, "pilots", ["scope", "acceptance_criteria"], "prospect_id=?", (prospect_id,), terms)
             _collect_rows(conn, "calendar_bookings", ["provider_ref"], "prospect_id=?", (prospect_id,), terms)
         else:
             _collect_rows(conn, "messages", ["body", "subject"], "contact_id=?", (scope_id,), terms)
             _collect_rows(conn, "outbox_actions", ["rendered_payload"], "contact_id=?", (scope_id,), terms)
+            _collect_rows(
+                conn,
+                "approval_requests",
+                ["payload"],
+                "action_id IN (SELECT action_id FROM outbox_actions WHERE contact_id=? OR recipient=?)",
+                (scope_id, scope_id),
+                terms,
+            )
             _collect_inbox_terms("contact_id=?", (scope_id,))
             if work_list:
                 phw = ",".join("?" for _ in work_list)
@@ -523,6 +547,11 @@ def forget_in_transaction(
     # receipts, approvals, policy decisions, messages and runs tied to it.
     if linked_action_ids:
         pha = ",".join("?" for _ in linked_action_ids)
+        redact(
+            f"UPDATE approval_requests SET payload=?, last_error=NULL, updated_at=? "
+            f"WHERE action_id IN ({pha})",
+            (forgotten_json, now_iso, *linked_action_ids),
+        )
         redact(
             f"UPDATE receipts SET payload=?, recipient=? WHERE action_id IN ({pha})",
             (forgotten_json, "[forgotten]", *linked_action_ids),

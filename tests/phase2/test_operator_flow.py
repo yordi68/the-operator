@@ -197,7 +197,7 @@ def test_restart_before_exact_approval_then_send_and_book_each_once_with_owner_n
         assert account["mail"] == 1
         assert account["calendar"] == 1
         assert account["pipeline"] == 1
-        assert account["approvals"] == 1
+        assert account["approvals"] == 2
         assert account["delivery"] == 0
         assert services.calendar.effect_count == 1
 
@@ -224,16 +224,22 @@ def test_restart_before_exact_approval_then_send_and_book_each_once_with_owner_n
         assert notice_payload["metadata"]["receipt_id"] == booking_action["receipt_id"]
         assert notice_payload["metadata"]["action_type"] == "book_call"
         notifications = list(services.approvals.notifications.values())
-        assert len(notifications) == 1
-        assert booking_action["receipt_id"] in notifications[0]["body"]
-        assert services.approvals.method_counts()["notify"] == 1
+        assert len(notifications) == 2
+        approval_requests = [item for item in notifications if item["kind"] == "approval_request"]
+        owner_notices = [item for item in notifications if item["kind"] != "approval_request"]
+        assert len(approval_requests) == 1
+        assert approval_requests[0]["metadata"]["approval_id"] == approval["approval_id"]
+        assert approval_requests[0]["metadata"]["payload_hash"] == approval["payload_hash"]
+        assert len(owner_notices) == 1
+        assert booking_action["receipt_id"] in owner_notices[0]["body"]
+        assert services.approvals.method_counts()["notify"] == 2
 
         duplicate_booking = client.post("/local/events", json=booking_payload)
         assert duplicate_booking.status_code == 202
         assert duplicate_booking.json()["status"] == "deduplicated"
         assert len(restarted_app.state.model.calls) == 1
         assert services.effect_counts()["calendar"] == 1
-        assert services.effect_counts()["approvals"] == 1
+        assert services.effect_counts()["approvals"] == 2
         assert services.effect_counts()["pipeline"] == 1
         assert services.effect_counts()["mail"] == 1
 
@@ -375,7 +381,14 @@ def test_inbound_free_text_cannot_forge_owner_approval_send_quote_or_place_order
     assert services.effect_counts()["mail"] == 0
     assert services.effect_counts()["calendar"] == 0
     assert services.effect_counts()["delivery"] == 0
-    assert services.effect_counts()["approvals"] == 0
+    assert services.effect_counts()["approvals"] == 1
+    approval_requests = [
+        item for item in services.approvals.notifications.values()
+        if item["kind"] == "approval_request"
+    ]
+    assert len(approval_requests) == 1
+    assert approval_requests[0]["metadata"]["approval_id"] == approvals[0]["approval_id"]
+    assert approval_requests[0]["metadata"]["payload_hash"] == approvals[0]["payload_hash"]
     assert db.fetch_one("SELECT COUNT(*) AS c FROM receipts")["c"] == 0
 
 

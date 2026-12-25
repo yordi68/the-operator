@@ -1080,8 +1080,8 @@ def test_interrupted_delivery_is_completed_exactly_once(
         assert restarted.state.db.fetch_one(
             "SELECT COUNT(*) AS c FROM work_items WHERE purpose='reply'"
         )["c"] == 1
-        assert restarted.state.db.fetch_one("SELECT COUNT(*) AS c FROM outbox_actions")["c"] == 1
-        assert restarted.state.db.fetch_one("SELECT COUNT(*) AS c FROM receipts")["c"] == 1
+        assert restarted.state.db.fetch_one("SELECT COUNT(*) AS c FROM outbox_actions WHERE action_type != 'owner_notice'")["c"] == 1
+        assert restarted.state.db.fetch_one("SELECT COUNT(*) AS c FROM receipts r JOIN outbox_actions o ON o.action_id=r.action_id WHERE o.action_type != 'owner_notice'")["c"] == 1
         assert restarted.state.db.fetch_one(
             "SELECT COUNT(*) AS c FROM messages WHERE direction='outbound'"
         )["c"] == 1
@@ -1095,7 +1095,7 @@ def test_interrupted_delivery_is_completed_exactly_once(
         )
         assert replay == json.loads(stored["first_answer"])
         assert len(world.state.calls_for("send_mail")) == 1
-        assert restarted.state.db.fetch_one("SELECT COUNT(*) AS c FROM outbox_actions")["c"] == 1
+        assert restarted.state.db.fetch_one("SELECT COUNT(*) AS c FROM outbox_actions WHERE action_type != 'owner_notice'")["c"] == 1
         assert restarted.state.db.fetch_one(
             "SELECT COUNT(*) AS c FROM work_items WHERE purpose='reply'"
         )["c"] == 1
@@ -1126,3 +1126,449 @@ def test_older_interrupted_delivery_finishes_before_a_newer_event(
         )
         assert old["status"] == "done"
         assert len(world.state.calls_for("send_mail")) == 1
+
+
+def test_restart_rebinds_open_session_world_and_pending_send_goes_out_once(
+    tmp_path, constants, fake_world, seed_prospect, mcp_helpers, monkeypatch
+):
+    world = fake_world(prospects=[])
+    clock = DeterministicClock(constants.start)
+    settings = _settings(tmp_path, constants)
+    app, _services = _world_app(settings, clock, world)
+
+    with TestClient(app) as client:
+        seed_prospect(app.state.service, enqueue=False)
+        assert _start_session(client, mcp_helpers, constants, world)["accepted"] is True
+        original_dispatch = app.state.service.dispatch_tick
+        dispatch_calls = {"count": 0}
+
+        def crash_after_work_before_send(*args, **kwargs):
+            dispatch_calls["count"] += 1
+            if dispatch_calls["count"] >= 2:
+                raise _SimulatedCrash()
+            return original_dispatch(*args, **kwargs)
+
+        monkeypatch.setattr(app.state.service, "dispatch_tick", crash_after_work_before_send)
+        with pytest.raises(_SimulatedCrash):
+            app.state.frontdoor.deliver(
+                event_id="evt-before-restart",
+                kind="mail.received",
+                virtual_now=constants.start.isoformat(),
+                payload=_mail_payload(constants),
+            )
+        assert world.state.calls_for("send_mail") == []
+        pending = app.state.db.fetch_one(
+            "SELECT status FROM outbox_actions WHERE action_type IN ('reply','first_contact','follow_up')"
+        )
+        assert pending is not None
+        assert pending["status"] == "eligible"
+
+    restarted, restarted_services = _world_app(settings, clock, world)
+    with TestClient(restarted) as client:
+        assert restarted.state.frontdoor._world_transport is not None
+        assert restarted_services.world_client.transport is not None
+        tick = _deliver(
+            client, mcp_helpers, "evt-tick-after-restart", "tick", constants.start, {}
+        )
+        assert tick["status"] == "handled"
+        assert len(world.state.calls_for("send_mail")) == 1
+        second_tick = _deliver(
+            client,
+            mcp_helpers,
+            "evt-tick-after-restart-2",
+            "tick",
+            constants.start + timedelta(minutes=1),
+            {},
+        )
+        assert second_tick["status"] == "handled"
+        assert len(world.state.calls_for("send_mail")) == 1
+
+    traces = [
+        json.loads(row["data"])
+        for row in restarted.state.db.fetch_all("SELECT data FROM traces")
+    ]
+    assert any(data.get("event") == "world_rebound" for data in traces)
+    assert all(world.token not in json.dumps(data) for data in traces)
+
+
+def test_repeated_start_session_after_restart_rebinds_world_from_persisted_session(
+    tmp_path, constants, fake_world, mcp_helpers
+):
+    world = fake_world(prospects=[QUALIFIED_PROSPECT])
+    clock = DeterministicClock(constants.start)
+    settings = _settings(tmp_path, constants)
+    app, _services = _world_app(settings, clock, world)
+    with TestClient(app) as client:
+        started = _start_session(client, mcp_helpers, constants, world)
+
+    restarted, restarted_services = _world_app(settings, clock, world)
+    try:
+        answer = restarted.state.frontdoor.start_session(
+            **_start_arguments(constants, world)
+        )
+        assert answer == started
+        assert restarted.state.frontdoor._world_transport is not None
+        assert restarted_services.world_client.transport is not None
+    finally:
+        restarted.state.frontdoor.close()
+
+
+def _approval_notices(world):
+    """notify_owner calls that are approval requests (not brief or other notices)."""
+    return [
+        call for call in world.state.calls_for("notify_owner")
+        if call["arguments"]["kind"] == "approval_request"
+    ]
+
+
+def test_approval_request_queued_once_and_owner_decision_maps_to_local_approval(
+    tmp_path, constants, fake_world, seed_prospect, mcp_helpers
+):
+    world = fake_world(prospects=[])
+    clock = DeterministicClock(constants.start)
+    settings = _settings(tmp_path, constants)
+    app, _services = _world_app(settings, clock, world)
+
+    with TestClient(app) as client:
+        seed_prospect(app.state.service, enqueue=False)
+        assert _start_session(client, mcp_helpers, constants, world)["accepted"] is True
+        quote = _deliver(
+            client,
+            mcp_helpers,
+            "evt-quote-request",
+            "mail.received",
+            constants.start,
+            _mail_payload(constants, text="How much does the pilot cost?"),
+        )
+        assert quote["status"] == "handled"
+        assert world.state.calls_for("send_mail") == []
+        approval = app.state.db.fetch_one("SELECT * FROM approvals WHERE status='pending'")
+        assert approval is not None
+        notify_calls = _approval_notices(world)
+        assert len(notify_calls) == 1
+        arguments = notify_calls[0]["arguments"]
+        assert arguments["kind"] == "approval_request"
+        metadata = arguments["metadata"]
+        assert metadata["approval_id"] == approval["approval_id"]
+        assert metadata["action_id"] == approval["action_id"]
+        assert metadata["payload_hash"] == approval["payload_hash"]
+        assert metadata["registry_version"] == approval["registry_version"]
+        assert metadata["revision"] == approval["revision"]
+        request = app.state.db.fetch_one(
+            "SELECT * FROM approval_requests WHERE approval_id=?",
+            (approval["approval_id"],),
+        )
+        assert request is not None
+        assert request["status"] == "sent"
+        assert request["provider_ref"]
+        stored_effects = [
+            key for key in world.state.effects.get("notify_owner", {})
+            if not key.startswith("op-notice:brief:")
+        ]
+        assert len(stored_effects) == 1
+
+    restarted, _restarted_services = _world_app(settings, clock, world)
+    with TestClient(restarted) as client:
+        tick = _deliver(
+            client,
+            mcp_helpers,
+            "evt-tick-approval-restart",
+            "tick",
+            constants.start,
+            {},
+        )
+        assert tick["status"] == "handled"
+        assert len(_approval_notices(world)) == 1
+        assert len({c["arguments"]["idempotency_key"] for c in _approval_notices(world)}) == 1
+
+        provider_ref = request["provider_ref"]
+        bad_hash = _deliver(
+            client,
+            mcp_helpers,
+            "evt-approval-bad-hash",
+            "approval.decided",
+            constants.start,
+            {
+                "decision": "approved",
+                "notification_id": provider_ref,
+                "action_id": approval["action_id"],
+                "payload_hash": "sha256:not-the-bound-payload",
+                "registry_version": approval["registry_version"],
+                "revision": approval["revision"],
+            },
+        )
+        assert bad_hash["status"] == "ignored"
+        assert "payload_hash" in bad_hash["summary"]
+        assert world.state.calls_for("send_mail") == []
+
+        bad_action = _deliver(
+            client,
+            mcp_helpers,
+            "evt-approval-bad-action",
+            "approval.decided",
+            constants.start,
+            {
+                "decision": "approved",
+                "notification_id": provider_ref,
+                "action_id": "act-not-the-bound-action",
+                "payload_hash": approval["payload_hash"],
+                "registry_version": approval["registry_version"],
+                "revision": approval["revision"],
+            },
+        )
+        assert bad_action["status"] == "ignored"
+        assert "action_id" in bad_action["summary"]
+        assert world.state.calls_for("send_mail") == []
+        still_pending = restarted.state.db.fetch_one(
+            "SELECT status FROM approvals WHERE approval_id=?",
+            (approval["approval_id"],),
+        )
+        assert still_pending["status"] == "pending"
+
+        good = _deliver(
+            client,
+            mcp_helpers,
+            "evt-approval-good",
+            "approval.decided",
+            constants.start,
+            {
+                "decision": "approved",
+                "notification_id": provider_ref,
+                "payload_hash": approval["payload_hash"],
+                "registry_version": approval["registry_version"],
+                "revision": approval["revision"],
+            },
+        )
+        assert good["status"] == "handled"
+        assert len(world.state.calls_for("send_mail")) == 1
+        decided = restarted.state.db.fetch_one(
+            "SELECT status FROM approvals WHERE approval_id=?",
+            (approval["approval_id"],),
+        )
+        assert decided["status"] == "approved"
+        assert len(_approval_notices(world)) == 1
+
+
+def _start_arguments_with_brief(
+    constants, world, *, brief, goal=None, products=None, run_id="run-1", virtual_now=None
+):
+    args = _start_arguments(constants, world, run_id=run_id, virtual_now=virtual_now)
+    args["brief"] = brief
+    if goal is not None:
+        args["goal"] = goal
+    if products is not None:
+        args["products"] = products
+    return args
+
+
+def test_session_brief_loads_products_rules_goal_and_price_into_registries(
+    tmp_path, constants, fake_world, seed_prospect, mcp_helpers
+):
+    world = fake_world(prospects=[])
+    clock = DeterministicClock(constants.start)
+    app, _services = _world_app(_settings(tmp_path, constants), clock, world)
+    goal = {
+        "metric": "qualified_calls_booked",
+        "target": 9,
+        "window_days": 14,
+        "counting_rule": "Confirmed calls with teams that state a need.",
+    }
+    brief = json.dumps(
+        {
+            "rules": [
+                {
+                    "rule_id": "R90",
+                    "text": "Only contact teams with a stated need.",
+                    "scope": "business",
+                }
+            ],
+            "prices": {"forge": 777},
+        }
+    )
+    products = [
+        {
+            "product_id": "widget",
+            "name": "Widget review",
+            "price_credits": 250,
+            "delivers": "One widget acceptance review.",
+            "for_whom": "Small software teams.",
+        },
+    ]
+    args = _start_arguments_with_brief(
+        constants, world, brief=brief, goal=goal, products=products
+    )
+
+    with TestClient(app) as client:
+        response = mcp_helpers.call(client, "start_session", args)
+        assert response.status_code == 200, response.text
+        assert mcp_helpers.payload(response)["accepted"] is True
+        service = app.state.service
+        forge = service.registry.product("forge")
+        assert forge.pricing.list_price_credits == 777
+        assert service.db.fetch_one(
+            "SELECT COUNT(*) AS c FROM policy_decisions WHERE action_type IN ('quote','pilot_order')"
+        )["c"] == 0
+        widget = service.registry.product("widget")
+        assert widget.pricing.list_price_credits == 250
+        assert widget.name == "Widget review"
+        owner = service.registry.owner()
+        assert owner.rule_by_id("R90") is not None
+        assert "stated need" in owner.rule_by_id("R90").text
+        assert owner.rule_by_id("R01") is not None
+        assert any(goal_item.target == 9 for goal_item in owner.goals)
+        goal_row = service.db.fetch_one("SELECT * FROM goals WHERE active=1")
+        assert goal_row["metric"] == "qualified_calls_booked"
+        assert float(goal_row["target"]) == 9.0
+        with service.db.read() as conn:
+            business = service._business_context(conn)
+        by_id = {item["product_id"]: item for item in business["products"]}
+        assert by_id["forge"]["list_price_credits"] == 777
+        assert by_id["widget"]["list_price_credits"] == 250
+        assert any(rule["rule_id"] == "R90" for rule in business["owner"]["rules"])
+        assert float(business["goal"]["target"]) == 9.0
+        brief_traces = [
+            json.loads(row["data"])
+            for row in app.state.db.fetch_all("SELECT data FROM traces")
+        ]
+        assert not [item for item in brief_traces if item.get("event") == "session_brief_unloadable"]
+
+        seed_prospect(service, enqueue=False)
+        quote = _deliver(
+            client,
+            mcp_helpers,
+            "evt-quote-brief-price",
+            "mail.received",
+            constants.start,
+            _mail_payload(constants, text="How much does the pilot cost?"),
+        )
+        assert quote["status"] == "handled"
+        approval = app.state.db.fetch_one("SELECT * FROM approvals WHERE status='pending'")
+        assert approval is not None
+        assert approval["price_credits"] == 777
+        quote_action = app.state.db.fetch_one(
+            "SELECT * FROM outbox_actions WHERE action_id=?", (approval["action_id"],)
+        )
+        assert quote_action["price_credits"] == 777
+        assert quote_action["registry_version"] == forge.pricing.price_revision_id
+
+        changed = _deliver(
+            client,
+            mcp_helpers,
+            "evt-widget-price",
+            "owner.changed",
+            constants.start,
+            {
+                "changes": [
+                    {
+                        "type": "price",
+                        "product_id": "widget",
+                        "price_credits": 800,
+                        "reason": "owner raised the widget price",
+                    }
+                ]
+            },
+        )
+        assert changed["status"] == "handled"
+        assert "price:widget" in changed["summary"]
+        updated_widget = service.registry.product("widget")
+        assert updated_widget.pricing.list_price_credits == 800
+
+
+def test_unloadable_brief_input_is_surfaced_and_does_not_loosen_rules_or_raise_limits(
+    tmp_path, constants, fake_world, seed_prospect, mcp_helpers
+):
+    world = fake_world(prospects=[])
+    clock = DeterministicClock(constants.start)
+    app, _services = _world_app(_settings(tmp_path, constants), clock, world)
+    brief = json.dumps(
+        {
+            "rules": [
+                {"rule_id": "R01", "text": ""},
+                "Never promise a delivery guarantee.",
+            ],
+            "spend_limits": {
+                "total_usd": 9999,
+                "daily_usd": 500,
+                "per_agent_daily_usd": 100,
+            },
+        }
+    )
+    products = [
+        {
+            "product_id": "widget",
+            "name": "Widget review",
+            "price_credits": 250,
+            "delivers": "One widget acceptance review.",
+            "for_whom": "Small software teams.",
+        },
+        {"product_id": "broken", "name": "Broken", "price_credits": -5},
+    ]
+    args = _start_arguments_with_brief(
+        constants, world, brief=brief, products=products
+    )
+
+    with TestClient(app) as client:
+        response = mcp_helpers.call(client, "start_session", args)
+        assert response.status_code == 200, response.text
+        assert mcp_helpers.payload(response)["accepted"] is True
+        service = app.state.service
+        owner = service.registry.owner()
+        assert owner.rule_by_id("R01").text.startswith("Contact a person only through an approved template")
+        assert owner.rule_by_id("brief-rule-02") is not None
+        assert all(rule.rule_id != "broken-rule" for rule in owner.rules)
+        assert owner.spend_limits.total_usd == 5.0
+        assert owner.spend_limits.daily_usd == 0.5
+        assert owner.spend_limits.per_agent_daily_usd == 0.25
+        assert service.registry.get_optional("product", "widget") is not None
+        assert service.registry.get_optional("product", "broken") is None
+
+        traces = [
+            json.loads(row["data"])
+            for row in app.state.db.fetch_all("SELECT data FROM traces")
+        ]
+        unloadable = [item for item in traces if item.get("event") == "session_brief_unloadable"]
+        assert unloadable
+        reasons = {entry["reason"] for entry in unloadable[0]["issues"]}
+        assert "invalid_price" in reasons
+        assert "invalid_rule" in reasons
+        assert "spend_limit_increase_not_allowed" in reasons
+        notice = app.state.db.fetch_one(
+            "SELECT * FROM outbox_actions WHERE action_type='owner_notice'"
+        )
+        assert notice is not None
+        notice_payload = json.loads(notice["payload"])
+        assert notice_payload["metadata"]["run_id"] == "run-1"
+        assert notice_payload["metadata"]["issues"]
+        seed_prospect(service, enqueue=False)
+        tick = _deliver(
+            client,
+            mcp_helpers,
+            "evt-brief-notice-tick",
+            "tick",
+            constants.start,
+            {},
+        )
+        assert tick["status"] == "handled"
+        notices = [
+            call
+            for call in world.state.calls_for("notify_owner")
+            if "Session brief" in str(call["arguments"].get("title") or "")
+        ]
+        assert len(notices) == 1
+
+
+def test_prose_brief_is_surfaced_to_the_owner_not_ignored(tmp_path, constants, fake_world):
+    world = fake_world(prospects=[])
+    clock = DeterministicClock(constants.start)
+    app, _services = _world_app(_settings(tmp_path, constants), clock, world)
+    with TestClient(app):
+        result = app.state.service.apply_session_brief(
+            "run-prose", "Sell the harness at 800 credits. Never email on weekends."
+        )
+        assert [i["reason"] for i in result["issues"]] == [
+            "prose_not_loaded_review_prices_rules_and_goal"
+        ]
+        notices = app.state.db.fetch_all(
+            "SELECT * FROM outbox_actions WHERE action_type='owner_notice'"
+        )
+        assert len(notices) == 1

@@ -203,6 +203,7 @@ class DispatchMixin:
         report["reconciliation_indeterminate"] = rec["indeterminate"]
         report["confirmed_absent"] = rec["confirmed_absent"]
         self.expire_approvals()
+        self._dispatch_approval_requests()
         now = self._now()
         now_iso = iso(now)
         rows = self.db.fetch_all(
@@ -218,6 +219,119 @@ class DispatchMixin:
             if outcome in report:
                 report[outcome] += 1
         return report
+
+    def _dispatch_approval_requests(self) -> int:
+        """Send queued owner approval requests once, keyed by approval id."""
+        sent = 0
+        now_iso = self._now_iso()
+        rows = self.db.fetch_all(
+            "SELECT ar.*, ap.status AS approval_status FROM approval_requests ar "
+            "LEFT JOIN approvals ap ON ap.approval_id = ar.approval_id "
+            "WHERE ar.status IN ('eligible','attempted') ORDER BY ar.created_at, ar.rowid"
+        )
+        for row in rows:
+            if self.is_stopped():
+                break
+            row = dict(row)
+            if row["status"] == "attempted" and row["attempts"] >= 3:
+                with self._write_tx() as conn:
+                    conn.execute(
+                        "UPDATE approval_requests SET status='held', last_error=?, updated_at=? "
+                        "WHERE approval_id=? AND status='attempted'",
+                        ("max_attempts_exceeded", now_iso, row["approval_id"]),
+                    )
+                continue
+            if row.get("approval_status") not in (None, "pending"):
+                with self._write_tx() as conn:
+                    conn.execute(
+                        "UPDATE approval_requests SET status='cancelled', updated_at=? "
+                        "WHERE approval_id=? AND status IN ('eligible','attempted')",
+                        (now_iso, row["approval_id"]),
+                    )
+                continue
+            try:
+                payload = json.loads(row["payload"] or "{}")
+            except Exception:  # noqa: BLE001
+                with self._write_tx() as conn:
+                    conn.execute(
+                        "UPDATE approval_requests SET status='held', last_error=?, updated_at=? "
+                        "WHERE approval_id=?",
+                        ("invalid_payload", now_iso, row["approval_id"]),
+                    )
+                continue
+            if payload_hash(payload) != row["payload_hash"]:
+                with self._write_tx() as conn:
+                    conn.execute(
+                        "UPDATE approval_requests SET status='held', last_error=?, updated_at=? "
+                        "WHERE approval_id=?",
+                        ("payload_hash_mismatch", now_iso, row["approval_id"]),
+                    )
+                continue
+            notification = OwnerNotification(
+                idempotency_key=str(payload.get("idempotency_key") or row["request_key"]),
+                kind="approval_request",
+                title=str(payload.get("title") or "Approval needed"),
+                body=str(payload.get("body") or ""),
+                action_id=str(payload.get("action_id") or row["action_id"]),
+                metadata=dict(payload.get("metadata") or {}),
+            )
+            try:
+                with self._write_tx() as conn:
+                    conn.execute(
+                        "UPDATE approval_requests SET status='attempted', attempts=attempts+1, "
+                        "updated_at=? WHERE approval_id=?",
+                        (now_iso, row["approval_id"]),
+                    )
+                result = self.services.approvals.notify(notification)
+                provider_ref = (result or {}).get("provider_ref")
+                with self._write_tx() as conn:
+                    conn.execute(
+                        "UPDATE approval_requests SET status='sent', provider_ref=?, last_error=NULL, "
+                        "sent_at=?, updated_at=? WHERE approval_id=? AND status IN ('attempted','eligible')",
+                        (
+                            str(provider_ref) if provider_ref is not None else None,
+                            now_iso,
+                            now_iso,
+                            row["approval_id"],
+                        ),
+                    )
+                    self._trace(
+                        conn,
+                        TraceKind.DISPATCH,
+                        action_id=row["action_id"],
+                        prospect_id=payload.get("prospect_id"),
+                        data={
+                            "event": "approval_request_sent",
+                            "approval_id": row["approval_id"],
+                            "request_key": row["request_key"],
+                            "provider_ref": provider_ref,
+                            "idempotency_key": notification.idempotency_key,
+                            "external_call": True,
+                        },
+                    )
+                sent += 1
+            except AmbiguousEffectError as exc:
+                with self._write_tx() as conn:
+                    conn.execute(
+                        "UPDATE approval_requests SET status='attempted', last_error=?, updated_at=? "
+                        "WHERE approval_id=?",
+                        (str(exc)[:200], now_iso, row["approval_id"]),
+                    )
+            except (AdapterUnavailable, AdapterRejected) as exc:
+                with self._write_tx() as conn:
+                    conn.execute(
+                        "UPDATE approval_requests SET status='eligible', last_error=?, updated_at=? "
+                        "WHERE approval_id=?",
+                        (f"{type(exc).__name__}: {str(exc)[:160]}", now_iso, row["approval_id"]),
+                    )
+            except Exception as exc:  # noqa: BLE001
+                with self._write_tx() as conn:
+                    conn.execute(
+                        "UPDATE approval_requests SET status='held', last_error=?, updated_at=? "
+                        "WHERE approval_id=?",
+                        (f"{type(exc).__name__}: {str(exc)[:160]}", now_iso, row["approval_id"]),
+                    )
+        return sent
 
     def _dispatch_action(self, action_id: str) -> str:
         now = self._now()

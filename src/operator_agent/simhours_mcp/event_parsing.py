@@ -244,6 +244,10 @@ def extract_approval_fields(payload: dict[str, Any]) -> dict[str, Any]:
     revision = pick(("revision", "action_revision"))
     action_id = pick(("action_id", "actionId"))
     reason = pick(("reason", "note", "comment"))
+    notification_id = pick(
+        ("notification_id", "notificationId", "request_id", "requestId", "queue_id", "queueId")
+    )
+    idempotency_key = pick(("idempotency_key", "idempotencyKey", "request_key", "requestKey"))
     return {
         "approval_id": str(approval_id).strip() if approval_id is not None and str(approval_id).strip() else None,
         "decision": str(decision).strip().lower() if isinstance(decision, str) else None,
@@ -252,6 +256,12 @@ def extract_approval_fields(payload: dict[str, Any]) -> dict[str, Any]:
         "registry_version": str(registry_version) if registry_version is not None else None,
         "revision": revision,
         "action_id": str(action_id) if action_id is not None else None,
+        "notification_id": str(notification_id).strip()
+        if notification_id is not None and str(notification_id).strip()
+        else None,
+        "idempotency_key": str(idempotency_key).strip()
+        if idempotency_key is not None and str(idempotency_key).strip()
+        else None,
         "reason": str(reason) if reason is not None else "",
     }
 

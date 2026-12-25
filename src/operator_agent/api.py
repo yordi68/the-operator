@@ -160,6 +160,10 @@ def create_app(
     async def lifespan(app: FastAPI):
         settings.ensure_dirs()
         await asyncio.to_thread(db.migrate)
+        try:
+            await asyncio.to_thread(frontdoor.reconnect_persisted_session)
+        except Exception:
+            pass
         mcp_lifespan = mcp_starlette.router.lifespan_context(mcp_starlette)
         await mcp_lifespan.__aenter__()
         try:
