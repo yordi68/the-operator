@@ -39,7 +39,7 @@ from .persistence.db import Database, iso, parse_iso
 from .registries.defaults import AGENTS_DEFAULT
 from .registries.store import next_version
 from .runtime.deep_agents_runtime import RuntimeResult
-from .worker.service import BUILTIN_PROPOSAL_KINDS, CommandRejected, OperatorService
+from .worker.service import CommandRejected, OperatorService
 from . import eval_submitted as _eval_submitted
 
 _submitted_case_runners = _eval_submitted.SUBMITTED_CASE_RUNNERS
@@ -503,8 +503,8 @@ class _SingleAgentOperatorService(OperatorService):
     def _allowed_proposal_kinds(self, agent) -> set[str]:
         if agent.agent_id == "single_agent":
             allowed: set[str] = set()
-            for kinds in BUILTIN_PROPOSAL_KINDS.values():
-                allowed |= set(kinds)
+            for entry in AGENTS_DEFAULT:
+                allowed |= set(entry.get("proposal_kinds") or [])
             return allowed
         return super()._allowed_proposal_kinds(agent)
 
