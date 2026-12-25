@@ -154,3 +154,12 @@ def test_a_crm_outage_does_not_forget_who_the_contacts_are(market):
     agent._people.clear()  # as after a restart
     agent._load_world()
     assert agent._people["p1_cto"]["lead_id"] == "p1"
+
+
+def test_a_crm_outage_is_noticed_so_the_work_can_be_retried(market):
+    agent, transport = market[0], market[1]
+    transport.call_tool = lambda name, args, *, mode: {
+        "structuredContent": {"ok": True, "data": {"status": "unavailable", "response": {"status": 503}}}
+    }
+    assert agent._dispatch("delivery", "crm_get_lead", {"lead_id": "p1"}, "e1")["error"] == "unavailable"
+    assert agent._outage
