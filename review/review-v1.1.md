@@ -52,7 +52,7 @@ Old prices stay allowed after a change (`:364-383`, `:882`). A decrease keeps th
 "2,500 USD", "2500 dollars", "30% off", "half price" and "free" pass when the model reviewer says ok (`:56`, `:489`). A product-b order at product-a's price was accepted.
 **Done when:** code checks currency and discount language against the price of the right product, without relying on the model reviewer.
 - Status: DONE
-- Notes: Currency words and codes, non-dollar amounts, discount wording and per-product prices are checked in `market_rules.py`. It is a text pattern and can miss wording it does not know. Commit `5e49325`. Tests `tests/phase11/test_market_review.py` `test_m05_*` (reviewer step replaced by approve): failed on `c60444d`, pass now.
+- Notes: Currency words and codes, non-dollar amounts, discount wording and per-product prices are checked in `market_rules.py`. It is a text pattern and can miss wording it does not know. Commit `5e49325`. Tests `tests/phase11/test_market_review.py` `test_m05_*` (reviewer step replaced by approve): failed on `c60444d`, pass now. The ordinary-wording control test passed before as well.
 - Review:
 
 ### - [x] M-06 Allow only known fields in outgoing messages (R)
@@ -68,7 +68,7 @@ Only subject and body are reviewed (`:483-495`). `payload.text` with a false cer
 Missed: "don’t email me" (curly apostrophe), "No further contact", "Take Owen off your list", "opt-out", "Cease all communication", "do not reach out". Wrongly opted out: "Can your tool stop sending alerts", "We don't email customers from CI".
 **Done when:** text is normalised, all those examples behave correctly, and unclear cases hold the contact.
 - Status: DONE
-- Notes: Text is normalised in `worker/common.py`; the listed examples behave and unclear messages hold the contact. v1.2 R-06 lists further cases, not done. Commit `5e49325`. Tests `tests/phase11/test_market_review.py` `test_m07_*`: failed on `c60444d`, pass now.
+- Notes: Text is normalised in `worker/common.py`; the listed examples behave and unclear messages hold the contact. v1.2 R-06 lists further cases, not done. Commit `5e49325`. Tests `tests/phase11/test_market_review.py` `test_m07_*`: failed on `c60444d`, pass now. The curly-apostrophe case already passed before.
 - Review:
 
 ### - [x] M-08 Apply company-wide opt-outs to colleagues (R; `:473-478`)
@@ -151,5 +151,5 @@ _Add new problems here._
 ### - [x] F-02 A second run on the same database ignored its events
 Sim Hours numbers events from the start in every run, so `MW-01` returned the earlier run's stored answer.
 - Status: DONE
-- Notes: a new run sets earlier events aside. Commit `5e49325`. Test `tests/phase11/test_market_review.py::test_a_new_run_on_the_same_database_handles_repeated_event_ids`: failed on `c60444d`, passes now.
+- Notes: a new run sets earlier events aside. Commit `5e49325`. Test `tests/phase11/test_market_review.py::test_a_new_run_on_the_same_database_handles_repeated_event_ids`: failed on `c60444d`, passes now (test rewritten in `38c2f39` to go through `start_session`).
 - Review:
