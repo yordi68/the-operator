@@ -59,6 +59,10 @@ def _is_tool_call_payload(output: Any) -> list[dict[str, Any]] | None:
     return calls or None
 
 
+# Provider-reported prompt tokens allowed for Claude, as a multiple of the role budget.
+CLAUDE_PROVIDER_ALLOWANCE = 3
+
+
 class PromptBudgetExceeded(RuntimeError):
     """Raised when the actual rendered model prompt exceeds the role budget."""
 
@@ -266,7 +270,12 @@ class ScriptedChatModel(BaseChatModel):
             first_turn_tokens = (
                 response.usage.input_tokens if self.call_count == 1 else 0
             )
-            if max(scoped_tokens, first_turn_tokens) > self.budget_tokens:
+            # Claude's reported count includes tool-use scaffolding and counts
+            # the same text higher than our estimate, so it only guards against
+            # runaway prompts. The role budget itself still applies above.
+            claude = str(response.model).lower().startswith("claude")
+            provider_limit = self.budget_tokens * (CLAUDE_PROVIDER_ALLOWANCE if claude else 1)
+            if scoped_tokens > self.budget_tokens or first_turn_tokens > provider_limit:
                 exc = PromptBudgetExceeded(
                     f"prompt tokens {max(scoped_tokens, first_turn_tokens)} exceed role budget "
                     f"{self.budget_tokens} for {base_task.agent_id}/{base_task.kind}"

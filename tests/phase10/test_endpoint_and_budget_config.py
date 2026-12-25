@@ -13,10 +13,11 @@ import pytest
 from operator_agent.adapters.fakes import FakeServices
 from operator_agent.api import create_app
 from operator_agent.config import ConfigError, Settings
-from operator_agent.contracts.model import ModelTask
+from operator_agent.contracts.model import ModelResponse, ModelTask, ModelUsage
 from operator_agent.core.clock import DeterministicClock
 from operator_agent.model.approved import ApprovedChatModel, FallbackChatModel
 from operator_agent.model.scripted import INPUT_USD_PER_1K, OUTPUT_USD_PER_1K
+from operator_agent.runtime.scripted_chat import PromptBudgetExceeded, ScriptedChatModel
 
 BASE_ENV = {
     "SIMHOURS_BASE_URL": "https://simhours.invalid",
@@ -365,3 +366,34 @@ def test_three_turn_engagement_reserves_with_configured_prices_and_limits_withou
         assert harness.db.fetch_one("SELECT COUNT(*) AS c FROM proposals")["c"] == 1
     finally:
         model.close()
+
+
+@pytest.mark.parametrize(
+    "model,reported,allowed",
+    [
+        ("claude-sonnet-5-6", 2500, True),
+        ("claude-sonnet-5-6", 3500, False),
+        ("other-model", 1500, False),
+    ],
+)
+def test_provider_reported_prompt_allowance(model, reported, allowed):
+    class Fake:
+        def invoke(self, task):
+            return ModelResponse(
+                output={"kind": "x"},
+                model=model,
+                usage=ModelUsage(input_tokens=reported, output_tokens=1, cost_usd=0.0, latency_ms=1),
+                text="{}",
+                finish_reason="stop",
+            )
+
+    chat = ScriptedChatModel(
+        scripted_model=Fake(),
+        base_task=ModelTask(kind="lead.plan", agent_id="lead", model=model, instructions="short", max_output_tokens=100),
+        budget_tokens=1000,
+    )
+    if allowed:
+        chat.invoke("hello")
+    else:
+        with pytest.raises(PromptBudgetExceeded):
+            chat.invoke("hello")
