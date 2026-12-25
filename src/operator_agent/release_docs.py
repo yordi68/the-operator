@@ -693,7 +693,7 @@ def render_results(ev: ReleaseEvidence) -> str:
         "The model was scripted (the deterministic `ScriptedModel`, not a real model provider) "
         "and the market is synthetic: all teams, people, orders and prices are fixtures. "
         "A separate small real-model smoke test (Claude Sonnet 5.6 on fake services at commit "
-        "`af0552d`, 5/5 scenarios) predates these review fixes and is disclosed in `CLAIMS.md`; "
+        "`5a70df4`, 5/5 scenarios) ran after the review fixes and is disclosed in `CLAIMS.md`; "
         "no real-model sales week was run. "
         "External credentialed sandbox verification remains disclosed in `FAILURES.md`.",
         "",
@@ -901,8 +901,7 @@ def render_failures(ev: ReleaseEvidence) -> str:
         "- Local simulation and repeated evals use the deterministic `ScriptedModel`; a real-model "
         "sales run was not done, and approved-model latency, quality and token/cost comparisons "
         "require credentialed provider execution and are not claimed here. Real Claude Sonnet 5.6 "
-        "was smoke-tested only on fake services at commit `af0552d` (5/5 scenarios), before these "
-        "review fixes; that is not a sales week.",
+        "was smoke-tested only on fake services at commit `5a70df4` (5/5 scenarios), after the review fixes; that is not a sales week.",
         "- `operator-agent contract-smoke` and HTTP adapters are verified against sanitized local "
         "contract fixtures only in this environment. No live Sim Hours or Forge sandbox was "
         "contacted during this run.",
@@ -1523,8 +1522,8 @@ def render_autonomy(ev: ReleaseEvidence) -> str:
         "",
         f"- Local execution uses the scripted deterministic model; no real-model sales run was done "
         f"and approved-provider behavior is wired but not credentialed in this environment. Real "
-        f"Claude Sonnet 5.6 was only smoke-tested on fake services at commit `af0552d` (5/5 "
-        f"scenarios), before these review fixes (trace: {model_call_ref}).",
+        f"Claude Sonnet 5.6 was only smoke-tested on fake services at commit `5a70df4` (5/5 "
+        f"scenarios), after the review fixes (trace: {model_call_ref}).",
         f"- Live Sim Hours/Forge sandbox contract semantics, guessed market tool names, the heuristic "
         f"injection detector and self-hosted Langfuse collection remain to be verified with credentials "
         f"or practice runs; no live sandbox trace exists (local model call trace: {model_call_ref}); "
@@ -1569,7 +1568,7 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "",
             "- Real-model sales run not done: the four-week results and evals use the deterministic "
             "scripted model, not a real provider. Real Claude Sonnet 5.6 was only smoke-tested on "
-            "fake services at commit `af0552d` (5/5 scenarios), before these review fixes; see "
+            "fake services at commit `5a70df4` (5/5 scenarios), after the review fixes; see "
             "Honest limits of this evidence below.",
             "- Sim Hours untested against the real service: no live endpoint, assignment connection "
             "or webhook registration was exercised.",
@@ -1605,8 +1604,8 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "notes do not record files changed or checks run; release commit SHAs were not verified "
             "against remote repositories by the exporter.",
             "- No measured live-model cost or quality is claimed for the sales week or evals. "
-            "Real Claude Sonnet 5.6 was smoke-tested only on fake services at commit `af0552d` "
-            "(5/5 scenarios), before these review fixes; no real-model sales week was run. Forge "
+            "Real Claude Sonnet 5.6 was smoke-tested only on fake services at commit `5a70df4` "
+            "(5/5 scenarios), after the review fixes; no real-model sales week was run. Forge "
             "product claim evidence is "
             "pinned to harness commit `ce587deb24794380ece0c5af12597490be9d3b13`; recorded Run 2 "
             "artifacts cover the archived workspace only and do not include an unseen client run.",
@@ -1627,7 +1626,7 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "",
             "- No claim that a live Sim Hours/Forge sandbox or real customer data was contacted.",
             "- No claim that a real model performed a sales run; real Claude Sonnet 5.6 was only "
-            "smoke-tested on fake services at commit `af0552d` (5/5 scenarios), before these fixes.",
+            "smoke-tested on fake services at commit `5a70df4` (5/5 scenarios), after the review fixes.",
             "- No claim that a single historical pre-fix release was evaluated; two submitted scenarios run against recorded earlier commits where available and the rest of the before baseline is an explicit injected fixture labelled as injected.",
             "- No claim of production model quality/cost outside the scripted deterministic model.",
             "",
@@ -1664,7 +1663,7 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "and flagged raw text is replaced by the marker "
             "`[untrusted_instruction_text_withheld]` in trace content.",
             "- **Real-model smoke test only:** real Claude Sonnet 5.6 was only smoke-tested on "
-            "fake services at commit `af0552d` (5/5 scenarios), before these fixes, and no "
+            "fake services at commit `5a70df4` (5/5 scenarios), after the review fixes, and no "
             "real-model sales week was run.",
             "",
             "## Evidence index",

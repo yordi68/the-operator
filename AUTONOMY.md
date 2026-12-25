@@ -37,7 +37,7 @@ One page summary of what the agent may do without the owner, when it must wait, 
 
 ## Residual limits
 
-- Local execution uses the scripted deterministic model; no real-model sales run was done and approved-provider behavior is wired but not credentialed in this environment. Real Claude Sonnet 5.6 was only smoke-tested on fake services at commit `af0552d` (5/5 scenarios), before these review fixes (trace: `tr-5aea30e55ea9`).
+- Local execution uses the scripted deterministic model; no real-model sales run was done and approved-provider behavior is wired but not credentialed in this environment. Real Claude Sonnet 5.6 was only smoke-tested on fake services at commit `5a70df4` (5/5 scenarios), after the review fixes (trace: `tr-5aea30e55ea9`).
 - Live Sim Hours/Forge sandbox contract semantics, guessed market tool names, the heuristic injection detector and self-hosted Langfuse collection remain to be verified with credentials or practice runs; no live sandbox trace exists (local model call trace: `tr-5aea30e55ea9`); see `FAILURES.md` and `CLAIMS.md`.
 
 ## Evidence

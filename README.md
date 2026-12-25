@@ -207,7 +207,7 @@ Generated evidence paths:
 - `OFFER.md`, `RULES.md` — active registry projections (Forge V2 at 700 credits and owner rule updates after the mid-run change).
 - `ARCHITECTURE.md`, `CONTEXT.md`, `FAILURES.md`, `RESULTS.md`, `AUTONOMY.md`, `CLAIMS.md` — final release documents generated from the raw records above.
 
-`verify-evidence` reconciles goal counts and model spend to SQLite, checks all outbound capability messages cite claims and are receipt-backed, checks four memory snapshots and forecast/plan/report presence, and verifies eval pass^3 evidence. The four-week results and evals use the deterministic scripted model and a synthetic market; no real-model sales run was done. Real Claude Sonnet 5.6 was only smoke-tested on fake services at commit `af0552d` (5/5 scenarios), before these review fixes, and is disclosed in `CLAIMS.md`. External credentialed Sim Hours/Forge/model verification and self-hosted Langfuse collection remain disclosed gaps in `FAILURES.md` and `CLAIMS.md`.
+`verify-evidence` reconciles goal counts and model spend to SQLite, checks all outbound capability messages cite claims and are receipt-backed, checks four memory snapshots and forecast/plan/report presence, and verifies eval pass^3 evidence. The four-week results and evals use the deterministic scripted model and a synthetic market; no real-model sales run was done. Real Claude Sonnet 5.6 was only smoke-tested on fake services at commit `5a70df4` (5/5 scenarios), after the review fixes, and is disclosed in `CLAIMS.md`. External credentialed Sim Hours/Forge/model verification and self-hosted Langfuse collection remain disclosed gaps in `FAILURES.md` and `CLAIMS.md`.
 
 ## Smoke check
 

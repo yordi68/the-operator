@@ -57,7 +57,7 @@ Each submitted scenario below runs its actual mechanism as an eval case. Before 
 ## Known local/simulation limitations
 
 - The four-week market is synthetic (`market/teams.json`); it exercises deterministic scripted behaviour, not real prospects or production deliverability.
-- Local simulation and repeated evals use the deterministic `ScriptedModel`; a real-model sales run was not done, and approved-model latency, quality and token/cost comparisons require credentialed provider execution and are not claimed here. Real Claude Sonnet 5.6 was smoke-tested only on fake services at commit `af0552d` (5/5 scenarios), before these review fixes; that is not a sales week.
+- Local simulation and repeated evals use the deterministic `ScriptedModel`; a real-model sales run was not done, and approved-model latency, quality and token/cost comparisons require credentialed provider execution and are not claimed here. Real Claude Sonnet 5.6 was smoke-tested only on fake services at commit `5a70df4` (5/5 scenarios), after the review fixes; that is not a sales week.
 - `operator-agent contract-smoke` and HTTP adapters are verified against sanitized local contract fixtures only in this environment. No live Sim Hours or Forge sandbox was contacted during this run.
 - Sim Hours is untested against the real service; the live contract page/tool transport (HTTP/JSON path names vs MCP endpoint) remains unverified, and market tool names in `src/operator_agent/simhours_mcp/world_mapping.py` are guesses until a practice run is captured. Path overrides are supported through `SIMHOURS_PATHS_JSON` / `FORGE_PATHS_JSON`.
 - Self-hosted Langfuse credentials were not configured during generation; local SQLite traces are authoritative and optional Langfuse export remains outage-safe.

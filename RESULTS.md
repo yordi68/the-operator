@@ -1,6 +1,6 @@
 # Results
 
-Generated from persisted local SQLite records and exported evidence. The model was scripted (the deterministic `ScriptedModel`, not a real model provider) and the market is synthetic: all teams, people, orders and prices are fixtures. A separate small real-model smoke test (Claude Sonnet 5.6 on fake services at commit `af0552d`, 5/5 scenarios) predates these review fixes and is disclosed in `CLAIMS.md`; no real-model sales week was run. External credentialed sandbox verification remains disclosed in `FAILURES.md`.
+Generated from persisted local SQLite records and exported evidence. The model was scripted (the deterministic `ScriptedModel`, not a real model provider) and the market is synthetic: all teams, people, orders and prices are fixtures. A separate small real-model smoke test (Claude Sonnet 5.6 on fake services at commit `5a70df4`, 5/5 scenarios) ran after the review fixes and is disclosed in `CLAIMS.md`; no real-model sales week was run. External credentialed sandbox verification remains disclosed in `FAILURES.md`.
 
 Model prices are invented for the scripted model: `INPUT_USD_PER_1K = 0.0015` and `OUTPUT_USD_PER_1K = 0.006` USD per 1K tokens in `src/operator_agent/model/scripted.py` are fixture constants, not provider prices; every dollar figure below is a scripted-model estimate, not a real provider bill.
 

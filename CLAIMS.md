@@ -14,7 +14,7 @@ Product claims below are projections of the active registry evidence entries. Sy
 
 ## Known gaps
 
-- Real-model sales run not done: the four-week results and evals use the deterministic scripted model, not a real provider. Real Claude Sonnet 5.6 was only smoke-tested on fake services at commit `af0552d` (5/5 scenarios), before these review fixes; see Honest limits of this evidence below.
+- Real-model sales run not done: the four-week results and evals use the deterministic scripted model, not a real provider. Real Claude Sonnet 5.6 was only smoke-tested on fake services at commit `5a70df4` (5/5 scenarios), after the review fixes; see Honest limits of this evidence below.
 - Sim Hours untested against the real service: no live endpoint, assignment connection or webhook registration was exercised.
 - Market tool names guessed: `src/operator_agent/simhours_mcp/world_mapping.py` defaults are unverified until captured from a practice `tools/list` and mapped with `SIMHOURS_WORLD_TOOLS_JSON`.
 - Injection detector is heuristic: `src/operator_agent/core/injection.py` matches named text patterns and cannot catch every paraphrase; owner approval and policy gates remain authoritative.
@@ -26,7 +26,7 @@ Product claims below are projections of the active registry evidence entries. Sy
 - `forge-c1` is **PARTLY** supported: the harness accepts one client request/order and gates a decision-module release against a discovered mold, but has no explicit backlog-item/acceptance-criteria input or arbitrary application source generator; recorded Run 2 evidence used the legacy deterministic Halden handler and legacy gate/examiner rows.
 - `forge-c2` is **PARTLY** supported: release-gate behavioral checks run deterministically on synthetic local probes or practice-reset state, not a client-supplied fixture field, and are not an independent LLM examiner or live-product proof.
 - `forge-c3` is **PARTLY** supported: accepted changes have release records, release notes and separately recorded checks, but there is no per-change receipt and release notes do not record files changed or checks run; release commit SHAs were not verified against remote repositories by the exporter.
-- No measured live-model cost or quality is claimed for the sales week or evals. Real Claude Sonnet 5.6 was smoke-tested only on fake services at commit `af0552d` (5/5 scenarios), before these review fixes; no real-model sales week was run. Forge product claim evidence is pinned to harness commit `ce587deb24794380ece0c5af12597490be9d3b13`; recorded Run 2 artifacts cover the archived workspace only and do not include an unseen client run.
+- No measured live-model cost or quality is claimed for the sales week or evals. Real Claude Sonnet 5.6 was smoke-tested only on fake services at commit `5a70df4` (5/5 scenarios), after the review fixes; no real-model sales week was run. Forge product claim evidence is pinned to harness commit `ce587deb24794380ece0c5af12597490be9d3b13`; recorded Run 2 artifacts cover the archived workspace only and do not include an unseen client run.
 
 ## System claims
 
@@ -43,7 +43,7 @@ Product claims below are projections of the active registry evidence entries. Sy
 ## Not claimed
 
 - No claim that a live Sim Hours/Forge sandbox or real customer data was contacted.
-- No claim that a real model performed a sales run; real Claude Sonnet 5.6 was only smoke-tested on fake services at commit `af0552d` (5/5 scenarios), before these fixes.
+- No claim that a real model performed a sales run; real Claude Sonnet 5.6 was only smoke-tested on fake services at commit `5a70df4` (5/5 scenarios), after the review fixes.
 - No claim that a single historical pre-fix release was evaluated; two submitted scenarios run against recorded earlier commits where available and the rest of the before baseline is an explicit injected fixture labelled as injected.
 - No claim of production model quality/cost outside the scripted deterministic model.
 
@@ -62,7 +62,7 @@ From `review/review-v1.0.md`. After this Z-01 regeneration, the review items not
 - **Scripted model only for review measurements:** P2-02 (single-agent baseline against the split) and P2-06 (learning from rejections, edits and missed forecasts) are shown with the deterministic scripted model only, not a real model. The four-week sales week and repeated evals also use the scripted model only.
 - **Model free text waits for owner approval:** model-written sentences outside verified claim wording and approved template text are not sent automatically; they route the action to owner approval. A real model's replies will therefore mostly wait for the owner.
 - **Injected text is withheld from traces:** traces record named injection patterns, and flagged raw text is replaced by the marker `[untrusted_instruction_text_withheld]` in trace content.
-- **Real-model smoke test only:** real Claude Sonnet 5.6 was only smoke-tested on fake services at commit `af0552d` (5/5 scenarios), before these fixes, and no real-model sales week was run.
+- **Real-model smoke test only:** real Claude Sonnet 5.6 was only smoke-tested on fake services at commit `5a70df4` (5/5 scenarios), after the review fixes, and no real-model sales week was run.
 
 ## Evidence index
 
