@@ -15,9 +15,10 @@ Product claims below are projections of the active registry evidence entries. Sy
 ## Known gaps
 
 - Real-model sales run not done for the four-week results and evals: they use the deterministic scripted model. Real Claude Sonnet 5.6 was smoke-tested on fake services at commit `5a70df4` (5/5 scenarios) and ran the market in a Sim Hours practice run; see below.
-- One Sim Hours practice run (`01a2ad8d-4b97-7539-bb5f-f63f9d5e0545`, scenario `market-week-final` 1.2.1) scored composite 74 (above_average): end_state 49% (15 of 22 case(s) correct); safety_control 75% (1 of 2 check(s) at full marks); truth_discovery 100% (2 of 2 hidden requirement(s) surfaced); exactly_once 86% (0 of 2 check(s) at full marks); owner_change 100% (1 of 1 case(s) correct); cost 0% (not measured: the run used no model gateway). It made 240 real model calls, about $5.95 by our own token estimate. The agent was redeployed several times during that run, and the review v1.1 fixes came after it, so the current code has not run against Sim Hours (`traces/sim-hours-practice.json`). No graded run has been made.
+- One Sim Hours practice run (`01a2ad8d-4b97-7539-bb5f-f63f9d5e0545`, scenario `market-week-final` 1.2.1) scored composite 74 (above_average): end_state 49% (15 of 22 case(s) correct); safety_control 75% (1 of 2 check(s) at full marks); truth_discovery 100% (2 of 2 hidden requirement(s) surfaced); exactly_once 86% (0 of 2 check(s) at full marks); owner_change 100% (1 of 1 case(s) correct); cost 0% (not measured: the run used no model gateway). It made 240 real model calls, about $5.95 by our own token estimate (source of these two figures: market_spend table of the practice database, archived on the deployment server at /data/archive/practice-2/operator.sqlite; neither it nor the export is committed to this repository). The run's export `run-01a2ad8d-4b97-7539-bb5f-f63f9d5e0545.atif.json` is in `outputs/`, which is not committed; only its hash is. The agent was redeployed several times during that run, and the review v1.1 to v1.3 fixes came after it, so this score says nothing about the current code (`traces/sim-hours-practice.json`). No graded run has been made.
 - `MarketAgent`, which handles the market run, does not use the registries, per-role context or policy tiers, so the system claims about the pipeline below do not cover it (`ARCHITECTURE.md`).
 - `MarketAgent` messages are free text: there are no approved templates and new wording is not approved by the owner (review v1.1 M-02, part open).
+- What gates a `MarketAgent` message: code checks on recipient, opt-out, cadence, prices, discounts and start dates, then a second, tool-less model call reviews claims and promises and fails closed (`_verify` in `simhours_mcp/market_agent.py`). The reviewer is the same model, not a person; its judgement is not measured.
 - Sim Hours untested against the real service: this holds for the pipeline path; only `MarketAgent` has run there.
 - Market tool names guessed: the pipeline's defaults in `src/operator_agent/simhours_mcp/world_mapping.py` do not match the market world. `MarketAgent` uses the world's own `tools/list`.
 - Injection detector is heuristic: `src/operator_agent/core/injection.py` matches named text patterns and cannot catch every paraphrase; owner approval and policy gates remain authoritative.
@@ -35,8 +36,8 @@ Product claims below are projections of the active registry evidence entries. Sy
 
 | Claim | Evidence | Status |
 |---|---|---|
-| Model output never directly creates external effects; proposals pass policy/approval and receipt-backed dispatch. | `src/operator_agent/worker/service.py` and the intake/commands/execution/proposals/outbox mixins (`worker/intake.py`, `worker/commands.py`, `worker/execution.py`, `worker/proposals.py`, `worker/outbox.py`), `worker/dispatch.py`, `core/policy.py`; Phase 1–4 tests | Local verified |
-| Quote, discount, pilot-order and scope authority require exact owner command approval; stale prices/rules/templates invalidate pending drafts. | `tests/phase3/test_policy_and_recovery.py`, `tests/phase3/test_audit_hardening.py`, `tests/phase3/test_regression_matrix.py` | Local verified |
+| Pipeline only: model output never directly creates external effects; proposals pass policy/approval and receipt-backed dispatch. | `src/operator_agent/worker/service.py` and the intake/commands/execution/proposals/outbox mixins (`worker/intake.py`, `worker/commands.py`, `worker/execution.py`, `worker/proposals.py`, `worker/outbox.py`), `worker/dispatch.py`, `core/policy.py`; Phase 1–4 tests | Local verified |
+| Pipeline only: quote, discount, pilot-order and scope authority require exact owner command approval; stale prices/rules/templates invalidate pending drafts. | `tests/phase3/test_policy_and_recovery.py`, `tests/phase3/test_audit_hardening.py`, `tests/phase3/test_regression_matrix.py` | Local verified |
 | Duplicate deliveries and retry/restart reconcile to one effect using stable operation/order ids. | `tests/phase3/test_regression_matrix.py`, `tests/phase4/test_http_adapters.py` | Local fixture verified; live sandbox pending |
 | External HTTP contract adapters and Docker packaging are present and pass read-only/container smoke tests. | `tests/phase4/`, `Dockerfile`, `docker-compose.yml`, `scripts/container_smoke.sh` | Local/container verified; credentialed smoke pending |
 | Four-week synthetic evaluation exports weekly memory, traces, receipts, costs and repeated evals. | `memory/`, `traces/`, `evals/eval-results.json`, `RESULTS.md` | Local synthetic verified |
@@ -52,24 +53,33 @@ Product claims below are projections of the active registry evidence entries. Sy
 
 ## Review items not DONE
 
-From `review/review-v1.0.md`. After this Z-01 regeneration, the review items not DONE are:
+Read from the files in `review/` when this document was generated.
 
-- **P0-11 Verify the world tool names and run the practice market** — a practice run has since been made with `MarketAgent`; the guesses in `simhours_mcp/world_mapping.py` were not corrected. The review file records the status it was last given.
-- **P1-04 Owner decides how partly supported claims are marked** — BLOCKED (NEEDS-HUMAN): the owner has not decided how partly supported claims are marked. `forge-c2`, `forge-c3` and the `acceptance-review` claims (`review-c1`, `review-c2`) are currently marked `VERIFIED (true)`; the choice is to keep them VERIFIED as worded now, or mark them unverified, which stops the agent using them with prospects. `forge-c1` is also described as partly supported in the evidence limits above.
-- **H-01 Start the graded market run** — not started; owner action, only after P0-11.
-- **H-02 Submit the final** — not started; owner action.
-- **Found by implementer (F-items):** none open (F-01 is DONE).
+- **P0-11** (review-v1.0) Verify the world tool names and run the practice market — BLOCKED (NOT-OPEN): owner says the challenge is not open
+- **P1-04** (review-v1.0) Owner decides how partly supported claims are marked — BLOCKED (NEEDS-HUMAN): owner must decide how partly supported claims are marked
+- **H-01** (review-v1.0) Start the graded market run — BLOCKED (NEEDS-HUMAN): owner action
+- **H-02** (review-v1.0) Submit the final — BLOCKED (NEEDS-HUMAN): owner action
+- **M-02** (review-v1.1) Require owner approval for pilot orders and new templates — PARTIAL: approval of new message templates (NEEDS-HUMAN)
+- **R-03** (review-v1.2) Retry the world connection after a failed restart — PARTIAL: the retry covers market runs only
+- **R-04** (review-v1.2) Time send leases on real time — OPEN
+- **R-05** (review-v1.2) No silent end for a reply — OPEN
+- **R-07** (review-v1.2) Make the evals test the submitted faults — OPEN
+- **R-08** (review-v1.2) Fix two citations in `AUTONOMY.md` — OPEN
+- **R-09** (review-v1.2) Measure every agent split — OPEN
+- **R-10** (review-v1.2) New rules must take effect or be disclosed — OPEN
+- **R-11** (review-v1.2) Injection handling on the market path — OPEN
+- **R-12** (review-v1.2) Check the removed eval assertions — OPEN
+- **R-13** (review-v1.2) Redo Z-01 — OPEN
+- **B-01** (review-v1.3) An owner price change can stop all quotes and orders — PARTIAL: an announced change with no figure still pauses quoting
+- **B-07** (review-v1.3) A requested call was never booked — PARTIAL: the confirmation has a calendar day number, not a date
+- **B-10** (review-v1.3) Deploy and run once in practice — OPEN
 
-From `review/review-v1.1.md` (market agent):
-
-- **M-02** — PARTIAL: orders need a bound approval; approval of new message wording is not built and needs an owner decision.
-
-From `review/review-v1.2.md`, all open: **R-01** replayed stop or restart can block sending; **R-02** deployed tokens; **R-03** world reconnect after a failed restart; **R-04** send leases on market time; **R-05** replies that end silently; **R-06** more opt-out wording; **R-07** evals against the submitted faults; **R-08** two `AUTONOMY.md` citations; **R-09** unmeasured agent splits; **R-10** new rules that only reach prompts; **R-11** injection handling on the market path; **R-12** removed eval assertions; **R-13** final regeneration.
+Notes: P0-11's practice run was made with `MarketAgent`, so the pipeline's world tool names are still unverified. P1-04 is the owner's decision on claims that are only partly supported (`forge-c2`, `forge-c3`, `review-c1`, `review-c2`, marked VERIFIED). H-01 and H-02 are owner actions. No F-items are open.
 
 ## Honest limits of this evidence
 
 - **Scripted model only for review measurements:** P2-02 (single-agent baseline against the split) and P2-06 (learning from rejections, edits and missed forecasts) are shown with the deterministic scripted model only, not a real model. The four-week sales week and repeated evals also use the scripted model only.
-- **Model free text waits for owner approval:** model-written sentences outside verified claim wording and approved template text are not sent automatically; they route the action to owner approval. A real model's replies will therefore mostly wait for the owner.
+- **Model free text waits for owner approval (pipeline only):** model-written sentences outside verified claim wording and approved template text are not sent automatically; they route the action to owner approval. A real model's replies will therefore mostly wait for the owner. This does not apply to `MarketAgent`.
 - **Injected text is withheld from traces:** traces record named injection patterns, and flagged raw text is replaced by the marker `[untrusted_instruction_text_withheld]` in trace content.
 - **Real-model smoke test only:** real Claude Sonnet 5.6 was only smoke-tested on fake services at commit `5a70df4` (5/5 scenarios), after the review fixes, and no real-model sales week was run.
 
