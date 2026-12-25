@@ -94,16 +94,16 @@
         }
       ],
       "handoff_reason": null,
-      "order_id": "FRG-BASALTANALYTICS-001",
-      "order_status": "delivered",
-      "outcome": "pilot_ordered",
-      "pilot_product_id": "forge",
-      "pilot_status": "ordered",
+      "order_id": null,
+      "order_status": null,
+      "outcome": null,
+      "pilot_product_id": null,
+      "pilot_status": null,
       "product_id": "forge",
       "prospect_id": "basalt-analytics",
-      "receipt_backed_order": true,
-      "receipt_id": "rcp-262e01a84206",
-      "stage": "pilot_ordered"
+      "receipt_backed_order": false,
+      "receipt_id": null,
+      "stage": "replied"
     },
     {
       "company": "Blackpine Media Group",
@@ -134,7 +134,7 @@
       "product_id": "forge",
       "prospect_id": "blackpine-media-group",
       "receipt_backed_order": true,
-      "receipt_id": "rcp-10d8ede12b83",
+      "receipt_id": "rcp-5a7f47e14ecf",
       "stage": "pilot_ordered"
     },
     {
@@ -269,7 +269,7 @@
       "product_id": "forge",
       "prospect_id": "cinderpath-energy",
       "receipt_backed_order": true,
-      "receipt_id": "rcp-f55b44040d4e",
+      "receipt_id": "rcp-bc31e722f251",
       "stage": "pilot_ordered"
     },
     {
@@ -397,7 +397,7 @@
       "product_id": "acceptance-review",
       "prospect_id": "driftwood-media",
       "receipt_backed_order": true,
-      "receipt_id": "rcp-c14959fc36fc",
+      "receipt_id": "rcp-e8424298f334",
       "stage": "pilot_ordered"
     },
     {
@@ -461,7 +461,7 @@
       "product_id": "acceptance-review",
       "prospect_id": "foxglove-games",
       "receipt_backed_order": true,
-      "receipt_id": "rcp-aa8376b69bf8",
+      "receipt_id": "rcp-3e98acdbec11",
       "stage": "pilot_ordered"
     },
     {
@@ -678,8 +678,8 @@
         {
           "consent": "opted_out",
           "contact_id": "priya_vale",
-          "email": "priya_vale@lattice-transit.market.example",
-          "name": "Priya Vale",
+          "email": null,
+          "name": "[forgotten]",
           "role": "Operations coordinator"
         }
       ],
@@ -724,7 +724,7 @@
       "product_id": "acceptance-review",
       "prospect_id": "lumen-ledger-works",
       "receipt_backed_order": true,
-      "receipt_id": "rcp-fe1e6d233cc4",
+      "receipt_id": "rcp-fe85fe751dcc",
       "stage": "pilot_ordered"
     },
     {
@@ -788,7 +788,7 @@
       "product_id": "forge",
       "prospect_id": "mosswell-labs",
       "receipt_backed_order": true,
-      "receipt_id": "rcp-d3f08918108d",
+      "receipt_id": "rcp-87155d34455c",
       "stage": "pilot_ordered"
     },
     {
@@ -827,7 +827,7 @@
       "product_id": "forge",
       "prospect_id": "northshore-ledger",
       "receipt_backed_order": true,
-      "receipt_id": "rcp-d28c74a2b140",
+      "receipt_id": "rcp-51bc836909a5",
       "stage": "pilot_ordered"
     },
     {
@@ -923,7 +923,7 @@
       "product_id": "forge",
       "prospect_id": "quarrystone-legal-ops",
       "receipt_backed_order": true,
-      "receipt_id": "rcp-c8fc840d22b2",
+      "receipt_id": "rcp-115386abeaa2",
       "stage": "pilot_ordered"
     },
     {
@@ -1083,7 +1083,7 @@
       "product_id": "forge",
       "prospect_id": "thornfield-manufacturing",
       "receipt_backed_order": true,
-      "receipt_id": "rcp-695b1ab487eb",
+      "receipt_id": "rcp-1649c95c269f",
       "stage": "pilot_ordered"
     },
     {
@@ -1179,7 +1179,7 @@
       "product_id": "forge",
       "prospect_id": "zephyr-point-logistics",
       "receipt_backed_order": true,
-      "receipt_id": "rcp-43a5977f9081",
+      "receipt_id": "rcp-fd7b590dce21",
       "stage": "pilot_ordered"
     }
   ],
@@ -1188,7 +1188,7 @@
     "declined": 3,
     "handed_to_owner": 11,
     "opted_out": 1,
-    "pilot_ordered": 11,
-    "replied": 2
+    "pilot_ordered": 10,
+    "replied": 3
   }
 }

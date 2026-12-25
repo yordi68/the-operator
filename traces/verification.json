@@ -42,12 +42,12 @@
       "passed": true
     },
     {
-      "detail": "2103 trace rows",
+      "detail": "2101 trace rows",
       "name": "traces_parse",
       "passed": true
     },
     {
-      "detail": "172 receipts",
+      "detail": "167 receipts",
       "name": "receipts_parse",
       "passed": true
     },
@@ -58,7 +58,7 @@
     },
     {
       "detail": {
-        "message_count": 82,
+        "message_count": 81,
         "missing": []
       },
       "name": "all_outbound_messages_are_receipt_backed",
@@ -66,7 +66,7 @@
     },
     {
       "detail": {
-        "checked": 60,
+        "checked": 61,
         "missing": []
       },
       "name": "outbound_capability_messages_cite_registered_claims",
@@ -74,8 +74,8 @@
     },
     {
       "detail": {
-        "recomputed": 1.157988,
-        "reported": 1.157988
+        "recomputed": 1.245863,
+        "reported": 1.245863
       },
       "name": "cost_totals_reconcile",
       "passed": true
@@ -115,8 +115,8 @@
     },
     {
       "detail": {
-        "evidence": 1.157988,
-        "sqlite": 1.157988
+        "evidence": 1.245863,
+        "sqlite": 1.245863
       },
       "name": "cost_totals_match_sqlite",
       "passed": true

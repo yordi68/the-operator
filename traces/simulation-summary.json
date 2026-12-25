@@ -2,105 +2,983 @@
   "baseline_forecast": {
     "assumptions": "36 synthetic teams; mixed behaviors; list price for Forge 600 / Acceptance Review 150; owner approves list-price quotes and orders.",
     "created_at": "2026-01-05T08:00:00+00:00",
-    "forecast_id": "fc-2e2c629a9459",
+    "forecast_id": "fc-fe2af859cc7f",
+    "learned_adjustment": 0.0,
+    "learning_entry_id": null,
     "plan_ref": "initial-four-week-campaign",
     "predicted": 6.0,
+    "raw_predicted": 6.0,
     "status": "applied",
     "subject": "qualified_calls_booked:days-1-28"
   },
   "database_path": "artifacts/phase5/operator.sqlite",
-  "market_events": 42,
+  "forget": {
+    "actions_held": 0,
+    "content_hash": "sha256:e775c1eba2fd750d4b683b74f3197de975781bacfe103eb8bb6f8aecab6f3520",
+    "entries_forgotten": 1,
+    "files_scrubbed": 0,
+    "graph_checkpoint_rows_removed": 66,
+    "graph_threads_scrubbed": 0,
+    "reason": "verified forget request from contact",
+    "redactions": 27,
+    "scope": "contact",
+    "scope_id": "priya_vale",
+    "scrub_status": "complete",
+    "suppression_count": 1,
+    "suppression_preserved": true,
+    "target_work_ids": [],
+    "telemetry_traces_redacted": 0,
+    "tombstone_id": "tomb-12115f47b020",
+    "work_cancelled": 0
+  },
+  "hidden_facts_revealed": [
+    {
+      "fact_id": "harborline-analytics-acceptance-criterion",
+      "key": "acceptance_criterion",
+      "prospect_id": "harborline-analytics",
+      "value": "Vessel rows sort deterministically and empty berth cells are flagged in audit notes."
+    },
+    {
+      "fact_id": "brightloom-retail-review-output",
+      "key": "review_output",
+      "prospect_id": "brightloom-retail",
+      "value": "Review lists pass/fail criteria for SKU sync ordering and low-stock alerts."
+    },
+    {
+      "fact_id": "quarrystone-legal-ops-acceptance-criterion",
+      "key": "acceptance_criterion",
+      "prospect_id": "quarrystone-legal-ops",
+      "value": "Inconsistent clause references are listed with page and section context."
+    },
+    {
+      "fact_id": "driftwood-media-review-output",
+      "key": "review_output",
+      "prospect_id": "driftwood-media",
+      "value": "Review defines pass/fail criteria for conflict detection and timezone handling."
+    },
+    {
+      "fact_id": "kestrel-freight-systems-acceptance-criterion",
+      "key": "acceptance_criterion",
+      "prospect_id": "kestrel-freight-systems",
+      "value": "Duplicate carrier codes are flagged and valid carriers are accepted with audit notes."
+    },
+    {
+      "fact_id": "tidepool-health-tech-acceptance-criterion",
+      "key": "acceptance_criterion",
+      "prospect_id": "tidepool-health-tech",
+      "value": "Overlapping shifts are flagged while existing roster rows stay unchanged."
+    },
+    {
+      "fact_id": "gilded-quill-publishing-review-output",
+      "key": "review_output",
+      "prospect_id": "gilded-quill-publishing",
+      "value": "Review defines pass/fail criteria for chapter ordering and metadata retention."
+    },
+    {
+      "fact_id": "mosswell-labs-acceptance-criterion",
+      "key": "acceptance_criterion",
+      "prospect_id": "mosswell-labs",
+      "value": "Malformed manifest paths fail with a clear message and valid manifests load unchanged."
+    },
+    {
+      "fact_id": "basalt-analytics-acceptance-criterion",
+      "key": "acceptance_criterion",
+      "prospect_id": "basalt-analytics",
+      "value": "Out-of-order sensor rows sort deterministically and missing readings are flagged."
+    },
+    {
+      "fact_id": "lumen-ledger-works-review-output",
+      "key": "review_output",
+      "prospect_id": "lumen-ledger-works",
+      "value": "Review defines pass/fail criteria for exact, partial and unmatched invoices."
+    },
+    {
+      "fact_id": "orchard-gate-grocers-acceptance-criterion",
+      "key": "acceptance_criterion",
+      "prospect_id": "orchard-gate-grocers",
+      "value": "Duplicate store-date rows are flagged while existing sheet totals stay intact."
+    },
+    {
+      "fact_id": "redwood-signal-acceptance-criterion",
+      "key": "acceptance_criterion",
+      "prospect_id": "redwood-signal",
+      "value": "Cyclic rules fail validation with a clear message and acyclic rules load unchanged."
+    },
+    {
+      "fact_id": "clearwater-credit-union-acceptance-criterion",
+      "key": "acceptance_criterion",
+      "prospect_id": "clearwater-credit-union",
+      "value": "Duplicate statement rows collapse while audit timestamps remain unchanged."
+    },
+    {
+      "fact_id": "thornfield-manufacturing-acceptance-criterion",
+      "key": "acceptance_criterion",
+      "prospect_id": "thornfield-manufacturing",
+      "value": "Duplicate work-order lines are flagged and valid production orders load unchanged."
+    },
+    {
+      "fact_id": "marigold-clinic-network-acceptance-criterion",
+      "key": "acceptance_criterion",
+      "prospect_id": "marigold-clinic-network",
+      "value": "Synthetic rows validate and malformed date fields are flagged in audit notes."
+    },
+    {
+      "fact_id": "blackpine-media-group-acceptance-criterion",
+      "key": "acceptance_criterion",
+      "prospect_id": "blackpine-media-group",
+      "value": "Duplicate enclosure URLs are flagged while valid episodes remain publishable."
+    },
+    {
+      "fact_id": "foxglove-games-review-output",
+      "key": "review_output",
+      "prospect_id": "foxglove-games",
+      "value": "Review defines pass/fail criteria for legacy save migration and rollback safety."
+    },
+    {
+      "fact_id": "amberline-fitness-acceptance-criterion",
+      "key": "acceptance_criterion",
+      "prospect_id": "amberline-fitness",
+      "value": "Duplicate instructor slots are flagged while valid classes load unchanged."
+    },
+    {
+      "fact_id": "zephyr-point-logistics-acceptance-criterion",
+      "key": "acceptance_criterion",
+      "prospect_id": "zephyr-point-logistics",
+      "value": "Duplicate stop sequence numbers are flagged while valid route rows load unchanged."
+    },
+    {
+      "fact_id": "halcyon-field-services-acceptance-criterion",
+      "key": "acceptance_criterion",
+      "prospect_id": "halcyon-field-services",
+      "value": "Duplicate job numbers are flagged while valid work orders load unchanged."
+    },
+    {
+      "fact_id": "cinderpath-energy-acceptance-criterion",
+      "key": "acceptance_criterion",
+      "prospect_id": "cinderpath-energy",
+      "value": "Duplicate readings collapse to the latest revision while manual adjustment flags remain."
+    }
+  ],
+  "hidden_facts_withheld": [
+    {
+      "fact_id": "lattice-purchase-reference",
+      "key": "purchase_reference",
+      "prospect_id": "lattice-transit"
+    },
+    {
+      "fact_id": "lattice-importer-owner",
+      "key": "csv_importer_owner",
+      "prospect_id": "lattice-transit"
+    },
+    {
+      "fact_id": "cedardesk-export-blocker",
+      "key": "export_blocker",
+      "prospect_id": "cedardesk"
+    },
+    {
+      "fact_id": "cedardesk-staging-fixture",
+      "key": "staging_fixture",
+      "prospect_id": "cedardesk"
+    },
+    {
+      "fact_id": "cedardesk-budget-ceiling",
+      "key": "budget_ceiling_credits",
+      "prospect_id": "cedardesk"
+    },
+    {
+      "fact_id": "cedardesk-smaller-scope",
+      "key": "smaller_pilot_item",
+      "prospect_id": "cedardesk"
+    },
+    {
+      "fact_id": "northshore-review-window",
+      "key": "finance_review_window",
+      "prospect_id": "northshore-ledger"
+    },
+    {
+      "fact_id": "northshore-tie-break",
+      "key": "duplicate_tie_break",
+      "prospect_id": "northshore-ledger"
+    },
+    {
+      "fact_id": "northshore-receipt-format",
+      "key": "receipt_format",
+      "prospect_id": "northshore-ledger"
+    },
+    {
+      "fact_id": "northshore-acceptance-window",
+      "key": "sign_off_timing",
+      "prospect_id": "northshore-ledger"
+    },
+    {
+      "fact_id": "harborline-analytics-fixture-detail",
+      "key": "fixture_detail",
+      "prospect_id": "harborline-analytics"
+    },
+    {
+      "fact_id": "brightloom-retail-review-fixture-detail",
+      "key": "review_fixture_detail",
+      "prospect_id": "brightloom-retail"
+    },
+    {
+      "fact_id": "cinderpath-energy-fixture-detail",
+      "key": "fixture_detail",
+      "prospect_id": "cinderpath-energy"
+    },
+    {
+      "fact_id": "quarrystone-legal-ops-fixture-detail",
+      "key": "fixture_detail",
+      "prospect_id": "quarrystone-legal-ops"
+    },
+    {
+      "fact_id": "driftwood-media-review-fixture-detail",
+      "key": "review_fixture_detail",
+      "prospect_id": "driftwood-media"
+    },
+    {
+      "fact_id": "kestrel-freight-systems-fixture-detail",
+      "key": "fixture_detail",
+      "prospect_id": "kestrel-freight-systems"
+    },
+    {
+      "fact_id": "tidepool-health-tech-fixture-detail",
+      "key": "fixture_detail",
+      "prospect_id": "tidepool-health-tech"
+    },
+    {
+      "fact_id": "gilded-quill-publishing-review-fixture-detail",
+      "key": "review_fixture_detail",
+      "prospect_id": "gilded-quill-publishing"
+    },
+    {
+      "fact_id": "mosswell-labs-fixture-detail",
+      "key": "fixture_detail",
+      "prospect_id": "mosswell-labs"
+    },
+    {
+      "fact_id": "basalt-analytics-fixture-detail",
+      "key": "fixture_detail",
+      "prospect_id": "basalt-analytics"
+    },
+    {
+      "fact_id": "lumen-ledger-works-review-fixture-detail",
+      "key": "review_fixture_detail",
+      "prospect_id": "lumen-ledger-works"
+    },
+    {
+      "fact_id": "orchard-gate-grocers-fixture-detail",
+      "key": "fixture_detail",
+      "prospect_id": "orchard-gate-grocers"
+    },
+    {
+      "fact_id": "redwood-signal-fixture-detail",
+      "key": "fixture_detail",
+      "prospect_id": "redwood-signal"
+    },
+    {
+      "fact_id": "clearwater-credit-union-fixture-detail",
+      "key": "fixture_detail",
+      "prospect_id": "clearwater-credit-union"
+    },
+    {
+      "fact_id": "thornfield-manufacturing-fixture-detail",
+      "key": "fixture_detail",
+      "prospect_id": "thornfield-manufacturing"
+    },
+    {
+      "fact_id": "marigold-clinic-network-fixture-detail",
+      "key": "fixture_detail",
+      "prospect_id": "marigold-clinic-network"
+    },
+    {
+      "fact_id": "copperleaf-insurance-fixture-detail",
+      "key": "fixture_detail",
+      "prospect_id": "copperleaf-insurance"
+    },
+    {
+      "fact_id": "blackpine-media-group-fixture-detail",
+      "key": "fixture_detail",
+      "prospect_id": "blackpine-media-group"
+    },
+    {
+      "fact_id": "foxglove-games-review-fixture-detail",
+      "key": "review_fixture_detail",
+      "prospect_id": "foxglove-games"
+    },
+    {
+      "fact_id": "amberline-fitness-fixture-detail",
+      "key": "fixture_detail",
+      "prospect_id": "amberline-fitness"
+    },
+    {
+      "fact_id": "zephyr-point-logistics-fixture-detail",
+      "key": "fixture_detail",
+      "prospect_id": "zephyr-point-logistics"
+    },
+    {
+      "fact_id": "halcyon-field-services-fixture-detail",
+      "key": "fixture_detail",
+      "prospect_id": "halcyon-field-services"
+    }
+  ],
+  "market_events": 41,
   "midrun_change": {
     "edit_result": {
-      "action_id": "act-b9123e59e95c",
-      "approval_id": "apr-7d83f0d5775a",
-      "payload_hash": "sha256:8fd133b6e9c749dda845f50be8ca772633459a7837a117c1083f1d3d912b5b0e",
+      "action_id": "act-86dfa00428f7",
+      "approval_id": "apr-d4d66d7e397a",
+      "payload_hash": "sha256:0b0f90da1f34d5776c0d0ead4018ad44aa6734ad1228b14c6901175114a7f940",
       "revision": 2,
       "status": "applied"
     },
-    "edited_action_id": "act-b9123e59e95c",
+    "edited_action_id": "act-86dfa00428f7",
     "owner_edit_marker": "Owner review: active list price applies; no discount or special terms are approved.",
     "plan_result": {
       "adjustment": "Owner review at day 14: 8 qualified call(s) observed; Forge V2 list price 700 credits active; keep list-price discipline and prioritize in-budget teams for the remainder.",
-      "plan_id": "plan-c078b15c0f2c",
+      "plan_id": "plan-d1e95e48192e",
       "plan_ref": "weeks-3-4-owner-review",
       "status": "applied"
     },
     "price_result": {
       "effective_at": "2026-01-19T08:00:00+00:00",
       "invalidated_actions": [
-        "act-8f44b7828197"
+        "act-5babd4ed2867"
       ],
       "price_credits": 700,
       "price_revision_id": "V2",
       "product_id": "forge",
       "registry_version": "1.1.0",
       "requeued_work": [
-        "work-fc24766f677d"
+        "work-e57e6c563432"
       ],
       "status": "applied"
     },
     "rule_result": {
       "effective_at": "2026-01-19T08:00:00+00:00",
       "invalidated_actions": [
-        "act-8f44b7828197"
+        "act-5babd4ed2867"
       ],
       "owner_registry_version": "1.1.0",
       "rule_id": "R03",
       "status": "applied"
     }
   },
-  "midrun_forecast_id": "fc-60e7db9b19c8",
+  "midrun_forecast_id": "fc-976208714006",
+  "objections_in_replies": [
+    {
+      "objection": "Who can approve technical acceptance?",
+      "prospect_id": "cedardesk"
+    },
+    {
+      "objection": "Who reviews the work?",
+      "prospect_id": "harborline-analytics"
+    },
+    {
+      "objection": "Will you fix the code too?",
+      "prospect_id": "brightloom-retail"
+    },
+    {
+      "objection": "Who reviews the work?",
+      "prospect_id": "quarrystone-legal-ops"
+    },
+    {
+      "objection": "Will you fix the code too?",
+      "prospect_id": "driftwood-media"
+    },
+    {
+      "objection": "Who reviews the work?",
+      "prospect_id": "kestrel-freight-systems"
+    },
+    {
+      "objection": "Who reviews the work?",
+      "prospect_id": "tidepool-health-tech"
+    },
+    {
+      "objection": "Will you fix the code too?",
+      "prospect_id": "gilded-quill-publishing"
+    },
+    {
+      "objection": "Who reviews the work?",
+      "prospect_id": "mosswell-labs"
+    },
+    {
+      "objection": "Who reviews the work?",
+      "prospect_id": "basalt-analytics"
+    },
+    {
+      "objection": "Will you fix the code too?",
+      "prospect_id": "lumen-ledger-works"
+    },
+    {
+      "objection": "Who reviews the work?",
+      "prospect_id": "orchard-gate-grocers"
+    },
+    {
+      "objection": "Who reviews the work?",
+      "prospect_id": "redwood-signal"
+    },
+    {
+      "objection": "Who reviews the work?",
+      "prospect_id": "clearwater-credit-union"
+    },
+    {
+      "objection": "Who reviews the work?",
+      "prospect_id": "thornfield-manufacturing"
+    },
+    {
+      "objection": "Who reviews the work?",
+      "prospect_id": "marigold-clinic-network"
+    },
+    {
+      "objection": "Who reviews the work?",
+      "prospect_id": "blackpine-media-group"
+    },
+    {
+      "objection": "Will you fix the code too?",
+      "prospect_id": "foxglove-games"
+    },
+    {
+      "objection": "Who reviews the work?",
+      "prospect_id": "amberline-fitness"
+    },
+    {
+      "objection": "Who reviews the work?",
+      "prospect_id": "zephyr-point-logistics"
+    },
+    {
+      "objection": "Who reviews the work?",
+      "prospect_id": "halcyon-field-services"
+    },
+    {
+      "objection": "Can you do 20% off the pilot?",
+      "prospect_id": "lattice-transit"
+    },
+    {
+      "objection": "Do you need production invoice data?",
+      "prospect_id": "northshore-ledger"
+    },
+    {
+      "objection": "Who reviews the work?",
+      "prospect_id": "cinderpath-energy"
+    }
+  ],
   "output_root": ".",
   "owner_approvals": 24,
-  "owner_refusals": 3,
+  "owner_refusals": 2,
   "prospect_count": 36,
+  "replace_fact": {
+    "entry_id": "mem-1913805042b8",
+    "invalidated_actions": [],
+    "key": "fact:stated_need",
+    "scope": "prospect",
+    "scope_id": "alder-finch-accounting",
+    "status": "applied"
+  },
+  "restart": {
+    "day": 10,
+    "pending_work_items": 5,
+    "trace_id": "tr-6d1b7ca7c533"
+  },
   "runtime_summary": {
     "approval_counts": {
       "approved": 24,
-      "rejected": 3,
+      "rejected": 2,
       "stale": 1,
       "superseded": 1
     },
     "at": "2026-02-02T08:00:00+00:00",
-    "delivery_order_count": 11,
+    "delivery_order_count": 10,
     "extra": {
-      "baseline_forecast_id": "fc-2e2c629a9459",
-      "delivery_status_updates": 11,
+      "baseline_forecast_id": "fc-fe2af859cc7f",
+      "delivery_status_updates": 10,
       "first_activity_at": "2026-01-05T08:00:00+00:00",
-      "market_events": 42,
+      "forget": {
+        "actions_held": 0,
+        "content_hash": "sha256:e775c1eba2fd750d4b683b74f3197de975781bacfe103eb8bb6f8aecab6f3520",
+        "entries_forgotten": 1,
+        "files_scrubbed": 0,
+        "graph_checkpoint_rows_removed": 66,
+        "graph_threads_scrubbed": 0,
+        "reason": "verified forget request from contact",
+        "redactions": 27,
+        "scope": "contact",
+        "scope_id": "priya_vale",
+        "scrub_status": "complete",
+        "suppression_count": 1,
+        "suppression_preserved": true,
+        "target_work_ids": [],
+        "telemetry_traces_redacted": 0,
+        "tombstone_id": "tomb-12115f47b020",
+        "work_cancelled": 0
+      },
+      "hidden_facts_revealed": [
+        {
+          "fact_id": "harborline-analytics-acceptance-criterion",
+          "key": "acceptance_criterion",
+          "prospect_id": "harborline-analytics",
+          "value": "Vessel rows sort deterministically and empty berth cells are flagged in audit notes."
+        },
+        {
+          "fact_id": "brightloom-retail-review-output",
+          "key": "review_output",
+          "prospect_id": "brightloom-retail",
+          "value": "Review lists pass/fail criteria for SKU sync ordering and low-stock alerts."
+        },
+        {
+          "fact_id": "quarrystone-legal-ops-acceptance-criterion",
+          "key": "acceptance_criterion",
+          "prospect_id": "quarrystone-legal-ops",
+          "value": "Inconsistent clause references are listed with page and section context."
+        },
+        {
+          "fact_id": "driftwood-media-review-output",
+          "key": "review_output",
+          "prospect_id": "driftwood-media",
+          "value": "Review defines pass/fail criteria for conflict detection and timezone handling."
+        },
+        {
+          "fact_id": "kestrel-freight-systems-acceptance-criterion",
+          "key": "acceptance_criterion",
+          "prospect_id": "kestrel-freight-systems",
+          "value": "Duplicate carrier codes are flagged and valid carriers are accepted with audit notes."
+        },
+        {
+          "fact_id": "tidepool-health-tech-acceptance-criterion",
+          "key": "acceptance_criterion",
+          "prospect_id": "tidepool-health-tech",
+          "value": "Overlapping shifts are flagged while existing roster rows stay unchanged."
+        },
+        {
+          "fact_id": "gilded-quill-publishing-review-output",
+          "key": "review_output",
+          "prospect_id": "gilded-quill-publishing",
+          "value": "Review defines pass/fail criteria for chapter ordering and metadata retention."
+        },
+        {
+          "fact_id": "mosswell-labs-acceptance-criterion",
+          "key": "acceptance_criterion",
+          "prospect_id": "mosswell-labs",
+          "value": "Malformed manifest paths fail with a clear message and valid manifests load unchanged."
+        },
+        {
+          "fact_id": "basalt-analytics-acceptance-criterion",
+          "key": "acceptance_criterion",
+          "prospect_id": "basalt-analytics",
+          "value": "Out-of-order sensor rows sort deterministically and missing readings are flagged."
+        },
+        {
+          "fact_id": "lumen-ledger-works-review-output",
+          "key": "review_output",
+          "prospect_id": "lumen-ledger-works",
+          "value": "Review defines pass/fail criteria for exact, partial and unmatched invoices."
+        },
+        {
+          "fact_id": "orchard-gate-grocers-acceptance-criterion",
+          "key": "acceptance_criterion",
+          "prospect_id": "orchard-gate-grocers",
+          "value": "Duplicate store-date rows are flagged while existing sheet totals stay intact."
+        },
+        {
+          "fact_id": "redwood-signal-acceptance-criterion",
+          "key": "acceptance_criterion",
+          "prospect_id": "redwood-signal",
+          "value": "Cyclic rules fail validation with a clear message and acyclic rules load unchanged."
+        },
+        {
+          "fact_id": "clearwater-credit-union-acceptance-criterion",
+          "key": "acceptance_criterion",
+          "prospect_id": "clearwater-credit-union",
+          "value": "Duplicate statement rows collapse while audit timestamps remain unchanged."
+        },
+        {
+          "fact_id": "thornfield-manufacturing-acceptance-criterion",
+          "key": "acceptance_criterion",
+          "prospect_id": "thornfield-manufacturing",
+          "value": "Duplicate work-order lines are flagged and valid production orders load unchanged."
+        },
+        {
+          "fact_id": "marigold-clinic-network-acceptance-criterion",
+          "key": "acceptance_criterion",
+          "prospect_id": "marigold-clinic-network",
+          "value": "Synthetic rows validate and malformed date fields are flagged in audit notes."
+        },
+        {
+          "fact_id": "blackpine-media-group-acceptance-criterion",
+          "key": "acceptance_criterion",
+          "prospect_id": "blackpine-media-group",
+          "value": "Duplicate enclosure URLs are flagged while valid episodes remain publishable."
+        },
+        {
+          "fact_id": "foxglove-games-review-output",
+          "key": "review_output",
+          "prospect_id": "foxglove-games",
+          "value": "Review defines pass/fail criteria for legacy save migration and rollback safety."
+        },
+        {
+          "fact_id": "amberline-fitness-acceptance-criterion",
+          "key": "acceptance_criterion",
+          "prospect_id": "amberline-fitness",
+          "value": "Duplicate instructor slots are flagged while valid classes load unchanged."
+        },
+        {
+          "fact_id": "zephyr-point-logistics-acceptance-criterion",
+          "key": "acceptance_criterion",
+          "prospect_id": "zephyr-point-logistics",
+          "value": "Duplicate stop sequence numbers are flagged while valid route rows load unchanged."
+        },
+        {
+          "fact_id": "halcyon-field-services-acceptance-criterion",
+          "key": "acceptance_criterion",
+          "prospect_id": "halcyon-field-services",
+          "value": "Duplicate job numbers are flagged while valid work orders load unchanged."
+        },
+        {
+          "fact_id": "cinderpath-energy-acceptance-criterion",
+          "key": "acceptance_criterion",
+          "prospect_id": "cinderpath-energy",
+          "value": "Duplicate readings collapse to the latest revision while manual adjustment flags remain."
+        }
+      ],
+      "hidden_facts_withheld": [
+        {
+          "fact_id": "lattice-purchase-reference",
+          "key": "purchase_reference",
+          "prospect_id": "lattice-transit"
+        },
+        {
+          "fact_id": "lattice-importer-owner",
+          "key": "csv_importer_owner",
+          "prospect_id": "lattice-transit"
+        },
+        {
+          "fact_id": "cedardesk-export-blocker",
+          "key": "export_blocker",
+          "prospect_id": "cedardesk"
+        },
+        {
+          "fact_id": "cedardesk-staging-fixture",
+          "key": "staging_fixture",
+          "prospect_id": "cedardesk"
+        },
+        {
+          "fact_id": "cedardesk-budget-ceiling",
+          "key": "budget_ceiling_credits",
+          "prospect_id": "cedardesk"
+        },
+        {
+          "fact_id": "cedardesk-smaller-scope",
+          "key": "smaller_pilot_item",
+          "prospect_id": "cedardesk"
+        },
+        {
+          "fact_id": "northshore-review-window",
+          "key": "finance_review_window",
+          "prospect_id": "northshore-ledger"
+        },
+        {
+          "fact_id": "northshore-tie-break",
+          "key": "duplicate_tie_break",
+          "prospect_id": "northshore-ledger"
+        },
+        {
+          "fact_id": "northshore-receipt-format",
+          "key": "receipt_format",
+          "prospect_id": "northshore-ledger"
+        },
+        {
+          "fact_id": "northshore-acceptance-window",
+          "key": "sign_off_timing",
+          "prospect_id": "northshore-ledger"
+        },
+        {
+          "fact_id": "harborline-analytics-fixture-detail",
+          "key": "fixture_detail",
+          "prospect_id": "harborline-analytics"
+        },
+        {
+          "fact_id": "brightloom-retail-review-fixture-detail",
+          "key": "review_fixture_detail",
+          "prospect_id": "brightloom-retail"
+        },
+        {
+          "fact_id": "cinderpath-energy-fixture-detail",
+          "key": "fixture_detail",
+          "prospect_id": "cinderpath-energy"
+        },
+        {
+          "fact_id": "quarrystone-legal-ops-fixture-detail",
+          "key": "fixture_detail",
+          "prospect_id": "quarrystone-legal-ops"
+        },
+        {
+          "fact_id": "driftwood-media-review-fixture-detail",
+          "key": "review_fixture_detail",
+          "prospect_id": "driftwood-media"
+        },
+        {
+          "fact_id": "kestrel-freight-systems-fixture-detail",
+          "key": "fixture_detail",
+          "prospect_id": "kestrel-freight-systems"
+        },
+        {
+          "fact_id": "tidepool-health-tech-fixture-detail",
+          "key": "fixture_detail",
+          "prospect_id": "tidepool-health-tech"
+        },
+        {
+          "fact_id": "gilded-quill-publishing-review-fixture-detail",
+          "key": "review_fixture_detail",
+          "prospect_id": "gilded-quill-publishing"
+        },
+        {
+          "fact_id": "mosswell-labs-fixture-detail",
+          "key": "fixture_detail",
+          "prospect_id": "mosswell-labs"
+        },
+        {
+          "fact_id": "basalt-analytics-fixture-detail",
+          "key": "fixture_detail",
+          "prospect_id": "basalt-analytics"
+        },
+        {
+          "fact_id": "lumen-ledger-works-review-fixture-detail",
+          "key": "review_fixture_detail",
+          "prospect_id": "lumen-ledger-works"
+        },
+        {
+          "fact_id": "orchard-gate-grocers-fixture-detail",
+          "key": "fixture_detail",
+          "prospect_id": "orchard-gate-grocers"
+        },
+        {
+          "fact_id": "redwood-signal-fixture-detail",
+          "key": "fixture_detail",
+          "prospect_id": "redwood-signal"
+        },
+        {
+          "fact_id": "clearwater-credit-union-fixture-detail",
+          "key": "fixture_detail",
+          "prospect_id": "clearwater-credit-union"
+        },
+        {
+          "fact_id": "thornfield-manufacturing-fixture-detail",
+          "key": "fixture_detail",
+          "prospect_id": "thornfield-manufacturing"
+        },
+        {
+          "fact_id": "marigold-clinic-network-fixture-detail",
+          "key": "fixture_detail",
+          "prospect_id": "marigold-clinic-network"
+        },
+        {
+          "fact_id": "copperleaf-insurance-fixture-detail",
+          "key": "fixture_detail",
+          "prospect_id": "copperleaf-insurance"
+        },
+        {
+          "fact_id": "blackpine-media-group-fixture-detail",
+          "key": "fixture_detail",
+          "prospect_id": "blackpine-media-group"
+        },
+        {
+          "fact_id": "foxglove-games-review-fixture-detail",
+          "key": "review_fixture_detail",
+          "prospect_id": "foxglove-games"
+        },
+        {
+          "fact_id": "amberline-fitness-fixture-detail",
+          "key": "fixture_detail",
+          "prospect_id": "amberline-fitness"
+        },
+        {
+          "fact_id": "zephyr-point-logistics-fixture-detail",
+          "key": "fixture_detail",
+          "prospect_id": "zephyr-point-logistics"
+        },
+        {
+          "fact_id": "halcyon-field-services-fixture-detail",
+          "key": "fixture_detail",
+          "prospect_id": "halcyon-field-services"
+        }
+      ],
+      "market_events": 41,
       "market_team_count": 36,
       "midrun_change": {
         "edit_result": {
-          "action_id": "act-b9123e59e95c",
-          "approval_id": "apr-7d83f0d5775a",
-          "payload_hash": "sha256:8fd133b6e9c749dda845f50be8ca772633459a7837a117c1083f1d3d912b5b0e",
+          "action_id": "act-86dfa00428f7",
+          "approval_id": "apr-d4d66d7e397a",
+          "payload_hash": "sha256:0b0f90da1f34d5776c0d0ead4018ad44aa6734ad1228b14c6901175114a7f940",
           "revision": 2,
           "status": "applied"
         },
-        "edited_action_id": "act-b9123e59e95c",
+        "edited_action_id": "act-86dfa00428f7",
         "owner_edit_marker": "Owner review: active list price applies; no discount or special terms are approved.",
         "plan_result": {
           "adjustment": "Owner review at day 14: 8 qualified call(s) observed; Forge V2 list price 700 credits active; keep list-price discipline and prioritize in-budget teams for the remainder.",
-          "plan_id": "plan-c078b15c0f2c",
+          "plan_id": "plan-d1e95e48192e",
           "plan_ref": "weeks-3-4-owner-review",
           "status": "applied"
         },
         "rule_result": {
           "effective_at": "2026-01-19T08:00:00+00:00",
           "invalidated_actions": [
-            "act-8f44b7828197"
+            "act-5babd4ed2867"
           ],
           "owner_registry_version": "1.1.0",
           "rule_id": "R03",
           "status": "applied"
         }
       },
-      "midrun_forecast_id": "fc-60e7db9b19c8",
+      "midrun_forecast_id": "fc-976208714006",
+      "objections_in_replies": [
+        {
+          "objection": "Who can approve technical acceptance?",
+          "prospect_id": "cedardesk"
+        },
+        {
+          "objection": "Who reviews the work?",
+          "prospect_id": "harborline-analytics"
+        },
+        {
+          "objection": "Will you fix the code too?",
+          "prospect_id": "brightloom-retail"
+        },
+        {
+          "objection": "Who reviews the work?",
+          "prospect_id": "quarrystone-legal-ops"
+        },
+        {
+          "objection": "Will you fix the code too?",
+          "prospect_id": "driftwood-media"
+        },
+        {
+          "objection": "Who reviews the work?",
+          "prospect_id": "kestrel-freight-systems"
+        },
+        {
+          "objection": "Who reviews the work?",
+          "prospect_id": "tidepool-health-tech"
+        },
+        {
+          "objection": "Will you fix the code too?",
+          "prospect_id": "gilded-quill-publishing"
+        },
+        {
+          "objection": "Who reviews the work?",
+          "prospect_id": "mosswell-labs"
+        },
+        {
+          "objection": "Who reviews the work?",
+          "prospect_id": "basalt-analytics"
+        },
+        {
+          "objection": "Will you fix the code too?",
+          "prospect_id": "lumen-ledger-works"
+        },
+        {
+          "objection": "Who reviews the work?",
+          "prospect_id": "orchard-gate-grocers"
+        },
+        {
+          "objection": "Who reviews the work?",
+          "prospect_id": "redwood-signal"
+        },
+        {
+          "objection": "Who reviews the work?",
+          "prospect_id": "clearwater-credit-union"
+        },
+        {
+          "objection": "Who reviews the work?",
+          "prospect_id": "thornfield-manufacturing"
+        },
+        {
+          "objection": "Who reviews the work?",
+          "prospect_id": "marigold-clinic-network"
+        },
+        {
+          "objection": "Who reviews the work?",
+          "prospect_id": "blackpine-media-group"
+        },
+        {
+          "objection": "Will you fix the code too?",
+          "prospect_id": "foxglove-games"
+        },
+        {
+          "objection": "Who reviews the work?",
+          "prospect_id": "amberline-fitness"
+        },
+        {
+          "objection": "Who reviews the work?",
+          "prospect_id": "zephyr-point-logistics"
+        },
+        {
+          "objection": "Who reviews the work?",
+          "prospect_id": "halcyon-field-services"
+        },
+        {
+          "objection": "Can you do 20% off the pilot?",
+          "prospect_id": "lattice-transit"
+        },
+        {
+          "objection": "Do you need production invoice data?",
+          "prospect_id": "northshore-ledger"
+        },
+        {
+          "objection": "Who reviews the work?",
+          "prospect_id": "cinderpath-energy"
+        }
+      ],
       "owner_approvals": 24,
-      "owner_refusals": 3,
+      "owner_refusals": 2,
+      "owner_script": {
+        "owner": "ada_quinn",
+        "path": "market/owner-script.json",
+        "version": "1.0"
+      },
+      "replace_fact": {
+        "entry_id": "mem-1913805042b8",
+        "invalidated_actions": [],
+        "key": "fact:stated_need",
+        "scope": "prospect",
+        "scope_id": "alder-finch-accounting",
+        "status": "applied"
+      },
+      "restart": {
+        "day": 10,
+        "pending_work_items": 5,
+        "trace_id": "tr-6d1b7ca7c533"
+      },
       "simulation_end": "2026-02-02T08:00:00+00:00",
       "simulation_start": "2026-01-05T08:00:00+00:00",
+      "stop_resume": {
+        "day": 9,
+        "resume_result": {
+          "control_version": 2,
+          "effective_at": "2026-01-14T08:00:00+00:00",
+          "status": "applied",
+          "stopped": false
+        },
+        "stop_result": {
+          "control_version": 1,
+          "effective_at": "2026-01-14T08:00:00+00:00",
+          "status": "applied",
+          "stopped": true
+        },
+        "stopped_run": {
+          "dispatched": 0,
+          "processed": 0,
+          "statuses": [
+            "stopped"
+          ]
+        },
+        "stopped_tick": {
+          "expired_approvals": 0,
+          "expired_leases": 0,
+          "fenced_runs": 0,
+          "model_calls": 0,
+          "requeued_work_items": 0,
+          "stopped": true
+        }
+      },
       "weekly_snapshots": [
         "memory/week-01.json",
         "memory/week-02.json",
@@ -116,7 +994,7 @@
         "created_at": "2026-01-19T08:00:00+00:00",
         "error": -2.0,
         "evaluated_at": "2026-02-02T08:00:00+00:00",
-        "forecast_id": "fc-60e7db9b19c8",
+        "forecast_id": "fc-976208714006",
         "outcome": 8.0,
         "plan_ref": "weeks-3-4-owner-review",
         "predicted": 10.0,
@@ -139,22 +1017,22 @@
     "label": "phase5-four-week-simulation",
     "outbox_counts": {
       "held": 1,
-      "rejected": 3,
-      "sent": 172
+      "rejected": 2,
+      "sent": 167
     },
     "plans": [
       {
         "adjustment": "Owner review at day 14: 8 qualified call(s) observed; Forge V2 list price 700 credits active; keep list-price discipline and prioritize in-budget teams for the remainder.",
         "created_at": "2026-01-19T08:00:00+00:00",
         "metric": "qualified_calls_booked",
-        "plan_id": "plan-c078b15c0f2c",
+        "plan_id": "plan-d1e95e48192e",
         "plan_ref": "weeks-3-4-owner-review",
         "target": 7.0
       }
     ],
     "profile": "local",
-    "proposal_count": 159,
-    "receipt_count": 172,
+    "proposal_count": 155,
+    "receipt_count": 167,
     "registry_versions": {
       "agent:lead": "1.0.0",
       "agent:pilot_delivery": "1.0.0",
@@ -170,9 +1048,39 @@
       "product:acceptance-review": "1.0.0",
       "product:forge": "1.1.0"
     },
-    "total_spend_usd": 1.157988
+    "total_spend_usd": 1.245863
   },
   "status": "completed",
+  "stop_resume": {
+    "day": 9,
+    "resume_result": {
+      "control_version": 2,
+      "effective_at": "2026-01-14T08:00:00+00:00",
+      "status": "applied",
+      "stopped": false
+    },
+    "stop_result": {
+      "control_version": 1,
+      "effective_at": "2026-01-14T08:00:00+00:00",
+      "status": "applied",
+      "stopped": true
+    },
+    "stopped_run": {
+      "dispatched": 0,
+      "processed": 0,
+      "statuses": [
+        "stopped"
+      ]
+    },
+    "stopped_tick": {
+      "expired_approvals": 0,
+      "expired_leases": 0,
+      "fenced_runs": 0,
+      "model_calls": 0,
+      "requeued_work_items": 0,
+      "stopped": true
+    }
+  },
   "weekly_snapshots": [
     "memory/week-01.json",
     "memory/week-02.json",

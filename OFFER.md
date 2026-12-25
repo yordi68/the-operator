@@ -12,8 +12,8 @@ Unverified claims are marked **UNVERIFIED** and must not be used in prospect mes
 
 - Product registry version: `1.0.0` (status: active)
 - Owner: `ada_quinn`
-- Delivers: An independent acceptance-criteria review for one backlog item: written criteria, a synthetic fixture check and a pass/fail note.
-- For whom: Small software teams that need a second pair of eyes on acceptance criteria for one backlog item.
+- Delivers: Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.
+- For whom: Small software teams with one backlog item whose acceptance criteria need a review.
 - Price: 150 simulated_credits
 - Price revision: `V1`
 - Currency: `simulated_credits`
@@ -26,7 +26,6 @@ Unverified claims are marked **UNVERIFIED** and must not be used in prospect mes
 
 - needs acceptance criteria reviewed
 - one backlog item
-- synthetic fixture available
 
 ### Non-fit signals
 
@@ -62,14 +61,14 @@ Unverified claims are marked **UNVERIFIED** and must not be used in prospect mes
 
 ### Objections
 
-- **Will you fix the code too?** No; the review returns criteria and a pass/fail note, not code changes.
+- **Will you fix the code too?** No. Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note. Does not implement code changes.
 
 ## Forge delivery-harness pilot (`forge`)
 
 - Product registry version: `1.1.0` (status: active)
 - Owner: `ada_quinn`
-- Delivers: One delivery-harness pilot release per client request: an executable decision-module build checked by the release gate against a discovered mold, with a release record and separately recorded gate checks.
-- For whom: Small software teams with one backlog item that has clear acceptance criteria and a synthetic fixture.
+- Delivers: Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules. Each accepted change has a release record with version, commit SHA, order id and release note; release-gate check outcomes are recorded separately.
+- For whom: Small software teams with one scoped client request/order.
 - Price: 700 simulated_credits
 - Price revision: `V2`
 - Currency: `simulated_credits`
@@ -82,15 +81,13 @@ Unverified claims are marked **UNVERIFIED** and must not be used in prospect mes
 ### Fit signals
 
 - small software team
-- one agreed backlog item
-- acceptance criteria agreed
-- synthetic fixture available
+- one scoped client request/order
 
 ### Non-fit signals
 
 - full production migration
 - delivery-date guarantee
-- no agreed backlog item
+- more than one client request/order
 
 ### Claims and evidence
 
@@ -105,6 +102,7 @@ Unverified claims are marked **UNVERIFIED** and must not be used in prospect mes
 - Does not migrate a full production workspace.
 - Does not guarantee a delivery date.
 - Does not accept real customer data; fixtures must be synthetic.
+- No human acceptance reviewer is implemented.
 
 ### Pilot terms
 
@@ -112,7 +110,7 @@ Unverified claims are marked **UNVERIFIED** and must not be used in prospect mes
 - `requires_acceptance_reviewer`: true
 - `requires_owner_approval`: true
 - `requires_synthetic_fixture`: true
-- `scope`: one agreed backlog item
+- `scope`: one scoped client request/order
 
 ### Capacity
 
@@ -121,5 +119,5 @@ Unverified claims are marked **UNVERIFIED** and must not be used in prospect mes
 
 ### Objections
 
-- **Who reviews the work?** The harness release gate runs automated checks against the discovered mold; no human acceptance reviewer is implemented.
-- **Is this a full migration?** No; the pilot builds one decision-module release for one client request/order.
+- **Who reviews the work?** Release-gate behavioral checks run on synthetic local probes or a practice-reset world, not on production data. No human acceptance reviewer is implemented.
+- **Is this a full migration?** No. Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.

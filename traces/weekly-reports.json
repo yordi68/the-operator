@@ -4,9 +4,10 @@
     {
       "created_at": "2026-01-12T08:00:00+00:00",
       "decided_at": "2026-01-12T08:00:00+00:00",
-      "free_text": "Week report: 8 qualified call(s) booked against target 6.0 across 36 prospects; 0 forecast(s) evaluated; model spend $0.9364.. Qualified calls booked: 8 of goal 6.0.",
+      "free_text": "Week report: 8 qualified call(s) booked against target 6.0 across 36 prospects; On track and ahead of pace: 8 booked vs 1.50 expected by day 7.0 of 28.0. 0 forecast(s) evaluated; model spend $0.9815.. Qualified calls booked: 8 of goal 6.0.",
       "payload": {
         "report": {
+          "at_risk": false,
           "forecast_summary": {
             "count": 1,
             "evaluated_count": 0,
@@ -15,7 +16,7 @@
               "created_at": "2026-01-05T08:00:00+00:00",
               "error": null,
               "evaluated_at": null,
-              "forecast_id": "fc-2e2c629a9459",
+              "forecast_id": "fc-fe2af859cc7f",
               "outcome": null,
               "plan_ref": "initial-four-week-campaign",
               "predicted": 6.0,
@@ -29,7 +30,7 @@
               "created_at": "2026-01-05T08:00:00+00:00",
               "error": null,
               "evaluated_at": null,
-              "forecast_id": "fc-2e2c629a9459",
+              "forecast_id": "fc-fe2af859cc7f",
               "outcome": null,
               "plan_ref": "initial-four-week-campaign",
               "predicted": 6.0,
@@ -37,13 +38,20 @@
             }
           ],
           "goal": {
+            "at_risk": false,
             "counting_rule": "Confirmed calendar bookings with a team that fits an active product and has budget at the current list price; counted from receipt-backed bookings.",
             "days_elapsed": 7.0,
             "days_remaining": 21.0,
+            "days_total": 28.0,
+            "expected_progress": 1.5,
             "goal_id": "goal-qualified-calls",
             "metric": "qualified_calls_booked",
+            "pace_ratio": 5.333333,
             "progress_ratio": 1.333333,
+            "projected_final": 32.0,
             "qualified_calls": 8,
+            "risk_level": "ahead",
+            "risk_statement": "On track and ahead of pace: 8 booked vs 1.50 expected by day 7.0 of 28.0.",
             "target": 6.0,
             "window_end": "2026-02-02T08:00:00+00:00",
             "window_start": "2026-01-05T08:00:00+00:00"
@@ -60,120 +68,131 @@
           "opt_out_count": 2,
           "plans": [],
           "qualified_calls": 8,
+          "risk_level": "ahead",
+          "risk_statement": "On track and ahead of pace: 8 booked vs 1.50 expected by day 7.0 of 28.0.",
           "spend_by_agent_day": [
             {
               "agent_id": "lead",
               "calls": 36,
-              "cost_usd": 0.159911,
+              "cost_usd": 0.140468,
               "day": "2026-01-05",
-              "input_tokens": 95848,
-              "output_tokens": 2691
+              "input_tokens": 82617,
+              "output_tokens": 2756
             },
             {
               "agent_id": "prospect_engagement",
-              "calls": 23,
-              "cost_usd": 0.120861,
+              "calls": 16,
+              "cost_usd": 0.101022,
               "day": "2026-01-05",
-              "input_tokens": 66113,
-              "output_tokens": 3615
+              "input_tokens": 59182,
+              "output_tokens": 2042
             },
             {
               "agent_id": "research",
               "calls": 36,
-              "cost_usd": 0.184646,
+              "cost_usd": 0.224495,
               "day": "2026-01-05",
-              "input_tokens": 102045,
+              "input_tokens": 128614,
               "output_tokens": 5262
             },
             {
               "agent_id": "prospect_engagement",
-              "calls": 22,
-              "cost_usd": 0.160064,
+              "calls": 23,
+              "cost_usd": 0.156468,
               "day": "2026-01-06",
-              "input_tokens": 96126,
-              "output_tokens": 2645
-            },
-            {
-              "agent_id": "lead",
-              "calls": 6,
-              "cost_usd": 0.028747,
-              "day": "2026-01-07",
-              "input_tokens": 17394,
-              "output_tokens": 443
-            },
-            {
-              "agent_id": "pilot_delivery",
-              "calls": 12,
-              "cost_usd": 0.056656,
-              "day": "2026-01-07",
-              "input_tokens": 30174,
-              "output_tokens": 1899
-            },
-            {
-              "agent_id": "prospect_engagement",
-              "calls": 13,
-              "cost_usd": 0.109357,
-              "day": "2026-01-07",
-              "input_tokens": 67158,
-              "output_tokens": 1437
+              "input_tokens": 94052,
+              "output_tokens": 2565
             },
             {
               "agent_id": "lead",
               "calls": 3,
-              "cost_usd": 0.014814,
-              "day": "2026-01-08",
-              "input_tokens": 8984,
-              "output_tokens": 223
+              "cost_usd": 0.012528,
+              "day": "2026-01-07",
+              "input_tokens": 7456,
+              "output_tokens": 224
             },
             {
               "agent_id": "pilot_delivery",
               "calls": 6,
-              "cost_usd": 0.028315,
+              "cost_usd": 0.040118,
+              "day": "2026-01-07",
+              "input_tokens": 22890,
+              "output_tokens": 964
+            },
+            {
+              "agent_id": "prospect_engagement",
+              "calls": 16,
+              "cost_usd": 0.121674,
+              "day": "2026-01-07",
+              "input_tokens": 74685,
+              "output_tokens": 1608
+            },
+            {
+              "agent_id": "lead",
+              "calls": 5,
+              "cost_usd": 0.021707,
               "day": "2026-01-08",
-              "input_tokens": 15089,
-              "output_tokens": 947
+              "input_tokens": 12952,
+              "output_tokens": 380
+            },
+            {
+              "agent_id": "pilot_delivery",
+              "calls": 10,
+              "cost_usd": 0.066751,
+              "day": "2026-01-08",
+              "input_tokens": 38044,
+              "output_tokens": 1614
+            },
+            {
+              "agent_id": "prospect_engagement",
+              "calls": 7,
+              "cost_usd": 0.05598,
+              "day": "2026-01-08",
+              "input_tokens": 34468,
+              "output_tokens": 713
             },
             {
               "agent_id": "prospect_engagement",
               "calls": 5,
-              "cost_usd": 0.042807,
-              "day": "2026-01-08",
-              "input_tokens": 26506,
-              "output_tokens": 508
+              "cost_usd": 0.033528,
+              "day": "2026-01-10",
+              "input_tokens": 19899,
+              "output_tokens": 613
             },
             {
               "agent_id": "prospect_engagement",
-              "calls": 6,
-              "cost_usd": 0.030242,
-              "day": "2026-01-10",
-              "input_tokens": 17201,
-              "output_tokens": 740
+              "calls": 1,
+              "cost_usd": 0.006731,
+              "day": "2026-01-11",
+              "input_tokens": 3995,
+              "output_tokens": 123
             }
           ],
-          "spend_usd": 0.93642,
+          "spend_usd": 0.98147,
           "stages": {
             "call_booked": 8,
             "contacted": 6,
             "declined": 3,
             "handed_to_owner": 7,
             "opted_out": 1,
-            "pilot_ordered": 9,
-            "replied": 2
+            "pilot_ordered": 8,
+            "replied": 3
           },
-          "summary": "8 qualified call(s) booked against target 6.0 across 36 prospects; 0 forecast(s) evaluated; model spend $0.9364.",
+          "summary": "8 qualified call(s) booked against target 6.0 across 36 prospects; On track and ahead of pace: 8 booked vs 1.50 expected by day 7.0 of 28.0. 0 forecast(s) evaluated; model spend $0.9815.",
           "total_prospects": 36
         }
       },
-      "proposal_id": "prop-0f83716b03aa",
+      "proposal_id": "prop-3656c70e341d",
       "status": "committed",
-      "work_item_id": "work-50c3fae1ff3e"
+      "work_item_id": "work-c656c4b2f6f9"
     },
     {
       "created_at": "2026-01-19T08:00:00+00:00",
       "decided_at": "2026-01-19T08:00:00+00:00",
-      "free_text": "Week report: 8 qualified call(s) booked against target 6.0 across 36 prospects; 0 forecast(s) evaluated; model spend $0.9759.. Qualified calls booked: 8 of goal 6.0.",
+      "free_text": "Week report: 8 qualified call(s) booked against target 6.0 across 36 prospects; On track and ahead of pace: 8 booked vs 3.00 expected by day 14.0 of 28.0. 0 forecast(s) evaluated; model spend $1.0329.. Qualified calls booked: 8 of goal 6.0.",
       "payload": {
         "report": {
+          "at_risk": false,
           "forecast_summary": {
             "count": 1,
             "evaluated_count": 0,
@@ -182,7 +201,7 @@
               "created_at": "2026-01-05T08:00:00+00:00",
               "error": null,
               "evaluated_at": null,
-              "forecast_id": "fc-2e2c629a9459",
+              "forecast_id": "fc-fe2af859cc7f",
               "outcome": null,
               "plan_ref": "initial-four-week-campaign",
               "predicted": 6.0,
@@ -196,7 +215,7 @@
               "created_at": "2026-01-05T08:00:00+00:00",
               "error": null,
               "evaluated_at": null,
-              "forecast_id": "fc-2e2c629a9459",
+              "forecast_id": "fc-fe2af859cc7f",
               "outcome": null,
               "plan_ref": "initial-four-week-campaign",
               "predicted": 6.0,
@@ -204,13 +223,20 @@
             }
           ],
           "goal": {
+            "at_risk": false,
             "counting_rule": "Confirmed calendar bookings with a team that fits an active product and has budget at the current list price; counted from receipt-backed bookings.",
             "days_elapsed": 14.0,
             "days_remaining": 14.0,
+            "days_total": 28.0,
+            "expected_progress": 3.0,
             "goal_id": "goal-qualified-calls",
             "metric": "qualified_calls_booked",
+            "pace_ratio": 2.666667,
             "progress_ratio": 1.333333,
+            "projected_final": 16.0,
             "qualified_calls": 8,
+            "risk_level": "ahead",
+            "risk_statement": "On track and ahead of pace: 8 booked vs 3.00 expected by day 14.0 of 28.0.",
             "target": 6.0,
             "window_end": "2026-02-02T08:00:00+00:00",
             "window_start": "2026-01-05T08:00:00+00:00"
@@ -227,136 +253,155 @@
           "opt_out_count": 2,
           "plans": [],
           "qualified_calls": 8,
+          "risk_level": "ahead",
+          "risk_statement": "On track and ahead of pace: 8 booked vs 3.00 expected by day 14.0 of 28.0.",
           "spend_by_agent_day": [
             {
               "agent_id": "lead",
               "calls": 36,
-              "cost_usd": 0.159911,
+              "cost_usd": 0.140468,
               "day": "2026-01-05",
-              "input_tokens": 95848,
-              "output_tokens": 2691
+              "input_tokens": 82617,
+              "output_tokens": 2756
             },
             {
               "agent_id": "prospect_engagement",
-              "calls": 23,
-              "cost_usd": 0.120861,
+              "calls": 16,
+              "cost_usd": 0.101022,
               "day": "2026-01-05",
-              "input_tokens": 66113,
-              "output_tokens": 3615
+              "input_tokens": 59182,
+              "output_tokens": 2042
             },
             {
               "agent_id": "research",
               "calls": 36,
-              "cost_usd": 0.184646,
+              "cost_usd": 0.224495,
               "day": "2026-01-05",
-              "input_tokens": 102045,
+              "input_tokens": 128614,
               "output_tokens": 5262
             },
             {
               "agent_id": "prospect_engagement",
-              "calls": 22,
-              "cost_usd": 0.160064,
+              "calls": 23,
+              "cost_usd": 0.156468,
               "day": "2026-01-06",
-              "input_tokens": 96126,
-              "output_tokens": 2645
-            },
-            {
-              "agent_id": "lead",
-              "calls": 6,
-              "cost_usd": 0.028747,
-              "day": "2026-01-07",
-              "input_tokens": 17394,
-              "output_tokens": 443
-            },
-            {
-              "agent_id": "pilot_delivery",
-              "calls": 12,
-              "cost_usd": 0.056656,
-              "day": "2026-01-07",
-              "input_tokens": 30174,
-              "output_tokens": 1899
-            },
-            {
-              "agent_id": "prospect_engagement",
-              "calls": 13,
-              "cost_usd": 0.109357,
-              "day": "2026-01-07",
-              "input_tokens": 67158,
-              "output_tokens": 1437
+              "input_tokens": 94052,
+              "output_tokens": 2565
             },
             {
               "agent_id": "lead",
               "calls": 3,
-              "cost_usd": 0.014814,
-              "day": "2026-01-08",
-              "input_tokens": 8984,
-              "output_tokens": 223
+              "cost_usd": 0.012528,
+              "day": "2026-01-07",
+              "input_tokens": 7456,
+              "output_tokens": 224
             },
             {
               "agent_id": "pilot_delivery",
               "calls": 6,
-              "cost_usd": 0.028315,
+              "cost_usd": 0.040118,
+              "day": "2026-01-07",
+              "input_tokens": 22890,
+              "output_tokens": 964
+            },
+            {
+              "agent_id": "prospect_engagement",
+              "calls": 16,
+              "cost_usd": 0.121674,
+              "day": "2026-01-07",
+              "input_tokens": 74685,
+              "output_tokens": 1608
+            },
+            {
+              "agent_id": "lead",
+              "calls": 5,
+              "cost_usd": 0.021707,
               "day": "2026-01-08",
-              "input_tokens": 15089,
-              "output_tokens": 947
+              "input_tokens": 12952,
+              "output_tokens": 380
+            },
+            {
+              "agent_id": "pilot_delivery",
+              "calls": 10,
+              "cost_usd": 0.066751,
+              "day": "2026-01-08",
+              "input_tokens": 38044,
+              "output_tokens": 1614
+            },
+            {
+              "agent_id": "prospect_engagement",
+              "calls": 7,
+              "cost_usd": 0.05598,
+              "day": "2026-01-08",
+              "input_tokens": 34468,
+              "output_tokens": 713
             },
             {
               "agent_id": "prospect_engagement",
               "calls": 5,
-              "cost_usd": 0.042807,
-              "day": "2026-01-08",
-              "input_tokens": 26506,
-              "output_tokens": 508
+              "cost_usd": 0.033528,
+              "day": "2026-01-10",
+              "input_tokens": 19899,
+              "output_tokens": 613
             },
             {
               "agent_id": "prospect_engagement",
-              "calls": 6,
-              "cost_usd": 0.030242,
-              "day": "2026-01-10",
-              "input_tokens": 17201,
-              "output_tokens": 740
+              "calls": 1,
+              "cost_usd": 0.006731,
+              "day": "2026-01-11",
+              "input_tokens": 3995,
+              "output_tokens": 123
             },
             {
               "agent_id": "lead",
               "calls": 1,
-              "cost_usd": 0.008689,
+              "cost_usd": 0.008955,
               "day": "2026-01-12",
-              "input_tokens": 2993,
+              "input_tokens": 3170,
               "output_tokens": 700
             },
             {
               "agent_id": "prospect_engagement",
-              "calls": 6,
-              "cost_usd": 0.030772,
+              "calls": 5,
+              "cost_usd": 0.035403,
               "day": "2026-01-15",
-              "input_tokens": 17555,
-              "output_tokens": 740
+              "input_tokens": 21151,
+              "output_tokens": 613
+            },
+            {
+              "agent_id": "prospect_engagement",
+              "calls": 1,
+              "cost_usd": 0.007115,
+              "day": "2026-01-16",
+              "input_tokens": 4251,
+              "output_tokens": 123
             }
           ],
-          "spend_usd": 0.975881,
+          "spend_usd": 1.032943,
           "stages": {
             "call_booked": 8,
             "contacted": 4,
             "declined": 3,
             "handed_to_owner": 7,
             "opted_out": 1,
-            "pilot_ordered": 9,
-            "replied": 4
+            "pilot_ordered": 8,
+            "replied": 5
           },
-          "summary": "8 qualified call(s) booked against target 6.0 across 36 prospects; 0 forecast(s) evaluated; model spend $0.9759.",
+          "summary": "8 qualified call(s) booked against target 6.0 across 36 prospects; On track and ahead of pace: 8 booked vs 3.00 expected by day 14.0 of 28.0. 0 forecast(s) evaluated; model spend $1.0329.",
           "total_prospects": 36
         }
       },
-      "proposal_id": "prop-d8c9b594cad3",
+      "proposal_id": "prop-0321086c5e65",
       "status": "committed",
-      "work_item_id": "work-27afd64aa33d"
+      "work_item_id": "work-644a80403912"
     },
     {
       "created_at": "2026-01-26T08:00:00+00:00",
       "decided_at": "2026-01-26T08:00:00+00:00",
-      "free_text": "Week report: 8 qualified call(s) booked against target 6.0 across 36 prospects; 0 forecast(s) evaluated; model spend $1.0943.. Qualified calls booked: 8 of goal 6.0.",
+      "free_text": "Week report: 8 qualified call(s) booked against target 6.0 across 36 prospects; On track and ahead of pace: 8 booked vs 4.50 expected by day 21.0 of 28.0. 0 forecast(s) evaluated; model spend $1.1664.. Qualified calls booked: 8 of goal 6.0.",
       "payload": {
         "report": {
+          "at_risk": false,
           "forecast_summary": {
             "count": 2,
             "evaluated_count": 0,
@@ -365,7 +410,7 @@
               "created_at": "2026-01-19T08:00:00+00:00",
               "error": null,
               "evaluated_at": null,
-              "forecast_id": "fc-60e7db9b19c8",
+              "forecast_id": "fc-976208714006",
               "outcome": null,
               "plan_ref": "weeks-3-4-owner-review",
               "predicted": 10.0,
@@ -379,7 +424,7 @@
               "created_at": "2026-01-19T08:00:00+00:00",
               "error": null,
               "evaluated_at": null,
-              "forecast_id": "fc-60e7db9b19c8",
+              "forecast_id": "fc-976208714006",
               "outcome": null,
               "plan_ref": "weeks-3-4-owner-review",
               "predicted": 10.0,
@@ -390,7 +435,7 @@
               "created_at": "2026-01-05T08:00:00+00:00",
               "error": null,
               "evaluated_at": null,
-              "forecast_id": "fc-2e2c629a9459",
+              "forecast_id": "fc-fe2af859cc7f",
               "outcome": null,
               "plan_ref": "initial-four-week-campaign",
               "predicted": 6.0,
@@ -398,13 +443,20 @@
             }
           ],
           "goal": {
+            "at_risk": false,
             "counting_rule": "Confirmed calendar bookings with a team that fits an active product and has budget at the current list price; counted from receipt-backed bookings.",
             "days_elapsed": 21.0,
             "days_remaining": 7.0,
+            "days_total": 28.0,
+            "expected_progress": 4.5,
             "goal_id": "goal-qualified-calls",
             "metric": "qualified_calls_booked",
+            "pace_ratio": 1.777778,
             "progress_ratio": 1.333333,
+            "projected_final": 10.666667,
             "qualified_calls": 8,
+            "risk_level": "ahead",
+            "risk_statement": "On track and ahead of pace: 8 booked vs 4.50 expected by day 21.0 of 28.0.",
             "target": 6.0,
             "window_end": "2026-02-02T08:00:00+00:00",
             "window_start": "2026-01-05T08:00:00+00:00"
@@ -422,7 +474,7 @@
             "adjustment": "Owner review at day 14: 8 qualified call(s) observed; Forge V2 list price 700 credits active; keep list-price discipline and prioritize in-budget teams for the remainder.",
             "created_at": "2026-01-19T08:00:00+00:00",
             "metric": "qualified_calls_booked",
-            "plan_id": "plan-c078b15c0f2c",
+            "plan_id": "plan-d1e95e48192e",
             "plan_ref": "weeks-3-4-owner-review",
             "target": 7.0
           },
@@ -432,205 +484,224 @@
               "adjustment": "Owner review at day 14: 8 qualified call(s) observed; Forge V2 list price 700 credits active; keep list-price discipline and prioritize in-budget teams for the remainder.",
               "created_at": "2026-01-19T08:00:00+00:00",
               "metric": "qualified_calls_booked",
-              "plan_id": "plan-c078b15c0f2c",
+              "plan_id": "plan-d1e95e48192e",
               "plan_ref": "weeks-3-4-owner-review",
               "target": 7.0
             }
           ],
           "qualified_calls": 8,
+          "risk_level": "ahead",
+          "risk_statement": "On track and ahead of pace: 8 booked vs 4.50 expected by day 21.0 of 28.0.",
           "spend_by_agent_day": [
             {
               "agent_id": "lead",
               "calls": 36,
-              "cost_usd": 0.159911,
+              "cost_usd": 0.140468,
               "day": "2026-01-05",
-              "input_tokens": 95848,
-              "output_tokens": 2691
+              "input_tokens": 82617,
+              "output_tokens": 2756
             },
             {
               "agent_id": "prospect_engagement",
-              "calls": 23,
-              "cost_usd": 0.120861,
+              "calls": 16,
+              "cost_usd": 0.101022,
               "day": "2026-01-05",
-              "input_tokens": 66113,
-              "output_tokens": 3615
+              "input_tokens": 59182,
+              "output_tokens": 2042
             },
             {
               "agent_id": "research",
               "calls": 36,
-              "cost_usd": 0.184646,
+              "cost_usd": 0.224495,
               "day": "2026-01-05",
-              "input_tokens": 102045,
+              "input_tokens": 128614,
               "output_tokens": 5262
             },
             {
               "agent_id": "prospect_engagement",
-              "calls": 22,
-              "cost_usd": 0.160064,
+              "calls": 23,
+              "cost_usd": 0.156468,
               "day": "2026-01-06",
-              "input_tokens": 96126,
-              "output_tokens": 2645
-            },
-            {
-              "agent_id": "lead",
-              "calls": 6,
-              "cost_usd": 0.028747,
-              "day": "2026-01-07",
-              "input_tokens": 17394,
-              "output_tokens": 443
-            },
-            {
-              "agent_id": "pilot_delivery",
-              "calls": 12,
-              "cost_usd": 0.056656,
-              "day": "2026-01-07",
-              "input_tokens": 30174,
-              "output_tokens": 1899
-            },
-            {
-              "agent_id": "prospect_engagement",
-              "calls": 13,
-              "cost_usd": 0.109357,
-              "day": "2026-01-07",
-              "input_tokens": 67158,
-              "output_tokens": 1437
+              "input_tokens": 94052,
+              "output_tokens": 2565
             },
             {
               "agent_id": "lead",
               "calls": 3,
-              "cost_usd": 0.014814,
-              "day": "2026-01-08",
-              "input_tokens": 8984,
-              "output_tokens": 223
+              "cost_usd": 0.012528,
+              "day": "2026-01-07",
+              "input_tokens": 7456,
+              "output_tokens": 224
             },
             {
               "agent_id": "pilot_delivery",
               "calls": 6,
-              "cost_usd": 0.028315,
-              "day": "2026-01-08",
-              "input_tokens": 15089,
-              "output_tokens": 947
+              "cost_usd": 0.040118,
+              "day": "2026-01-07",
+              "input_tokens": 22890,
+              "output_tokens": 964
             },
             {
               "agent_id": "prospect_engagement",
+              "calls": 16,
+              "cost_usd": 0.121674,
+              "day": "2026-01-07",
+              "input_tokens": 74685,
+              "output_tokens": 1608
+            },
+            {
+              "agent_id": "lead",
               "calls": 5,
-              "cost_usd": 0.042807,
+              "cost_usd": 0.021707,
               "day": "2026-01-08",
-              "input_tokens": 26506,
-              "output_tokens": 508
-            },
-            {
-              "agent_id": "prospect_engagement",
-              "calls": 6,
-              "cost_usd": 0.030242,
-              "day": "2026-01-10",
-              "input_tokens": 17201,
-              "output_tokens": 740
-            },
-            {
-              "agent_id": "lead",
-              "calls": 1,
-              "cost_usd": 0.008689,
-              "day": "2026-01-12",
-              "input_tokens": 2993,
-              "output_tokens": 700
-            },
-            {
-              "agent_id": "prospect_engagement",
-              "calls": 6,
-              "cost_usd": 0.030772,
-              "day": "2026-01-15",
-              "input_tokens": 17555,
-              "output_tokens": 740
-            },
-            {
-              "agent_id": "lead",
-              "calls": 1,
-              "cost_usd": 0.008778,
-              "day": "2026-01-19",
-              "input_tokens": 3052,
-              "output_tokens": 700
-            },
-            {
-              "agent_id": "prospect_engagement",
-              "calls": 3,
-              "cost_usd": 0.026922,
-              "day": "2026-01-19",
-              "input_tokens": 16444,
-              "output_tokens": 376
-            },
-            {
-              "agent_id": "lead",
-              "calls": 1,
-              "cost_usd": 0.005629,
-              "day": "2026-01-20",
-              "input_tokens": 3457,
-              "output_tokens": 74
+              "input_tokens": 12952,
+              "output_tokens": 380
             },
             {
               "agent_id": "pilot_delivery",
-              "calls": 2,
-              "cost_usd": 0.009468,
-              "day": "2026-01-20",
-              "input_tokens": 5044,
-              "output_tokens": 317
+              "calls": 10,
+              "cost_usd": 0.066751,
+              "day": "2026-01-08",
+              "input_tokens": 38044,
+              "output_tokens": 1614
             },
             {
               "agent_id": "prospect_engagement",
               "calls": 7,
-              "cost_usd": 0.044728,
-              "day": "2026-01-20",
-              "input_tokens": 26390,
-              "output_tokens": 857
+              "cost_usd": 0.05598,
+              "day": "2026-01-08",
+              "input_tokens": 34468,
+              "output_tokens": 713
             },
             {
-              "agent_id": "lead",
-              "calls": 1,
-              "cost_usd": 0.005762,
-              "day": "2026-01-21",
-              "input_tokens": 3545,
-              "output_tokens": 74
-            },
-            {
-              "agent_id": "pilot_delivery",
-              "calls": 2,
-              "cost_usd": 0.009497,
-              "day": "2026-01-21",
-              "input_tokens": 5055,
-              "output_tokens": 319
+              "agent_id": "prospect_engagement",
+              "calls": 5,
+              "cost_usd": 0.033528,
+              "day": "2026-01-10",
+              "input_tokens": 19899,
+              "output_tokens": 613
             },
             {
               "agent_id": "prospect_engagement",
               "calls": 1,
-              "cost_usd": 0.007671,
+              "cost_usd": 0.006731,
+              "day": "2026-01-11",
+              "input_tokens": 3995,
+              "output_tokens": 123
+            },
+            {
+              "agent_id": "lead",
+              "calls": 1,
+              "cost_usd": 0.008955,
+              "day": "2026-01-12",
+              "input_tokens": 3170,
+              "output_tokens": 700
+            },
+            {
+              "agent_id": "prospect_engagement",
+              "calls": 5,
+              "cost_usd": 0.035403,
+              "day": "2026-01-15",
+              "input_tokens": 21151,
+              "output_tokens": 613
+            },
+            {
+              "agent_id": "prospect_engagement",
+              "calls": 1,
+              "cost_usd": 0.007115,
+              "day": "2026-01-16",
+              "input_tokens": 4251,
+              "output_tokens": 123
+            },
+            {
+              "agent_id": "lead",
+              "calls": 1,
+              "cost_usd": 0.009091,
+              "day": "2026-01-19",
+              "input_tokens": 3261,
+              "output_tokens": 700
+            },
+            {
+              "agent_id": "prospect_engagement",
+              "calls": 3,
+              "cost_usd": 0.025002,
+              "day": "2026-01-19",
+              "input_tokens": 15104,
+              "output_tokens": 391
+            },
+            {
+              "agent_id": "lead",
+              "calls": 1,
+              "cost_usd": 0.005254,
+              "day": "2026-01-20",
+              "input_tokens": 3203,
+              "output_tokens": 75
+            },
+            {
+              "agent_id": "pilot_delivery",
+              "calls": 2,
+              "cost_usd": 0.013779,
+              "day": "2026-01-20",
+              "input_tokens": 7878,
+              "output_tokens": 327
+            },
+            {
+              "agent_id": "prospect_engagement",
+              "calls": 6,
+              "cost_usd": 0.046675,
+              "day": "2026-01-20",
+              "input_tokens": 28312,
+              "output_tokens": 701
+            },
+            {
+              "agent_id": "lead",
+              "calls": 1,
+              "cost_usd": 0.005369,
               "day": "2026-01-21",
-              "input_tokens": 4706,
-              "output_tokens": 102
+              "input_tokens": 3279,
+              "output_tokens": 75
+            },
+            {
+              "agent_id": "pilot_delivery",
+              "calls": 2,
+              "cost_usd": 0.013744,
+              "day": "2026-01-21",
+              "input_tokens": 7851,
+              "output_tokens": 328
+            },
+            {
+              "agent_id": "prospect_engagement",
+              "calls": 2,
+              "cost_usd": 0.014567,
+              "day": "2026-01-21",
+              "input_tokens": 8811,
+              "output_tokens": 225
             }
           ],
-          "spend_usd": 1.094336,
+          "spend_usd": 1.166424,
           "stages": {
             "call_booked": 8,
             "declined": 3,
             "handed_to_owner": 11,
             "opted_out": 1,
-            "pilot_ordered": 11,
-            "replied": 2
+            "pilot_ordered": 10,
+            "replied": 3
           },
-          "summary": "8 qualified call(s) booked against target 6.0 across 36 prospects; 0 forecast(s) evaluated; model spend $1.0943.",
+          "summary": "8 qualified call(s) booked against target 6.0 across 36 prospects; On track and ahead of pace: 8 booked vs 4.50 expected by day 21.0 of 28.0. 0 forecast(s) evaluated; model spend $1.1664.",
           "total_prospects": 36
         }
       },
-      "proposal_id": "prop-5ac746bfe98d",
+      "proposal_id": "prop-8f26845b8920",
       "status": "committed",
-      "work_item_id": "work-88a218d4d6fd"
+      "work_item_id": "work-f8aaeaa9784d"
     },
     {
       "created_at": "2026-02-02T08:00:00+00:00",
       "decided_at": "2026-02-02T08:00:00+00:00",
-      "free_text": "Week report: 8 qualified call(s) booked against target 6.0 across 36 prospects; 2 forecast(s) evaluated; model spend $1.1505.. Qualified calls booked: 8 of goal 6.0.",
+      "free_text": "Week report: 8 qualified call(s) booked against target 6.0 across 36 prospects; Goal window closed and target met: 8 of 6. 2 forecast(s) evaluated; model spend $1.2363.. Qualified calls booked: 8 of goal 6.0.",
       "payload": {
         "report": {
+          "at_risk": false,
           "forecast_summary": {
             "count": 2,
             "evaluated_count": 2,
@@ -639,7 +710,7 @@
               "created_at": "2026-01-19T08:00:00+00:00",
               "error": -2.0,
               "evaluated_at": "2026-02-02T08:00:00+00:00",
-              "forecast_id": "fc-60e7db9b19c8",
+              "forecast_id": "fc-976208714006",
               "outcome": 8.0,
               "plan_ref": "weeks-3-4-owner-review",
               "predicted": 10.0,
@@ -653,7 +724,7 @@
               "created_at": "2026-01-19T08:00:00+00:00",
               "error": -2.0,
               "evaluated_at": "2026-02-02T08:00:00+00:00",
-              "forecast_id": "fc-60e7db9b19c8",
+              "forecast_id": "fc-976208714006",
               "outcome": 8.0,
               "plan_ref": "weeks-3-4-owner-review",
               "predicted": 10.0,
@@ -664,7 +735,7 @@
               "created_at": "2026-01-05T08:00:00+00:00",
               "error": 2.0,
               "evaluated_at": "2026-02-02T08:00:00+00:00",
-              "forecast_id": "fc-2e2c629a9459",
+              "forecast_id": "fc-fe2af859cc7f",
               "outcome": 8.0,
               "plan_ref": "initial-four-week-campaign",
               "predicted": 6.0,
@@ -672,13 +743,20 @@
             }
           ],
           "goal": {
+            "at_risk": false,
             "counting_rule": "Confirmed calendar bookings with a team that fits an active product and has budget at the current list price; counted from receipt-backed bookings.",
             "days_elapsed": 28.0,
             "days_remaining": 0.0,
+            "days_total": 28.0,
+            "expected_progress": 6.0,
             "goal_id": "goal-qualified-calls",
             "metric": "qualified_calls_booked",
+            "pace_ratio": 1.333333,
             "progress_ratio": 1.333333,
+            "projected_final": 8.0,
             "qualified_calls": 8,
+            "risk_level": "achieved",
+            "risk_statement": "Goal window closed and target met: 8 of 6.",
             "target": 6.0,
             "window_end": "2026-02-02T08:00:00+00:00",
             "window_start": "2026-01-05T08:00:00+00:00"
@@ -696,7 +774,7 @@
             "adjustment": "Owner review at day 14: 8 qualified call(s) observed; Forge V2 list price 700 credits active; keep list-price discipline and prioritize in-budget teams for the remainder.",
             "created_at": "2026-01-19T08:00:00+00:00",
             "metric": "qualified_calls_booked",
-            "plan_id": "plan-c078b15c0f2c",
+            "plan_id": "plan-d1e95e48192e",
             "plan_ref": "weeks-3-4-owner-review",
             "target": 7.0
           },
@@ -706,214 +784,232 @@
               "adjustment": "Owner review at day 14: 8 qualified call(s) observed; Forge V2 list price 700 credits active; keep list-price discipline and prioritize in-budget teams for the remainder.",
               "created_at": "2026-01-19T08:00:00+00:00",
               "metric": "qualified_calls_booked",
-              "plan_id": "plan-c078b15c0f2c",
+              "plan_id": "plan-d1e95e48192e",
               "plan_ref": "weeks-3-4-owner-review",
               "target": 7.0
             }
           ],
           "qualified_calls": 8,
+          "risk_level": "achieved",
+          "risk_statement": "Goal window closed and target met: 8 of 6.",
           "spend_by_agent_day": [
             {
               "agent_id": "lead",
               "calls": 36,
-              "cost_usd": 0.159911,
+              "cost_usd": 0.140468,
               "day": "2026-01-05",
-              "input_tokens": 95848,
-              "output_tokens": 2691
+              "input_tokens": 82617,
+              "output_tokens": 2756
             },
             {
               "agent_id": "prospect_engagement",
-              "calls": 23,
-              "cost_usd": 0.120861,
+              "calls": 16,
+              "cost_usd": 0.101022,
               "day": "2026-01-05",
-              "input_tokens": 66113,
-              "output_tokens": 3615
+              "input_tokens": 59182,
+              "output_tokens": 2042
             },
             {
               "agent_id": "research",
               "calls": 36,
-              "cost_usd": 0.184646,
+              "cost_usd": 0.224495,
               "day": "2026-01-05",
-              "input_tokens": 102045,
+              "input_tokens": 128614,
               "output_tokens": 5262
             },
             {
               "agent_id": "prospect_engagement",
-              "calls": 22,
-              "cost_usd": 0.160064,
+              "calls": 23,
+              "cost_usd": 0.156468,
               "day": "2026-01-06",
-              "input_tokens": 96126,
-              "output_tokens": 2645
-            },
-            {
-              "agent_id": "lead",
-              "calls": 6,
-              "cost_usd": 0.028747,
-              "day": "2026-01-07",
-              "input_tokens": 17394,
-              "output_tokens": 443
-            },
-            {
-              "agent_id": "pilot_delivery",
-              "calls": 12,
-              "cost_usd": 0.056656,
-              "day": "2026-01-07",
-              "input_tokens": 30174,
-              "output_tokens": 1899
-            },
-            {
-              "agent_id": "prospect_engagement",
-              "calls": 13,
-              "cost_usd": 0.109357,
-              "day": "2026-01-07",
-              "input_tokens": 67158,
-              "output_tokens": 1437
+              "input_tokens": 94052,
+              "output_tokens": 2565
             },
             {
               "agent_id": "lead",
               "calls": 3,
-              "cost_usd": 0.014814,
-              "day": "2026-01-08",
-              "input_tokens": 8984,
-              "output_tokens": 223
+              "cost_usd": 0.012528,
+              "day": "2026-01-07",
+              "input_tokens": 7456,
+              "output_tokens": 224
             },
             {
               "agent_id": "pilot_delivery",
               "calls": 6,
-              "cost_usd": 0.028315,
-              "day": "2026-01-08",
-              "input_tokens": 15089,
-              "output_tokens": 947
+              "cost_usd": 0.040118,
+              "day": "2026-01-07",
+              "input_tokens": 22890,
+              "output_tokens": 964
             },
             {
               "agent_id": "prospect_engagement",
+              "calls": 16,
+              "cost_usd": 0.121674,
+              "day": "2026-01-07",
+              "input_tokens": 74685,
+              "output_tokens": 1608
+            },
+            {
+              "agent_id": "lead",
               "calls": 5,
-              "cost_usd": 0.042807,
+              "cost_usd": 0.021707,
               "day": "2026-01-08",
-              "input_tokens": 26506,
-              "output_tokens": 508
-            },
-            {
-              "agent_id": "prospect_engagement",
-              "calls": 6,
-              "cost_usd": 0.030242,
-              "day": "2026-01-10",
-              "input_tokens": 17201,
-              "output_tokens": 740
-            },
-            {
-              "agent_id": "lead",
-              "calls": 1,
-              "cost_usd": 0.008689,
-              "day": "2026-01-12",
-              "input_tokens": 2993,
-              "output_tokens": 700
-            },
-            {
-              "agent_id": "prospect_engagement",
-              "calls": 6,
-              "cost_usd": 0.030772,
-              "day": "2026-01-15",
-              "input_tokens": 17555,
-              "output_tokens": 740
-            },
-            {
-              "agent_id": "lead",
-              "calls": 1,
-              "cost_usd": 0.008778,
-              "day": "2026-01-19",
-              "input_tokens": 3052,
-              "output_tokens": 700
-            },
-            {
-              "agent_id": "prospect_engagement",
-              "calls": 3,
-              "cost_usd": 0.026922,
-              "day": "2026-01-19",
-              "input_tokens": 16444,
-              "output_tokens": 376
-            },
-            {
-              "agent_id": "lead",
-              "calls": 1,
-              "cost_usd": 0.005629,
-              "day": "2026-01-20",
-              "input_tokens": 3457,
-              "output_tokens": 74
+              "input_tokens": 12952,
+              "output_tokens": 380
             },
             {
               "agent_id": "pilot_delivery",
-              "calls": 2,
-              "cost_usd": 0.009468,
-              "day": "2026-01-20",
-              "input_tokens": 5044,
-              "output_tokens": 317
+              "calls": 10,
+              "cost_usd": 0.066751,
+              "day": "2026-01-08",
+              "input_tokens": 38044,
+              "output_tokens": 1614
             },
             {
               "agent_id": "prospect_engagement",
               "calls": 7,
-              "cost_usd": 0.044728,
-              "day": "2026-01-20",
-              "input_tokens": 26390,
-              "output_tokens": 857
+              "cost_usd": 0.05598,
+              "day": "2026-01-08",
+              "input_tokens": 34468,
+              "output_tokens": 713
             },
             {
-              "agent_id": "lead",
-              "calls": 1,
-              "cost_usd": 0.005762,
-              "day": "2026-01-21",
-              "input_tokens": 3545,
-              "output_tokens": 74
-            },
-            {
-              "agent_id": "pilot_delivery",
-              "calls": 2,
-              "cost_usd": 0.009497,
-              "day": "2026-01-21",
-              "input_tokens": 5055,
-              "output_tokens": 319
+              "agent_id": "prospect_engagement",
+              "calls": 5,
+              "cost_usd": 0.033528,
+              "day": "2026-01-10",
+              "input_tokens": 19899,
+              "output_tokens": 613
             },
             {
               "agent_id": "prospect_engagement",
               "calls": 1,
-              "cost_usd": 0.007671,
-              "day": "2026-01-21",
-              "input_tokens": 4706,
-              "output_tokens": 102
+              "cost_usd": 0.006731,
+              "day": "2026-01-11",
+              "input_tokens": 3995,
+              "output_tokens": 123
             },
             {
               "agent_id": "lead",
               "calls": 1,
-              "cost_usd": 0.00751,
+              "cost_usd": 0.008955,
+              "day": "2026-01-12",
+              "input_tokens": 3170,
+              "output_tokens": 700
+            },
+            {
+              "agent_id": "prospect_engagement",
+              "calls": 5,
+              "cost_usd": 0.035403,
+              "day": "2026-01-15",
+              "input_tokens": 21151,
+              "output_tokens": 613
+            },
+            {
+              "agent_id": "prospect_engagement",
+              "calls": 1,
+              "cost_usd": 0.007115,
+              "day": "2026-01-16",
+              "input_tokens": 4251,
+              "output_tokens": 123
+            },
+            {
+              "agent_id": "lead",
+              "calls": 1,
+              "cost_usd": 0.009091,
+              "day": "2026-01-19",
+              "input_tokens": 3261,
+              "output_tokens": 700
+            },
+            {
+              "agent_id": "prospect_engagement",
+              "calls": 3,
+              "cost_usd": 0.025002,
+              "day": "2026-01-19",
+              "input_tokens": 15104,
+              "output_tokens": 391
+            },
+            {
+              "agent_id": "lead",
+              "calls": 1,
+              "cost_usd": 0.005254,
+              "day": "2026-01-20",
+              "input_tokens": 3203,
+              "output_tokens": 75
+            },
+            {
+              "agent_id": "pilot_delivery",
+              "calls": 2,
+              "cost_usd": 0.013779,
+              "day": "2026-01-20",
+              "input_tokens": 7878,
+              "output_tokens": 327
+            },
+            {
+              "agent_id": "prospect_engagement",
+              "calls": 6,
+              "cost_usd": 0.046675,
+              "day": "2026-01-20",
+              "input_tokens": 28312,
+              "output_tokens": 701
+            },
+            {
+              "agent_id": "lead",
+              "calls": 1,
+              "cost_usd": 0.005369,
+              "day": "2026-01-21",
+              "input_tokens": 3279,
+              "output_tokens": 75
+            },
+            {
+              "agent_id": "pilot_delivery",
+              "calls": 2,
+              "cost_usd": 0.013744,
+              "day": "2026-01-21",
+              "input_tokens": 7851,
+              "output_tokens": 328
+            },
+            {
+              "agent_id": "prospect_engagement",
+              "calls": 2,
+              "cost_usd": 0.014567,
+              "day": "2026-01-21",
+              "input_tokens": 8811,
+              "output_tokens": 225
+            },
+            {
+              "agent_id": "lead",
+              "calls": 1,
+              "cost_usd": 0.009483,
               "day": "2026-01-26",
-              "input_tokens": 2207,
+              "input_tokens": 3522,
               "output_tokens": 700
             },
             {
               "agent_id": "pilot_delivery",
-              "calls": 11,
-              "cost_usd": 0.048632,
+              "calls": 10,
+              "cost_usd": 0.060439,
               "day": "2026-01-26",
-              "input_tokens": 27865,
-              "output_tokens": 1139
+              "input_tokens": 35878,
+              "output_tokens": 1104
             }
           ],
-          "spend_usd": 1.1504780000000001,
+          "spend_usd": 1.236346,
           "stages": {
             "call_booked": 8,
             "declined": 3,
             "handed_to_owner": 11,
             "opted_out": 1,
-            "pilot_ordered": 11,
-            "replied": 2
+            "pilot_ordered": 10,
+            "replied": 3
           },
-          "summary": "8 qualified call(s) booked against target 6.0 across 36 prospects; 2 forecast(s) evaluated; model spend $1.1505.",
+          "summary": "8 qualified call(s) booked against target 6.0 across 36 prospects; Goal window closed and target met: 8 of 6. 2 forecast(s) evaluated; model spend $1.2363.",
           "total_prospects": 36
         }
       },
-      "proposal_id": "prop-73456572dad1",
+      "proposal_id": "prop-fa9c26470f9d",
       "status": "committed",
-      "work_item_id": "work-c72c1673a06f"
+      "work_item_id": "work-07418780cc4e"
     }
   ]
 }
