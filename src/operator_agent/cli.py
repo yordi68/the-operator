@@ -126,6 +126,7 @@ def _run_serve(parser: argparse.ArgumentParser, args) -> None:
         db_path=args.database,
         artifact_dir=args.artifact_dir,
         auto_process=False if args.no_auto_process else settings.auto_process,
+        scheduler_enabled=True,
     )
     settings.ensure_dirs()
 

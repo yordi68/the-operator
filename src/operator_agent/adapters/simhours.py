@@ -90,6 +90,18 @@ class RemoteClock:
     def now(self) -> datetime:
         return self._now
 
+    def restore(self, value: datetime | str) -> datetime:
+        """Restore or keep the newest of the world clock and a persisted value."""
+        parsed = (
+            value
+            if isinstance(value, datetime)
+            else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        )
+        parsed = ensure_utc(parsed)
+        if parsed > self._now:
+            self._now = parsed
+        return self._now
+
 
 class SimHoursEventsAdapter:
     def __init__(self, client: JsonHttpClient, *, source: str = "simhours_market") -> None:

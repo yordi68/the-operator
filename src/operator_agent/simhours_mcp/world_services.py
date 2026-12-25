@@ -39,6 +39,7 @@ class WorldClock:
 
     def __init__(self, initial: datetime | str | None = None) -> None:
         self._lock = threading.RLock()
+        self._authoritative = initial is not None
         self._now = ensure_utc(
             initial
             if isinstance(initial, datetime)
@@ -60,8 +61,25 @@ class WorldClock:
             raise ValueError("invalid virtual_now")
         parsed = ensure_utc(parsed)
         with self._lock:
+            self._authoritative = True
             if parsed > self._now:
                 self._now = parsed
+            return self._now
+
+    def restore(self, value: datetime | str) -> datetime:
+        """Restore a persisted market clock after a restart.
+
+        Before the first world-supplied ``virtual_now`` the default wall-time
+        seed is not authoritative, so a persisted earlier simulated time wins.
+        """
+        parsed = value if isinstance(value, datetime) else parse_iso(str(value))
+        if parsed is None:
+            raise ValueError("invalid stored clock")
+        parsed = ensure_utc(parsed)
+        with self._lock:
+            if not self._authoritative or parsed > self._now:
+                self._now = parsed
+            self._authoritative = True
             return self._now
 
 

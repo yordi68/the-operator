@@ -291,6 +291,10 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                     "scope_key TEXT PRIMARY KEY, contact_id TEXT, thread_id TEXT, prospect_id TEXT, "
                     "patterns TEXT NOT NULL, created_at TEXT NOT NULL)"
                 )
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS market_clock("
+                    "id INTEGER PRIMARY KEY CHECK(id=1), now TEXT NOT NULL, updated_at TEXT NOT NULL)"
+                )
         except Exception:
             pass
 
@@ -343,6 +347,75 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
 
     def _wall_iso_after(self, seconds: float) -> str:
         return iso(datetime.fromtimestamp(self._wall_now() + float(seconds), tz=timezone.utc))
+
+    # ------------------------------------------------------------------ market clock persistence
+    def _persist_market_clock(self, now: datetime) -> None:
+        """Persist the latest world-supplied market time across restarts."""
+        try:
+            value = iso(now)
+            with self.db.read() as conn:
+                row = conn.execute("SELECT now FROM market_clock WHERE id=1").fetchone()
+                if row is not None:
+                    try:
+                        existing = parse_iso(row["now"])
+                    except Exception:  # noqa: BLE001
+                        existing = None
+                    if existing is not None and existing >= now:
+                        return
+            with self._write_tx() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO market_clock(id, now, updated_at) VALUES(1, ?, ?)",
+                    (value, value),
+                )
+        except Exception:  # noqa: BLE001 - persistence must not break delivery
+            pass
+
+    def restore_market_clock(self) -> datetime | None:
+        """Restore the persisted market clock, never moving past stored world time.
+
+        Falls back to the newest session or delivered-event ``virtual_now`` so
+        databases written before the clock table existed still restart at the
+        last observed market time instead of wall-clock time.
+        """
+        candidates: list[datetime] = []
+        try:
+            row = self.db.fetch_one("SELECT now FROM market_clock WHERE id=1")
+            if row is not None:
+                parsed = parse_iso(row["now"])
+                if parsed is not None:
+                    candidates.append(parsed)
+        except Exception:  # noqa: BLE001
+            pass
+        for sql in (
+            "SELECT virtual_now FROM simhours_sessions WHERE virtual_now IS NOT NULL "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 50",
+            "SELECT virtual_now FROM simhours_delivered_events WHERE virtual_now IS NOT NULL "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 100",
+        ):
+            try:
+                for row in self.db.fetch_all(sql):
+                    parsed = parse_iso(row["virtual_now"])
+                    if parsed is not None:
+                        candidates.append(parsed)
+            except Exception:  # noqa: BLE001
+                pass
+        if not candidates:
+            return None
+        persisted = max(candidates)
+        clock = self.clock
+        try:
+            if hasattr(clock, "restore"):
+                clock.restore(persisted)
+            elif hasattr(clock, "set"):
+                clock.set(persisted)
+            elif hasattr(clock, "set_now"):
+                clock.set_now(persisted)
+            elif hasattr(clock, "_now"):
+                clock._now = persisted
+        except Exception:  # noqa: BLE001
+            return None
+        self._persist_market_clock(persisted)
+        return persisted
 
     # ------------------------------------------------------------------ injection / follow-up limits
     @staticmethod

@@ -39,6 +39,16 @@ class DeterministicClock:
             self._now = ensure_utc(value)
             return self._now
 
+    def restore(self, value: datetime | str) -> datetime:
+        """Restore a persisted market clock without moving it backwards."""
+        if isinstance(value, str):
+            value = datetime.fromisoformat(value)
+        value = ensure_utc(value)
+        with self._lock:
+            if value > self._now:
+                self._now = value
+            return self._now
+
 
 def stop_to_block_elapsed_seconds(started_monotonic: float) -> float:
     return max(0.0, time.monotonic() - started_monotonic)

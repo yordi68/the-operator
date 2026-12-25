@@ -36,6 +36,7 @@ from .simhours_mcp.frontdoor import SimHoursFrontDoor
 from .simhours_mcp.server import build_mcp_server
 from .simhours_mcp.signature import WebhookReplayStore, WebhookSignatureMiddleware
 from .simhours_mcp.world_services import build_world_services
+from .worker.scheduler import InternalScheduler
 from .worker.service import CommandRejected, OperatorService
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -142,7 +143,12 @@ def create_app(
     db.migrate()
     async_db = AsyncDatabase(settings.db_path)
     service = OperatorService(db=db, services=services, model=model, settings=settings)
+    try:
+        service.restore_market_clock()
+    except Exception:
+        pass
     frontdoor = SimHoursFrontDoor(service=service, settings=settings)
+    scheduler = InternalScheduler(service=service, frontdoor=frontdoor, settings=settings)
     mcp_server = build_mcp_server(frontdoor)
     mcp_starlette = mcp_server.streamable_http_app(
         streamable_http_path="/mcp",
@@ -156,6 +162,18 @@ def create_app(
         store=WebhookReplayStore(db),
     )
 
+    async def _scheduler_loop(runner: InternalScheduler) -> None:
+        while not runner._stop.is_set():
+            await asyncio.sleep(runner.interval)
+            if runner._stop.is_set():
+                break
+            try:
+                await asyncio.to_thread(runner.run_once)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                pass
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         settings.ensure_dirs()
@@ -164,11 +182,28 @@ def create_app(
             await asyncio.to_thread(frontdoor.reconnect_persisted_session)
         except Exception:
             pass
+        scheduler_task = None
+        if scheduler.enabled:
+            try:
+                await asyncio.to_thread(scheduler.startup_recovery)
+            except Exception:
+                pass
+            scheduler_task = asyncio.create_task(_scheduler_loop(scheduler))
         mcp_lifespan = mcp_starlette.router.lifespan_context(mcp_starlette)
         await mcp_lifespan.__aenter__()
         try:
             yield
         finally:
+            try:
+                scheduler.close()
+            except Exception:
+                pass
+            if scheduler_task is not None:
+                scheduler_task.cancel()
+                try:
+                    await scheduler_task
+                except (asyncio.CancelledError, Exception):
+                    pass
             try:
                 frontdoor.close()
             except Exception:
@@ -199,6 +234,7 @@ def create_app(
     app.state.model = model
     app.state.service = service
     app.state.frontdoor = frontdoor
+    app.state.scheduler = scheduler
     app.state.mcp_server = mcp_server
 
     def _require_local_profile() -> None:

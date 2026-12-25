@@ -121,6 +121,9 @@ class Settings:
     allow_unsigned: bool = False
     use_world_mcp: bool = False
     deliver_timeout_seconds: float = 60.0
+    scheduler_enabled: bool | None = None
+    heartbeat_interval_seconds: float = 30.0
+    scheduler_max_steps: int = 50
     world_tools: Mapping[str, str] = field(default_factory=dict)
     extra: Mapping[str, Any] = field(default_factory=dict)
 
@@ -155,6 +158,19 @@ class Settings:
                 or float(value) <= 0
             ):
                 raise ConfigError(f"{env_name} must be a positive number")
+        if (
+            not isinstance(self.heartbeat_interval_seconds, (int, float))
+            or isinstance(self.heartbeat_interval_seconds, bool)
+            or not math.isfinite(float(self.heartbeat_interval_seconds))
+            or float(self.heartbeat_interval_seconds) <= 0
+        ):
+            raise ConfigError("OPERATOR_HEARTBEAT_INTERVAL_SECONDS must be a positive number")
+        if (
+            not isinstance(self.scheduler_max_steps, int)
+            or isinstance(self.scheduler_max_steps, bool)
+            or self.scheduler_max_steps <= 0
+        ):
+            raise ConfigError("OPERATOR_SCHEDULER_MAX_STEPS must be a positive integer")
         for name, env_name in (
             ("spend_total_usd", "OPERATOR_SPEND_TOTAL_USD"),
             ("spend_daily_usd", "OPERATOR_SPEND_DAILY_USD"),
@@ -246,6 +262,28 @@ class Settings:
                 "no",
                 "off",
             }
+        scheduler_flag = env.get("OPERATOR_SCHEDULER_ENABLED")
+        if scheduler_flag is not None and scheduler_flag.strip():
+            kwargs["scheduler_enabled"] = scheduler_flag.strip().lower() not in {
+                "0",
+                "false",
+                "no",
+                "off",
+            }
+        if env.get("OPERATOR_HEARTBEAT_INTERVAL_SECONDS"):
+            try:
+                parsed_interval = float(str(env["OPERATOR_HEARTBEAT_INTERVAL_SECONDS"]).strip())
+                if parsed_interval > 0:
+                    kwargs["heartbeat_interval_seconds"] = parsed_interval
+            except ValueError:
+                pass
+        if env.get("OPERATOR_SCHEDULER_MAX_STEPS"):
+            try:
+                parsed_steps = int(str(env["OPERATOR_SCHEDULER_MAX_STEPS"]).strip())
+                if parsed_steps > 0:
+                    kwargs["scheduler_max_steps"] = parsed_steps
+            except ValueError:
+                pass
         if env.get("OPERATOR_DELIVER_TIMEOUT_SECONDS"):
             try:
                 kwargs["deliver_timeout_seconds"] = float(

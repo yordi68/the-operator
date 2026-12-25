@@ -151,21 +151,30 @@ class SimHoursFrontDoor:
             self.service.services, "clock", None
         )
         if clock is None:
-            return parsed
-        try:
-            current = clock.now()
-            if parsed <= current:
-                return current
-            if hasattr(clock, "set_now"):
-                return clock.set_now(parsed)
-            if hasattr(clock, "set"):
-                return clock.set(parsed)
-            if hasattr(clock, "_now"):
-                clock._now = parsed
-                return parsed
-        except Exception:  # noqa: BLE001
-            return None
-        return parsed
+            result = parsed
+        else:
+            try:
+                current = clock.now()
+                if parsed <= current:
+                    result = current
+                elif hasattr(clock, "set_now"):
+                    result = clock.set_now(parsed)
+                elif hasattr(clock, "set"):
+                    result = clock.set(parsed)
+                elif hasattr(clock, "_now"):
+                    clock._now = parsed
+                    result = parsed
+                else:
+                    result = parsed
+            except Exception:  # noqa: BLE001
+                return None
+        persist = getattr(self.service, "_persist_market_clock", None)
+        if callable(persist) and result is not None:
+            try:
+                persist(result)
+            except Exception:  # noqa: BLE001 - audit clock persistence is best effort
+                pass
+        return result
 
     @staticmethod
     def _normalize_answer(
@@ -817,6 +826,10 @@ class SimHoursFrontDoor:
             with self._state_lock:
                 self._executing.discard(event_id)
 
+    def recover_unfinished_events(self) -> list[dict[str, Any]]:
+        """Public startup recovery entry for interrupted Sim Hours deliveries."""
+        return self._recover_unfinished_events()
+
     def _recover_unfinished_events(
         self, *, exclude_event_id: str | None = None
     ) -> list[dict[str, Any]]:
@@ -870,13 +883,24 @@ class SimHoursFrontDoor:
         if kind == "tick":
             if parsing.parse_iso(virtual_now) is None:
                 return {"status": "deferred", "summary": "missing_or_invalid_virtual_now"}
-            heartbeat = self.service.heartbeat_tick()
-            if heartbeat.get("stopped"):
-                return {
-                    "status": "handled",
-                    "summary": "operator stopped; heartbeat made no model calls",
-                }
-            processing = self.service.run_until_idle()
+            lock = getattr(self.service, "_lock", None)
+            if lock is not None:
+                with lock:
+                    heartbeat = self.service.heartbeat_tick()
+                    if heartbeat.get("stopped"):
+                        return {
+                            "status": "handled",
+                            "summary": "operator stopped; heartbeat made no model calls",
+                        }
+                    processing = self.service.run_until_idle()
+            else:
+                heartbeat = self.service.heartbeat_tick()
+                if heartbeat.get("stopped"):
+                    return {
+                        "status": "handled",
+                        "summary": "operator stopped; heartbeat made no model calls",
+                    }
+                processing = self.service.run_until_idle()
             summary = (
                 f"heartbeat={json.dumps(heartbeat, sort_keys=True)} "
                 f"processed={processing.get('processed', 0)} "
