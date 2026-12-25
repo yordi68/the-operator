@@ -80,3 +80,52 @@ def test_an_unapproved_discount_demand_is_handed_to_the_owner(agent):
 ])
 def test_ordinary_mail_is_not_handed_over(agent, body):
     assert not _answered(agent, body)
+
+
+# ------------------------------------------------------------------ R-03
+def _front_with_world(db, agent, failures):
+    """A front door whose world answers only after ``failures`` connection errors."""
+    front = market.make_frontdoor(db, agent, [])
+    front._market = None
+    front.market_model_factory = lambda: object()
+    front.world_retry_waits = (0, 0)
+    attempts = []
+
+    def connect(run_id, url, token):
+        attempts.append(url)
+        if len(attempts) > failures:
+            front._world_transport, front._market = agent.transport, agent
+
+    front._connect_world = connect
+    front._lift_earlier_run_stop = lambda run_id: None
+    front._kickoff_market = lambda: None
+    agent.brief_owners = lambda: None
+    return front, attempts
+
+
+def _start(front):
+    return front.start_session(
+        run_id="run-502", client_name="Client", brief="Brief", goal={}, virtual_now=market.START,
+        world={"mcp_url": "http://world.invalid/mcp", "operator_token": "test"},
+    )
+
+
+def test_a_world_error_at_session_start_is_retried_at_once(db):
+    agent = market.build(db)
+    front, attempts = _front_with_world(db, agent, failures=2)
+    assert _start(front)["accepted"]
+    assert len(attempts) == 3 and front._market is agent
+
+
+def test_events_wait_for_the_world_and_never_reach_the_old_pipeline(db):
+    agent = market.build(db)
+    agent._run_role = lambda role, task, event_id: "replied"
+    front, attempts = _front_with_world(db, agent, failures=4)
+    front._handle_mail = lambda *a: pytest.fail("the old pipeline handled a market event")
+    assert _start(front)["accepted"]  # three attempts, all refused
+    assert front._market is None
+    send = dict(event_id="MW-01", kind="mail.received", virtual_now=market.START, payload=market.mail("Hello?"))
+    assert front.deliver(**send)["status"] == "deferred"
+    assert market.status_of(db, "MW-01") != "done"
+    assert front.deliver(**send)["status"] == "handled"  # the world is back
+    assert agent._records("inbound", "p1_cto")

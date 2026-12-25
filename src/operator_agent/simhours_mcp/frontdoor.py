@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+import time
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from datetime import datetime, timezone
 from typing import Any
@@ -385,13 +386,16 @@ class SimHoursFrontDoor:
                 client_name=str(client_name),
             )
             self._connect_world(run_id, mcp_url, operator_token)
+            for wait in self.world_retry_waits:  # a gateway error often passes at once
+                if self._world_transport is not None:
+                    break
+                time.sleep(wait)
+                self._connect_world(run_id, mcp_url, operator_token)
             if self._market is not None:
-                try:
-                    self._market.brief_owners()
-                except Exception as exc:  # noqa: BLE001 - outreach still runs
-                    self._trace("market_owner_brief_error", error_type=type(exc).__name__)
-                self._executor.submit(self._kickoff_market)
+                self._begin_market()
                 return answer
+            if self._world_transport is None and self.market_model_factory() is not None:
+                return answer  # a market run: the next event tries the world again
             try:
                 self.service.apply_session_brief(
                     run_id, brief, goal, products, owner_brief_id
@@ -404,6 +408,32 @@ class SimHoursFrontDoor:
                 )
             self._discover_prospects(run_id, brief, goal, products)
         return answer
+
+    world_retry_waits: tuple[float, ...] = (1.0, 3.0)
+
+    def _begin_market(self) -> None:
+        try:
+            self._market.brief_owners()
+        except Exception as exc:  # noqa: BLE001 - outreach still runs
+            self._trace("market_owner_brief_error", error_type=type(exc).__name__)
+        self._executor.submit(self._kickoff_market)
+
+    def _market_world_missing(self) -> bool:
+        """Reconnect a market run whose world never answered. True while it still has not."""
+        if self._world_transport is not None:
+            return False
+        row = self.db.fetch_one(
+            "SELECT run_id, world_url, world_token FROM simhours_sessions "
+            "WHERE status IN ('open','stopped') ORDER BY created_at DESC, rowid DESC LIMIT 1"
+        )
+        if row is None or not row["world_url"] or self.market_model_factory() is None:
+            return False
+        with self._state_lock:
+            if self._world_transport is None and not self._closed:
+                self._connect_world(str(row["run_id"]), str(row["world_url"]), str(row["world_token"]))
+                if self._market is not None:
+                    self._begin_market()
+        return self._world_transport is None
 
     def _rebind_world_if_needed(
         self, run_id: str, mcp_url: str, operator_token: str, *, source: str
@@ -970,6 +1000,8 @@ class SimHoursFrontDoor:
         self, event_id: str, kind: str, virtual_now: Any, payload: dict[str, Any]
     ) -> dict[str, Any]:
         self._trace("deliver_received", event_id=event_id, kind=kind)
+        if self._market is None and self._market_world_missing():
+            return {"status": "deferred", "retry": True, "summary": "world not reachable yet; will retry"}
         if self._market is not None:
             return self._market.handle(event_id, kind, payload)
         if kind == "tick":
