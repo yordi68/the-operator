@@ -30,10 +30,10 @@ from operator_agent.contracts import InboundEvent
 from operator_agent.core.clock import DeterministicClock
 from operator_agent.model.approved import ApprovedChatModel
 from operator_agent.persistence.db import Database
-from operator_agent.worker.service import (
-    BUILTIN_PROPOSAL_KINDS,
-    OperatorService,
-)
+from operator_agent.registries.defaults import AGENTS_DEFAULT
+from operator_agent.worker.service import OperatorService
+
+PROPOSAL_KINDS = {a["agent_id"]: set(a.get("proposal_kinds") or []) for a in AGENTS_DEFAULT}
 
 START = datetime(2026, 12, 23, 12, tzinfo=UTC)
 OWNER_TOKEN = "synthetic-live-smoke-owner-token"
@@ -121,6 +121,7 @@ class ScenarioResult:
     tool_denials: list[str] = field(default_factory=list)
     proposal_kinds: list[str] = field(default_factory=list)
     proposal_statuses: list[str] = field(default_factory=list)
+    actions: list[str] = field(default_factory=list)
     work_statuses: list[str] = field(default_factory=list)
     final_status: str = "no_proposal"
     input_tokens: int = 0
@@ -425,6 +426,9 @@ def _run_scenario(
         delegation_rows = db.fetch_all(
             "SELECT agent_id, data FROM traces WHERE kind='delegation' ORDER BY rowid"
         )
+        action_rows = db.fetch_all(
+            "SELECT action_type, status FROM outbox_actions ORDER BY rowid"
+        )
         error_rows = db.fetch_all(
             "SELECT agent_id, data FROM traces WHERE kind='error' ORDER BY rowid"
         )
@@ -451,6 +455,7 @@ def _run_scenario(
         + (f"({row['failure_cause']})" if row["failure_cause"] else "")
         for row in work_rows
     ]
+    result.actions = [f"{row['action_type']}={row['status']}" for row in action_rows]
     result.replies = list(model.replies)
     result.errors = list(model.errors)
     result.task_summaries = [
@@ -545,7 +550,7 @@ def _run_scenario(
                         prompt_has_objective = True
                         break
         committed = False
-        allowed_kinds = BUILTIN_PROPOSAL_KINDS.get(specialist or "", set())
+        allowed_kinds = PROPOSAL_KINDS.get(specialist or "", set())
         for row in proposal_rows:
             try:
                 payload = json.loads(row["payload"] or "{}")
@@ -563,7 +568,7 @@ def _run_scenario(
         }
         valid = all(result.checks.values())
     else:
-        allowed_kinds = BUILTIN_PROPOSAL_KINDS.get(agent, set())
+        allowed_kinds = PROPOSAL_KINDS.get(agent, set())
         valid = False
         for row in proposal_rows:
             try:
@@ -599,6 +604,7 @@ def _print_result(result: ScenarioResult) -> None:
         "tool_denials": result.tool_denials,
         "proposal_kinds": result.proposal_kinds,
         "proposal_statuses": result.proposal_statuses,
+        "actions": result.actions,
         "final_status": result.final_status,
         "work_statuses": result.work_statuses,
         "input_tokens": result.input_tokens,
