@@ -5376,12 +5376,86 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         ]
         goal_payload: dict[str, Any] | None = None
         progress_ratio: float | None = None
+        risk_level = "unknown"
+        at_risk: bool | None = None
+        risk_statement = "Risk unknown: no active goal with a target window."
         if goal_row is not None:
             now = self._now()
             start = parse_iso(goal_row["window_start"]) if goal_row["window_start"] else None
             end = parse_iso(goal_row["window_end"]) if goal_row["window_end"] else None
             target = float(goal_row["target"] or 0)
             progress_ratio = round(qualified / target, 6) if target else None
+            days_elapsed = (
+                round((now - start).total_seconds() / 86400.0, 3)
+                if start is not None
+                else None
+            )
+            days_remaining = (
+                round((end - now).total_seconds() / 86400.0, 3)
+                if end is not None
+                else None
+            )
+            days_total: float | None = None
+            expected_progress: float | None = None
+            pace_ratio: float | None = None
+            projected_final: float | None = None
+            if start is not None and end is not None and end > start and target > 0:
+                total_seconds = (end - start).total_seconds()
+                elapsed_seconds = max(
+                    0.0, min(total_seconds, (now - start).total_seconds())
+                )
+                days_total = round(total_seconds / 86400.0, 3)
+                elapsed_days = round(elapsed_seconds / 86400.0, 3)
+                expected_progress = round(target * elapsed_seconds / total_seconds, 6)
+                pace_ratio = (
+                    round(qualified / expected_progress, 6)
+                    if expected_progress > 0
+                    else None
+                )
+                projected_final = (
+                    round(qualified / elapsed_seconds * total_seconds, 6)
+                    if elapsed_seconds > 0
+                    else None
+                )
+                if now >= end:
+                    at_risk = qualified + 1e-9 < target
+                    if at_risk:
+                        risk_level = "at_risk"
+                        gap = round(target - qualified, 6)
+                        risk_statement = (
+                            f"AT RISK: the goal window has closed at {qualified} of "
+                            f"{target:g} ({gap:g} short)."
+                        )
+                    else:
+                        risk_level = "achieved"
+                        risk_statement = (
+                            f"Goal window closed and target met: {qualified} of {target:g}."
+                        )
+                elif qualified + 1e-9 < expected_progress:
+                    at_risk = True
+                    risk_level = "at_risk"
+                    gap = round(expected_progress - qualified, 6)
+                    risk_statement = (
+                        f"AT RISK: behind the expected pace ({qualified} booked vs "
+                        f"{expected_progress:.2f} expected by day {elapsed_days:.1f} "
+                        f"of {days_total:.1f}; {gap:g} behind)."
+                    )
+                elif qualified > expected_progress + 1e-9:
+                    at_risk = False
+                    risk_level = "ahead"
+                    risk_statement = (
+                        f"On track and ahead of pace: {qualified} booked vs "
+                        f"{expected_progress:.2f} expected by day {elapsed_days:.1f} "
+                        f"of {days_total:.1f}."
+                    )
+                else:
+                    at_risk = False
+                    risk_level = "on_track"
+                    risk_statement = (
+                        f"On track: {qualified} booked matches the expected pace "
+                        f"{expected_progress:.2f} by day {elapsed_days:.1f} "
+                        f"of {days_total:.1f}."
+                    )
             goal_payload = {
                 "goal_id": goal_row["goal_id"],
                 "metric": goal_row["metric"],
@@ -5391,16 +5465,15 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 "counting_rule": goal_row["counting_rule"],
                 "qualified_calls": qualified,
                 "progress_ratio": progress_ratio,
-                "days_elapsed": (
-                    round((now - start).total_seconds() / 86400.0, 3)
-                    if start is not None
-                    else None
-                ),
-                "days_remaining": (
-                    round((end - now).total_seconds() / 86400.0, 3)
-                    if end is not None
-                    else None
-                ),
+                "days_elapsed": days_elapsed,
+                "days_remaining": days_remaining,
+                "days_total": days_total,
+                "expected_progress": expected_progress,
+                "pace_ratio": pace_ratio,
+                "projected_final": projected_final,
+                "at_risk": at_risk,
+                "risk_level": risk_level,
+                "risk_statement": risk_statement,
             }
         forecast_summary = {
             "count": len(forecasts),
@@ -5416,6 +5489,9 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             "goal_metric": goal_row["metric"] if goal_row else None,
             "goal_target": goal_row["target"] if goal_row else None,
             "goal": goal_payload,
+            "risk_level": risk_level,
+            "at_risk": at_risk,
+            "risk_statement": risk_statement,
             "qualified_calls": qualified,
             "total_prospects": total,
             "stages": stages,
@@ -5424,6 +5500,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             "summary": (
                 f"{qualified} qualified call(s) booked against target "
                 f"{goal_row['target'] if goal_row else 0} across {total} prospects; "
+                f"{risk_statement} "
                 f"{len(evaluated)} forecast(s) evaluated; "
                 f"model spend ${spend:.4f}."
             ),
