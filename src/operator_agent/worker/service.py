@@ -2397,6 +2397,73 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
     def _approval_row(self, conn, approval_id: str):
         return conn.execute("SELECT * FROM approvals WHERE approval_id=?", (approval_id,)).fetchone()
 
+    def _record_owner_feedback(
+        self,
+        conn,
+        *,
+        action,
+        decision: str,
+        reason: str,
+        actor_id: str,
+        command_id: str,
+        approval_id: str | None = None,
+        now_iso: str | None = None,
+    ) -> str | None:
+        """Write an owner decision as prospect-scoped (or business-scoped) memory."""
+        if action is None:
+            return None
+        now_iso = now_iso or self._now_iso()
+        action_type = str(action["action_type"] or "unknown")
+        try:
+            payload = json.loads(action["payload"] or "{}")
+        except Exception:  # noqa: BLE001
+            payload = {}
+        template_id = payload.get("template_id")
+        prospect_id = action["prospect_id"]
+        if prospect_id:
+            scope, scope_id = "prospect", prospect_id
+        else:
+            scope, scope_id = "business", "owner"
+        value = f"{decision}: {reason or decision}"
+        entry_id = remember(
+            conn,
+            scope=scope,
+            scope_id=scope_id,
+            key=f"owner_feedback:{action_type}",
+            value=value,
+            source=f"owner_command:{command_id}",
+            observed_at=now_iso,
+            source_type="owner_feedback",
+            meta={
+                "decision": decision,
+                "action_type": action_type,
+                "template_id": template_id,
+                "prospect_id": prospect_id,
+                "action_id": action["action_id"],
+                "actor": actor_id,
+            },
+        )
+        self._trace(
+            conn,
+            TraceKind.MEMORY,
+            work_item_id=action["work_item_id"],
+            prospect_id=prospect_id,
+            action_id=action["action_id"],
+            data={
+                "event": "owner_feedback_recorded",
+                "decision": decision,
+                "action_type": action_type,
+                "template_id": template_id,
+                "reason": reason,
+                "entry_id": entry_id,
+                "scope": scope,
+                "scope_id": scope_id,
+                "actor": actor_id,
+                "approval_id": approval_id,
+            },
+        )
+        return entry_id
+
     def _cmd_approve_action(self, conn, principal: Principal, cmd: ApproveActionCommand) -> dict[str, Any]:
         now = self._now()
         now_iso = iso(now)
@@ -2468,6 +2535,26 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 "revision": approval["revision"],
             },
         )
+        # A later approval of the same action type clears an earlier rejection
+        # note for that prospect so it no longer blocks future work.
+        if action["prospect_id"]:
+            prior = conn.execute(
+                "SELECT value FROM memory_entries WHERE scope='prospect' AND scope_id=? "
+                "AND key=? AND forgotten=0 AND tombstone=0 AND superseded_by IS NULL "
+                "ORDER BY observed_at DESC, rowid DESC LIMIT 1",
+                (action["prospect_id"], f"owner_feedback:{action['action_type']}"),
+            ).fetchone()
+            if prior is not None and str(prior["value"]).startswith("rejected:"):
+                self._record_owner_feedback(
+                    conn,
+                    action=action,
+                    decision="approved",
+                    reason=cmd.note or "owner approved action",
+                    actor_id=principal.actor_id,
+                    command_id=cmd.command_id,
+                    approval_id=cmd.approval_id,
+                    now_iso=now_iso,
+                )
         return {"status": "applied", "approval_id": cmd.approval_id, "action_id": action["action_id"],
                 "action_status": "eligible"}
 
@@ -2479,6 +2566,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             raise CommandRejected(f"approval_not_pending:{approval['status']}")
         now_iso = self._now_iso()
         reason = cmd.reason or "rejected_by_owner"
+        action = self._action_row(conn, approval["action_id"])
         conn.execute("UPDATE approvals SET status='rejected', approved_by=?, decided_at=?, reason=? WHERE approval_id=?",
                      (principal.actor_id, now_iso, reason, cmd.approval_id))
         conn.execute("UPDATE outbox_actions SET status='rejected', held_reason=?, updated_at=? WHERE action_id=?",
@@ -2486,6 +2574,16 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         self._trace(conn, TraceKind.POLICY_DECISION, action_id=approval["action_id"],
                     data={"event": "owner_rejected", "approval_id": cmd.approval_id, "reason": reason,
                           "actor": principal.actor_id})
+        self._record_owner_feedback(
+            conn,
+            action=action,
+            decision="rejected",
+            reason=reason,
+            actor_id=principal.actor_id,
+            command_id=cmd.command_id,
+            approval_id=cmd.approval_id,
+            now_iso=now_iso,
+        )
         return {"status": "applied", "approval_id": cmd.approval_id, "reason": reason}
 
     def _cmd_reject_draft(self, conn, principal: Principal, cmd: RejectDraftCommand) -> dict[str, Any]:
@@ -2502,6 +2600,15 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                      (reason, cmd.action_id))
         self._trace(conn, TraceKind.POLICY_DECISION, action_id=cmd.action_id, prospect_id=action["prospect_id"],
                     data={"event": "draft_rejected", "reason": reason, "actor": principal.actor_id})
+        self._record_owner_feedback(
+            conn,
+            action=action,
+            decision="rejected",
+            reason=reason,
+            actor_id=principal.actor_id,
+            command_id=cmd.command_id,
+            now_iso=now_iso,
+        )
         return {"status": "applied", "action_id": cmd.action_id, "reason": reason}
 
     def _cmd_edit_draft(self, conn, principal: Principal, cmd: EditDraftCommand) -> dict[str, Any]:
@@ -2595,15 +2702,41 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             now_iso=now_iso,
         )
         if template_id:
-            remember(
+            edit_scope, edit_scope_id = (
+                ("prospect", action["prospect_id"])
+                if action["prospect_id"]
+                else ("business", "owner")
+            )
+            edit_entry_id = remember(
                 conn,
-                scope="business",
-                scope_id="owner",
+                scope=edit_scope,
+                scope_id=edit_scope_id,
                 key=f"owner_edit:{template_id}",
                 value=cmd.new_free_text,
                 source=f"owner_command:{cmd.command_id}",
                 observed_at=now_iso,
                 source_type="owner_edit",
+                meta={
+                    "template_id": template_id,
+                    "prospect_id": action["prospect_id"],
+                    "action_id": cmd.action_id,
+                    "actor": principal.actor_id,
+                },
+            )
+            self._trace(
+                conn,
+                TraceKind.MEMORY,
+                action_id=cmd.action_id,
+                work_item_id=action["work_item_id"],
+                prospect_id=action["prospect_id"],
+                data={
+                    "event": "owner_edit_recorded",
+                    "template_id": template_id,
+                    "entry_id": edit_entry_id,
+                    "scope": edit_scope,
+                    "scope_id": edit_scope_id,
+                    "actor": principal.actor_id,
+                },
             )
         self._trace(
             conn,
@@ -4859,7 +4992,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             "objections": product.objections,
         }
 
-    def _business_context(self, conn) -> dict[str, Any]:
+    def _business_context(self, conn, prospect_id: str | None = None) -> dict[str, Any]:
         owner = self.registry.owner()
         products = []
         for record in self.registry.list_records("product"):
@@ -4881,13 +5014,29 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         goal_row = conn.execute("SELECT * FROM goals WHERE active=1 ORDER BY created_at DESC LIMIT 1").fetchone()
         goal = dict(goal_row) if goal_row else None
         edit_rows = conn.execute(
-            "SELECT key, value FROM memory_entries WHERE scope='business' AND scope_id='owner' AND forgotten=0 "
-            "AND superseded_by IS NULL AND key LIKE 'owner_edit:%' ORDER BY rowid"
+            "SELECT key, value FROM memory_entries WHERE forgotten=0 AND tombstone=0 "
+            "AND superseded_by IS NULL AND key LIKE 'owner_edit:%' "
+            "AND ((scope='business' AND scope_id='owner') "
+            "OR (scope='prospect' AND scope_id=?)) "
+            "ORDER BY CASE WHEN scope='business' THEN 0 ELSE 1 END, observed_at, rowid",
+            (prospect_id or "",),
         ).fetchall()
         notes: dict[str, list[str]] = {}
         for row in edit_rows:
             template_id = row["key"].split("owner_edit:", 1)[1]
             notes.setdefault(template_id, []).append(row["value"])
+        feedback_rows = conn.execute(
+            "SELECT key, value FROM memory_entries WHERE forgotten=0 AND tombstone=0 "
+            "AND superseded_by IS NULL AND key LIKE 'owner_feedback:%' "
+            "AND ((scope='business' AND scope_id='owner') "
+            "OR (scope='prospect' AND scope_id=?)) "
+            "ORDER BY CASE WHEN scope='business' THEN 0 ELSE 1 END, observed_at, rowid",
+            (prospect_id or "",),
+        ).fetchall()
+        feedback: dict[str, str] = {}
+        for row in feedback_rows:
+            target = row["key"].split("owner_feedback:", 1)[1]
+            feedback[target] = row["value"]
         return {
             "owner": {
                 "owner_id": owner.owner_id,
@@ -4905,6 +5054,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             "templates": templates,
             "goal": goal,
             "owner_edit_notes": notes,
+            "owner_feedback": feedback,
         }
 
     def _prospect_dict(self, conn, prospect_id: str | None) -> dict[str, Any] | None:
@@ -4997,8 +5147,8 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         now = self._now()
         now_iso = iso(now)
         with self.db.read() as conn:
-            business = self._business_context(conn)
             prospect_id = work["prospect_id"]
+            business = self._business_context(conn, prospect_id)
             prospect = self._prospect_dict(conn, prospect_id)
             contact_id = (
                 work_payload.get("contact_id")
@@ -5241,6 +5391,12 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             "open_work_items": int(conn.execute("SELECT COUNT(*) AS c FROM work_items WHERE status IN ('queued','processing','deferred')").fetchone()["c"]),
         }
 
+    _FORECAST_LEARNING_ALPHA = 0.5
+
+    @staticmethod
+    def _forecast_learning_key(subject: str) -> str:
+        return f"learning:forecast_correction:{subject}"
+
     def record_forecast(
         self,
         *,
@@ -5252,8 +5408,26 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         """Record a forecast/assumption row before the activity it predicts."""
         forecast_id = self._id("fc")
         now_iso = self._now_iso()
-        predicted_value = round(float(predicted), 6)
+        raw_predicted = round(float(predicted), 6)
+        predicted_value = raw_predicted
+        learned_adjustment = 0.0
+        learning_entry_id: str | None = None
+        learning_key = self._forecast_learning_key(subject)
         with self._write_tx() as conn:
+            learning = conn.execute(
+                "SELECT entry_id, value FROM memory_entries WHERE scope='business' "
+                "AND scope_id='owner' AND key=? AND forgotten=0 AND tombstone=0 "
+                "AND superseded_by IS NULL ORDER BY observed_at DESC, rowid DESC LIMIT 1",
+                (learning_key,),
+            ).fetchone()
+            if learning is not None:
+                try:
+                    learned_adjustment = round(float(json.loads(learning["value"]).get("adjustment") or 0.0), 6)
+                except Exception:  # noqa: BLE001
+                    learned_adjustment = 0.0
+                if learned_adjustment:
+                    learning_entry_id = learning["entry_id"]
+                    predicted_value = round(max(0.0, raw_predicted + learned_adjustment), 6)
             conn.execute(
                 "INSERT INTO forecasts(forecast_id, subject, predicted, assumptions, plan_ref, created_at) "
                 "VALUES(?,?,?,?,?,?)",
@@ -5267,15 +5441,35 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                     "forecast_id": forecast_id,
                     "subject": subject,
                     "predicted": predicted_value,
+                    "raw_predicted": raw_predicted,
+                    "learned_adjustment": learned_adjustment,
+                    "learning_entry_id": learning_entry_id,
                     "assumptions": assumptions,
                     "plan_ref": plan_ref,
                 },
             )
+            if learned_adjustment:
+                self._trace(
+                    conn,
+                    TraceKind.GOAL,
+                    data={
+                        "event": "forecast_learning_applied",
+                        "forecast_id": forecast_id,
+                        "subject": subject,
+                        "raw_predicted": raw_predicted,
+                        "adjustment": learned_adjustment,
+                        "predicted": predicted_value,
+                        "entry_id": learning_entry_id,
+                    },
+                )
         return {
             "status": "applied",
             "forecast_id": forecast_id,
             "subject": subject,
             "predicted": predicted_value,
+            "raw_predicted": raw_predicted,
+            "learned_adjustment": learned_adjustment,
+            "learning_entry_id": learning_entry_id,
             "assumptions": assumptions,
             "plan_ref": plan_ref,
             "created_at": now_iso,
@@ -5285,6 +5479,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         """Attach an observed outcome and signed error to a recorded forecast."""
         actual = round(float(outcome), 6)
         now_iso = self._now_iso()
+        learning_recorded: dict[str, Any] | None = None
         with self._write_tx() as conn:
             row = conn.execute(
                 "SELECT * FROM forecasts WHERE forecast_id=?", (forecast_id,)
@@ -5309,7 +5504,84 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                     "plan_ref": row["plan_ref"],
                 },
             )
-        return {
+            if abs(error) > 1e-9:
+                learning_key = self._forecast_learning_key(str(row["subject"]))
+                prior = conn.execute(
+                    "SELECT value FROM memory_entries WHERE scope='business' AND scope_id='owner' "
+                    "AND key=? AND forgotten=0 AND tombstone=0 AND superseded_by IS NULL "
+                    "ORDER BY observed_at DESC, rowid DESC LIMIT 1",
+                    (learning_key,),
+                ).fetchone()
+                prior_adjustment = 0.0
+                prior_samples = 0
+                if prior is not None:
+                    try:
+                        prior_data = json.loads(prior["value"])
+                        prior_adjustment = float(prior_data.get("adjustment") or 0.0)
+                        prior_samples = int(prior_data.get("samples") or 0)
+                    except Exception:  # noqa: BLE001
+                        prior_adjustment = 0.0
+                        prior_samples = 0
+                adjustment = round(
+                    (1.0 - self._FORECAST_LEARNING_ALPHA) * prior_adjustment
+                    + self._FORECAST_LEARNING_ALPHA * error,
+                    6,
+                )
+                samples = prior_samples + 1
+                entry_id = remember(
+                    conn,
+                    scope="business",
+                    scope_id="owner",
+                    key=learning_key,
+                    value=json.dumps(
+                        {
+                            "subject": row["subject"],
+                            "adjustment": adjustment,
+                            "last_error": error,
+                            "predicted": float(row["predicted"]),
+                            "outcome": actual,
+                            "forecast_id": forecast_id,
+                            "samples": samples,
+                        },
+                        sort_keys=True,
+                    ),
+                    source=f"forecast:{forecast_id}",
+                    observed_at=now_iso,
+                    source_type="forecast_learning",
+                    meta={
+                        "forecast_id": forecast_id,
+                        "subject": row["subject"],
+                        "predicted": float(row["predicted"]),
+                        "outcome": actual,
+                        "error": error,
+                        "adjustment": adjustment,
+                        "samples": samples,
+                    },
+                )
+                learning_recorded = {
+                    "entry_id": entry_id,
+                    "adjustment": adjustment,
+                    "samples": samples,
+                }
+                self._trace(
+                    conn,
+                    TraceKind.MEMORY,
+                    data={
+                        "event": "forecast_learning_recorded",
+                        "forecast_id": forecast_id,
+                        "subject": row["subject"],
+                        "predicted": float(row["predicted"]),
+                        "outcome": actual,
+                        "error": error,
+                        "direction": "over" if error < 0 else "under",
+                        "adjustment": adjustment,
+                        "samples": samples,
+                        "entry_id": entry_id,
+                        "scope": "business",
+                        "scope_id": "owner",
+                    },
+                )
+        result = {
             "status": "applied",
             "forecast_id": forecast_id,
             "predicted": float(row["predicted"]),
@@ -5317,6 +5589,9 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             "error": error,
             "evaluated_at": now_iso,
         }
+        if learning_recorded is not None:
+            result["learning"] = learning_recorded
+        return result
 
     def _report_data(self, conn) -> dict[str, Any]:
         goal_row = conn.execute(

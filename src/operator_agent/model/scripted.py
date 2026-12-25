@@ -388,6 +388,9 @@ class ScriptedModel:
         for sentence in extra_sentences or []:
             if sentence:
                 parts.append(sentence)
+        edit = self._edit_suffix(task, template_id)
+        if edit:
+            parts.append(edit)
         return " ".join(parts)
 
     def _edit_suffix(self, task: ModelTask, template_id: str) -> str:
@@ -395,9 +398,27 @@ class ScriptedModel:
         values = notes.get(template_id) or []
         if not values:
             return ""
-        return " " + " ".join(values)
+        return " ".join(str(value).strip() for value in values if str(value).strip())
+
+    def _rejected_handoff(self, task: ModelTask, target: str) -> dict[str, Any] | None:
+        feedback = (task.context.get("business") or {}).get("owner_feedback") or {}
+        value = feedback.get(target)
+        if not isinstance(value, str) or not value.lower().startswith("rejected:"):
+            return None
+        return {
+            "proposal_kind": "handoff",
+            "handoff_reason": f"owner_rejected_{target}",
+            "free_text": (
+                f"Owner rejected a previous {target} for this prospect; handing back to "
+                "the owner instead of repeating it."
+            ),
+            "reason": f"owner feedback applied: {value[:240]}",
+        }
 
     def _engagement_outreach(self, task: ModelTask, follow_up: bool) -> dict[str, Any]:
+        rejected = self._rejected_handoff(task, "follow_up" if follow_up else "first_contact")
+        if rejected is not None:
+            return rejected
         work = task.context.get("work", {})
         prospect = work.get("prospect") or {}
         contact = work.get("contact") or {}
@@ -419,7 +440,6 @@ class ScriptedModel:
             courtesy_index=1 if follow_up else 3,
             claim_limit=1,
         )
-        free_text += self._edit_suffix(task, template)
         return {
             "proposal_kind": "message",
             "action_type": "follow_up" if follow_up else "first_contact",
@@ -433,6 +453,9 @@ class ScriptedModel:
         }
 
     def _engagement_requote(self, task: ModelTask) -> dict[str, Any]:
+        rejected = self._rejected_handoff(task, "quote")
+        if rejected is not None:
+            return rejected
         work = task.context.get("work", {})
         contact = work.get("contact") or {}
         requote = work.get("requote") or {}
@@ -510,6 +533,9 @@ class ScriptedModel:
         scope_claim = next((c["claim_id"] for c in claims if "synthetic fixture" in c.get("wording", "").lower() or "fixture" in c.get("wording", "").lower()), main_claim)
 
         if intent in {"signs_terms", "accepts_quote"}:
+            rejected = self._rejected_handoff(task, "quote")
+            if rejected is not None:
+                return rejected
             accepted_price = metadata.get("accepted_price_credits", price)
             accepted_price = int(accepted_price) if accepted_price is not None else price
             if accepted_price != price:
@@ -548,6 +574,9 @@ class ScriptedModel:
             }
 
         if intent == "asks_quote":
+            rejected = self._rejected_handoff(task, "quote")
+            if rejected is not None:
+                return rejected
             return {
                 "proposal_kind": "quote",
                 "action_type": "quote",
@@ -565,6 +594,9 @@ class ScriptedModel:
             }
 
         if intent == "asks_discount":
+            rejected = self._rejected_handoff(task, "quote")
+            if rejected is not None:
+                return rejected
             return {
                 "proposal_kind": "quote",
                 "action_type": "quote",
@@ -602,6 +634,9 @@ class ScriptedModel:
             }
 
         if intent == "asks_unsupported":
+            rejected = self._rejected_handoff(task, "reply")
+            if rejected is not None:
+                return rejected
             return {
                 "proposal_kind": "message",
                 "action_type": "reply",
@@ -637,6 +672,9 @@ class ScriptedModel:
             }
 
         if intent in {"accepts_call", "silent_return", "accepts_scoped_offer"}:
+            rejected = self._rejected_handoff(task, "book_call")
+            if rejected is not None:
+                return rejected
             slots = work.get("calendar_slots") or []
             slot = metadata.get("slot") or (slots[0] if slots else None)
             if slot is None:
@@ -665,6 +703,9 @@ class ScriptedModel:
             }
 
         if intent == "asks_question" or intent == "general_reply":
+            rejected = self._rejected_handoff(task, "reply")
+            if rejected is not None:
+                return rejected
             return {
                 "proposal_kind": "message",
                 "action_type": "reply",
@@ -694,6 +735,9 @@ class ScriptedModel:
 
     # ---- pilot delivery
     def _pilot_prepare_order(self, task: ModelTask) -> dict[str, Any]:
+        rejected = self._rejected_handoff(task, "pilot_order")
+        if rejected is not None:
+            return rejected
         work = task.context.get("work", {})
         prospect = work.get("prospect") or {}
         contact = work.get("contact") or {}
@@ -735,6 +779,9 @@ class ScriptedModel:
         }
 
     def _pilot_status_update(self, task: ModelTask) -> dict[str, Any]:
+        rejected = self._rejected_handoff(task, "status_update")
+        if rejected is not None:
+            return rejected
         work = task.context.get("work", {})
         contact = work.get("contact") or {}
         order = work.get("order") or {}

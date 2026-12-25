@@ -250,8 +250,14 @@ class ContextAssembler:
                 {"product_id": p["product_id"], "capacity": p.get("capacity", {})}
                 for p in raw_business.get("products", [])
             ]
-        if raw_business.get("owner_edit_notes") and sources & {"product_offer", "offer_claims", "terms"}:
+        if raw_business.get("owner_edit_notes") and sources & {
+            "product_offer", "offer_claims", "terms", "product_terms", "owner_rules"
+        }:
             business["owner_edit_notes"] = raw_business["owner_edit_notes"]
+        if raw_business.get("owner_feedback") and sources & {
+            "product_offer", "offer_claims", "terms", "product_terms", "owner_rules"
+        }:
+            business["owner_feedback"] = raw_business["owner_feedback"]
 
         # ---- filter work data by allowed sources
         work: dict[str, Any] = {}
@@ -413,7 +419,9 @@ class ContextAssembler:
                     source=None if key != "latest_event" else f"event:{work.get('latest_event', {}).get('event_id')}",
                 )
         if "owner_edit_notes" in business:
-            add("owner_edit_notes", business["owner_edit_notes"], 5)
+            add("owner_edit_notes", business["owner_edit_notes"], 1)
+        if "owner_feedback" in business:
+            add("owner_feedback", business["owner_feedback"], 1)
 
         # memory facts are lowest priority structured facts; they can be dropped under budget pressure
         if "memory_facts" in work and work["memory_facts"]:
