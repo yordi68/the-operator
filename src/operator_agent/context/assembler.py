@@ -615,6 +615,7 @@ class ContextAssembler:
                     "tokens": s["tokens"],
                     "source_ids": s["source_ids"][:50],
                     "protected": s["protected"],
+                    "text": s["text"],
                 }
                 for s in sections
             ],

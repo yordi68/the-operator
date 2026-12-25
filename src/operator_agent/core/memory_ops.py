@@ -747,6 +747,27 @@ def forget_in_transaction(
             (redacted_origin,),
         )
 
+    # Context traces now carry the text that entered each agent's context.
+    # Scrub any trace row that still contains the forgotten subject's terms
+    # outside the rows already redacted by prospect/work foreign key.
+    if terms_list:
+        if scope == "contact" and prospect_id:
+            trace_rows = conn.execute(
+                "SELECT trace_id, data FROM traces WHERE prospect_id=?",
+                (prospect_id,),
+            ).fetchall()
+        elif scope == "business":
+            trace_rows = conn.execute("SELECT trace_id, data FROM traces").fetchall()
+        else:
+            trace_rows = []
+        for row in trace_rows:
+            data_text = row["data"] or ""
+            if any(term in data_text for term in terms_list):
+                redact(
+                    "UPDATE traces SET data=? WHERE trace_id=?",
+                    (redacted_origin, row["trace_id"]),
+                )
+
     # Linked prospect-scope memory entries may carry a forgotten contact's
     # renderings; scrub only within that same prospect, never across subjects.
     if scope == "contact" and prospect_id:

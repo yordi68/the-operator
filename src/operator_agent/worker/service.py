@@ -4351,6 +4351,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         return result
 
     def _record_agent_run_trace(self, run, work, agent_id: str, task_kind: str, variant: str | None, result: RuntimeResult) -> None:
+        trigger, trigger_detail = self._work_trigger(work)
         self._trace_now(
             TraceKind.AGENT_RUN,
             work_item_id=work["work_item_id"],
@@ -4362,6 +4363,8 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             cost_usd=result.usage.cost_usd,
             data={
                 "event": "agent_run_completed",
+                "trigger": trigger,
+                "trigger_detail": trigger_detail,
                 "framework": result.framework,
                 "framework_entrypoint": result.framework_entrypoint,
                 "graph_runtime": result.graph_runtime,
@@ -4495,8 +4498,38 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             raise WorkDeferred(f"spend:{exc.reason}") from exc
         return reservation_id
 
+    def _work_trigger(self, work: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        """Describe what started this work item so every agent step records its trigger."""
+        payload = self._safe_json(work.get("payload") or "{}")
+        latest = payload.get("latest_event") if isinstance(payload.get("latest_event"), dict) else {}
+        event_type = latest.get("type") or payload.get("event_type")
+        event_id = latest.get("event_id") or work.get("inbound_event_id") or payload.get("event_id")
+        scheduled_reason = payload.get("scheduled_reason")
+        cause_key = str(work.get("cause_key") or "")
+        purpose = str(work.get("purpose") or "")
+        if event_id:
+            trigger = f"{event_type or 'event'}:{event_id}"
+        elif scheduled_reason:
+            slot = payload.get("slot")
+            trigger = f"scheduler:{scheduled_reason}" + (f":{slot}" if slot else "")
+        else:
+            trigger = cause_key or purpose or "unknown"
+        detail = {
+            "purpose": purpose,
+            "cause_key": cause_key,
+            "event_id": event_id,
+            "event_type": event_type,
+            "scheduled_reason": scheduled_reason,
+            "slot": payload.get("slot"),
+            "contact_id": payload.get("contact_id") or latest.get("contact_id"),
+            "source": payload.get("source") or latest.get("source"),
+            "received_at": latest.get("received_at"),
+        }
+        return trigger, {k: v for k, v in detail.items() if v is not None}
+
     def _record_context_trace(self, run, work, agent_id: str, task_kind: str, ctx) -> None:
         trace_data = ctx.trace.model_dump(mode="json")
+        trigger, trigger_detail = self._work_trigger(work)
         self._trace_now(
             TraceKind.CONTEXT_ASSEMBLED,
             work_item_id=work["work_item_id"],
@@ -4506,6 +4539,8 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 "task_kind": task_kind,
                 "variant": ctx.variant,
                 "agent_version": self.registry.agent(agent_id).version,
+                "trigger": trigger,
+                "trigger_detail": trigger_detail,
                 **trace_data,
             },
         )
@@ -4559,11 +4594,14 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             cost_usd = response.usage.cost_usd
             latency_ms = response.usage.latency_ms
             finish_reason = response.finish_reason
+        trigger, trigger_detail = self._work_trigger(work)
         data: dict[str, Any] = {
             "task_kind": task_kind,
             "latency_ms": latency_ms,
             "finish_reason": finish_reason,
             "run_id": run["run_id"],
+            "trigger": trigger,
+            "trigger_detail": trigger_detail,
         }
         if runtime_result is not None:
             data.update(
