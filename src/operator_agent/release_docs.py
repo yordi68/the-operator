@@ -184,6 +184,9 @@ def _eval_lines(evals: dict[str, Any]) -> list[str]:
             f"{', '.join(comparison.get('matched_cases') or [])}; methodology: "
             f"{comparison.get('methodology')}"
         )
+    single_comparison = _single_agent_comparison(evals)
+    if single_comparison:
+        lines.append(f"- {_single_agent_summary(evals)}")
     faulty = evals.get("faulty_fixture_disclosure") or evals.get("faulty_fixture")
     if isinstance(faulty, dict):
         lines.append(
@@ -995,6 +998,26 @@ def _routing_metrics(ev: ReleaseEvidence) -> dict[str, Any]:
     return metrics if isinstance(metrics, dict) else {}
 
 
+def _single_agent_comparison(evals: dict[str, Any]) -> dict[str, Any]:
+    value = evals.get("single_agent_comparison") if isinstance(evals, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def _single_agent_summary(evals: dict[str, Any]) -> str:
+    comparison = _single_agent_comparison(evals)
+    split = comparison.get("split") or {}
+    single = comparison.get("single_agent") or {}
+    if not split or not single:
+        return "No single-agent baseline comparison was recorded."
+    delta = comparison.get("delta") or {}
+    return (
+        f"Single-agent baseline (scripted): split quality {split.get('outcome_quality')}, "
+        f"cost ${split.get('cost_usd')} vs single quality {single.get('outcome_quality')}, "
+        f"cost ${single.get('cost_usd')}; {comparison.get('cost_outcome')}, "
+        f"{comparison.get('outcome')}."
+    )
+
+
 def _case_phrase(ev: ReleaseEvidence, case_id: str) -> str:
     passed, total, _ = _case_passed_trials(ev.evals, _current_version(ev), case_id)
     if total == 0:
@@ -1172,9 +1195,10 @@ def render_context(ev: ReleaseEvidence) -> str:
             "(`context/assembler.py:439-576`). `open_commitments` is a separate protected "
             "section read from the `commitments` table, so structured commitments survive "
             "compaction.",
-            "- Caveat: a promise is in `commitments` only if the model recorded it in "
-            "`proposal.commitments` (`worker/dispatch.py:1416-1420`); a promise that appears "
-            "only in message text can be compacted away (known gap P2-04).",
+            "- Promise text (P2-04): `ContextAssembler` deterministically extracts "
+            "commitment-like sentences from thread message text into a protected "
+            "`thread_promises` section and pins them in the compaction summary, in addition "
+            "to the `open_commitments` section read from structured records.",
             "",
             "## Isolation, compaction and persistence",
             "",
@@ -1599,16 +1623,16 @@ def render_architecture(ev: ReleaseEvidence) -> str:
             f"{lead.get('latency_ms')} ms, quality {lead.get('outcome_quality')}; "
             f"delta lead-direct = cost ${delta.get('cost_usd')}, input "
             f"{delta.get('input_tokens')}, latency {delta.get('latency_ms')} ms, "
-            f"quality {delta.get('outcome_quality')}. It costs more and adds latency for the "
-            "same outcome on these two scripted cases; kept for per-role context scoping and "
-            "separate authority bounds, not cheaper routing (scripted measurement, not "
-            "real-model)."
+            f"quality {delta.get('outcome_quality')}. Scripted measurement; kept for "
+            "per-role context scoping and separate authority bounds, not cheaper routing."
         )
     else:
         routing_text = (
             "No routing comparison is recorded in `evals/eval-results.json`, so no measured "
             "effect is claimed for this choice."
         )
+
+    single_agent_text = _single_agent_summary(ev.evals)
 
     def measured_phrase(agent_id: str) -> str:
         value = _agent_measurement(measurements, agent_id)
@@ -1651,7 +1675,9 @@ def render_architecture(ev: ReleaseEvidence) -> str:
         "and handoffs; Pilot Delivery prepares orders and status updates. Reason: each role "
         "has its own context recipe, tools, memory scopes and authority bounds "
         "(`registries/defaults.py`, `worker/service.py:93-130`). Measured effect: "
-        + routing_text,
+        + routing_text
+        + " "
+        + single_agent_text,
         "- **Research separate from Prospect Engagement.** Reason: Research sees one prospect's "
         "profile, contacts, offer, rules and memory facts but not message threads; Engagement "
         "sees one contact's thread, commitments, terms, claims, fit finding and calendar slots "
@@ -1661,8 +1687,7 @@ def render_architecture(ev: ReleaseEvidence) -> str:
         + _case_phrase(ev, "research-fit")
         + " and "
         + _case_phrase(ev, "context-isolation")
-        + f" on `{current}`. No single-agent A/B baseline was run for this split, so no "
-        "quality or cost delta is claimed.",
+        + f" on `{current}`. No single-agent A/B baseline was run for this split.",
         "- **Pilot Delivery separate from Prospect Engagement.** Reason: Pilot Delivery sees "
         "signed terms, order state, product terms and owner rules but excludes prospect "
         "replies; Engagement never proposes delivery orders. Measured effect: "
