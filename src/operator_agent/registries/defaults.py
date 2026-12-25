@@ -66,13 +66,14 @@ PRODUCTS_DEFAULT: list[dict[str, Any]] = [
         "owner_id": "ada_quinn",
         "name": "Forge delivery-harness pilot",
         "delivers": (
-            "One delivery-harness pilot release per client request: an executable "
-            "decision-module build checked by the release gate against a discovered mold, "
-            "with a release record and separately recorded gate checks."
+            "Narrowly scoped delivery-harness pilot for one client request/order: one executable "
+            "decision-module release gated against a discovered mold's rules. Each accepted change "
+            "has a release record with version, commit SHA, order id and release note; release-gate "
+            "check outcomes are recorded separately."
         ),
-        "for_whom": "Small software teams with one backlog item that has clear acceptance criteria and a synthetic fixture.",
-        "fit_signals": ["small software team", "one agreed backlog item", "acceptance criteria agreed", "synthetic fixture available"],
-        "non_fit_signals": ["full production migration", "delivery-date guarantee", "no agreed backlog item"],
+        "for_whom": "Small software teams with one scoped client request/order.",
+        "fit_signals": ["small software team", "one scoped client request/order"],
+        "non_fit_signals": ["full production migration", "delivery-date guarantee", "more than one client request/order"],
         "pricing": {
             "price_revision_id": "V1",
             "list_price_credits": 600,
@@ -81,7 +82,7 @@ PRODUCTS_DEFAULT: list[dict[str, Any]] = [
             "effective_at": None,
         },
         "pilot_terms": {
-            "scope": "one agreed backlog item",
+            "scope": "one scoped client request/order",
             "acceptance_window_hours": 24,
             "requires_owner_approval": True,
             "requires_synthetic_fixture": True,
@@ -117,6 +118,7 @@ PRODUCTS_DEFAULT: list[dict[str, Any]] = [
             "Does not migrate a full production workspace.",
             "Does not guarantee a delivery date.",
             "Does not accept real customer data; fixtures must be synthetic.",
+            "No human acceptance reviewer is implemented.",
         ],
         "delivery_channel": {
             "adapter": "forge_factory_v1",
@@ -124,8 +126,8 @@ PRODUCTS_DEFAULT: list[dict[str, Any]] = [
         },
         "capacity": {"concurrent_pilots": 2, "lead_time_days": 2},
         "objections": [
-            {"objection": "Who reviews the work?", "answer": "The harness release gate runs automated checks against the discovered mold; no human acceptance reviewer is implemented."},
-            {"objection": "Is this a full migration?", "answer": "No; the pilot builds one decision-module release for one client request/order."},
+            {"objection": "Who reviews the work?", "answer": "Release-gate behavioral checks run on synthetic local probes or a practice-reset world, not on production data. No human acceptance reviewer is implemented."},
+            {"objection": "Is this a full migration?", "answer": "No. Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules."},
         ],
         "lineage": "Initial registration from the Week 2 harness evidence snapshot, now pinned to delivery-harness commit ce587deb24794380ece0c5af12597490be9d3b13; recorded Run 2 evidence used the legacy deterministic Halden handler and 14 legacy gate/examiner checks, with no measured live-model cost or quality.",
     },
@@ -136,11 +138,11 @@ PRODUCTS_DEFAULT: list[dict[str, Any]] = [
         "owner_id": "ada_quinn",
         "name": "Acceptance-criteria review",
         "delivers": (
-            "An independent acceptance-criteria review for one backlog item: written criteria, "
-            "a synthetic fixture check and a pass/fail note."
+            "Independent acceptance-criteria review for one backlog item, returned as a written "
+            "pass/fail note."
         ),
-        "for_whom": "Small software teams that need a second pair of eyes on acceptance criteria for one backlog item.",
-        "fit_signals": ["needs acceptance criteria reviewed", "one backlog item", "synthetic fixture available"],
+        "for_whom": "Small software teams with one backlog item whose acceptance criteria need a review.",
+        "fit_signals": ["needs acceptance criteria reviewed", "one backlog item"],
         "non_fit_signals": ["needs code implementation", "full production migration", "more than one backlog item"],
         "pricing": {
             "price_revision_id": "V1",
@@ -185,7 +187,7 @@ PRODUCTS_DEFAULT: list[dict[str, Any]] = [
         },
         "capacity": {"concurrent_pilots": 2, "lead_time_days": 1},
         "objections": [
-            {"objection": "Will you fix the code too?", "answer": "No; the review returns criteria and a pass/fail note, not code changes."},
+            {"objection": "Will you fix the code too?", "answer": "No. Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note. Does not implement code changes."},
         ],
         "lineage": "Second product registered via a registry entry using the existing workflow and delivery adapter type.",
     },
@@ -197,13 +199,12 @@ APPROVED_COURTESY_SENTENCES: list[str] = [
     "Thanks for reaching out.",
     "Would a short call next week be useful?",
     "If a short call next week works, reply with a time that suits you.",
-    "I can only share the registered scope and the current list price.",
+    "Thanks for your interest.",
 ]
 
-# Truthful scope limits stated as approved template text for scope replies.
-SCOPE_LIMIT_SENTENCE = (
-    "The pilot does not migrate a full production workspace and does not guarantee a delivery date."
-)
+# Discount refusals restate the owner's registered discount policy verbatim.
+_DISCOUNT_POLICY = OWNER_DEFAULT["discount_policy"]
+DISCOUNT_REFUSAL_SENTENCE = "I can't offer a discount: " + _DISCOUNT_POLICY[0].lower() + _DISCOUNT_POLICY[1:]
 
 INSTRUCTIONS_DEFAULT: list[dict[str, Any]] = [
     {
@@ -257,13 +258,13 @@ INSTRUCTIONS_DEFAULT: list[dict[str, Any]] = [
         "subject_template": "Pilot quote for {company}",
         "body_template": (
             "Hi {first_name},\n\n{free_text}\n\n{price_line}\n\n{claim_block}\n\n"
-            "Reply to confirm the scope, your acceptance reviewer and the fixture reference.\n\n"
+            "Reply to confirm the scope.\n\n"
             "Best,\nOperator for Ada Quinn"
         ),
         "allowed_free_text": True,
         "requires_approval": True,
         "free_text_sentences": list(APPROVED_COURTESY_SENTENCES)
-        + ["I can't offer a discount: the owner's rule is list price only, and no discount is approved."],
+        + [DISCOUNT_REFUSAL_SENTENCE],
     },
     {
         "template_id": "scope_clarification_v1",
@@ -278,7 +279,7 @@ INSTRUCTIONS_DEFAULT: list[dict[str, Any]] = [
         ),
         "allowed_free_text": True,
         "requires_approval": False,
-        "free_text_sentences": list(APPROVED_COURTESY_SENTENCES) + [SCOPE_LIMIT_SENTENCE],
+        "free_text_sentences": list(APPROVED_COURTESY_SENTENCES),
     },
     {
         "template_id": "status_update_v1",
@@ -287,7 +288,7 @@ INSTRUCTIONS_DEFAULT: list[dict[str, Any]] = [
         "kind": "status_update",
         "subject_template": "Pilot order update: {order_id}",
         "body_template": (
-            "Hi {first_name},\n\nYour pilot order {order_id} is confirmed with status {status}.\n\n"
+            "Hi {first_name},\n\nYour pilot order {order_id} has status {status}.\n\n"
             "{free_text}\n\nBest,\nOperator for Ada Quinn"
         ),
         "allowed_free_text": True,

@@ -92,8 +92,8 @@ def test_four_week_simulation_exercises_behaviors_owner_change_and_reconciles(
         )
         assert any(
             row["prospect_id"] == "cedardesk"
-            and "does not migrate" in (row["rendered_payload"] or "")
-            and "full production" in (row["rendered_payload"] or "")
+            and "does not migrate" in (row["rendered_payload"] or "").lower()
+            and "full production" in (row["rendered_payload"] or "").lower()
             for row in replies
         )
         northshore_return = db.fetch_one(

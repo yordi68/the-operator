@@ -623,7 +623,7 @@ def _midrun_owner_change(
         "ORDER BY o.created_at, o.rowid LIMIT 1"
     )
     if pending_quote is not None:
-        marker = "Owner review: active list price applies; no discount or special terms are approved."
+        marker = f"Owner review: {owner.discount_policy}"
         edited = _submit(
             service,
             {
