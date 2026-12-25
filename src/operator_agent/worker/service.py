@@ -156,6 +156,18 @@ PROPOSAL_KINDS_WITH_CONTACT = {
 # Model-failure retry ladder (real wall time): 1, 5, 15, then 60 minutes.
 MODEL_RETRY_DELAY_SECONDS = (60, 300, 900, 3600)
 MODEL_PROVIDER_BLOCKED_RETRY_SECONDS = 900
+# A reply rejected by the checks is retried at most this many times before
+# the owner receives a notice.
+REJECTED_REPLY_MAX_RETRIES = 2
+REJECTED_REPLY_TERMINAL_REASONS = {
+    "duplicate_active_operation",
+    "contact_opted_out",
+    "contact_on_hold",
+    "unverified_origin",
+    "provenance_mismatch",
+    "stale_lease",
+    "control_version_changed",
+}
 
 
 class WorkItemInvalid(ValueError):
@@ -4324,6 +4336,11 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         for proposal in proposals:
             results.append(self.commit_proposal(run_id, proposal))
         self._assert_run_lease(run)
+        rejected_reply_outcome = self._handle_rejected_reply_outcome(
+            run, work, work_payload, proposals, results
+        )
+        if rejected_reply_outcome and rejected_reply_outcome.get("status") == "deferred":
+            return rejected_reply_outcome
         runtime_session = next(
             (
                 session
@@ -4350,13 +4367,174 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             run=run,
         )
         self._finish_run(run_id, run["lease_id"], work["work_item_id"])
-        return {
+        result = {
             "status": "done",
             "work_item_id": work["work_item_id"],
             "agent_id": specialist_agent,
             "task_kind": task_kind,
             "proposals": [p.proposal_id for p in proposals],
             "results": results,
+        }
+        if rejected_reply_outcome and rejected_reply_outcome.get("status") == "handed_to_owner":
+            result["reply_handoff"] = rejected_reply_outcome
+            result["handed_to_owner"] = True
+        return result
+
+    def _handle_rejected_reply_outcome(
+        self,
+        run: dict[str, Any],
+        work: dict[str, Any],
+        work_payload: dict[str, Any],
+        proposals: list[Proposal],
+        results: list[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        """Retry a rejected reply a bounded number of times, then notify the owner."""
+        if work.get("purpose") not in {"reply", "reproposal"}:
+            return None
+        rejected: list[tuple[Proposal, dict[str, Any]]] = []
+        reply_committed = False
+        for proposal, result in zip(proposals, results):
+            if proposal.kind not in (ProposalKind.MESSAGE, ProposalKind.QUOTE):
+                continue
+            status = result.get("status")
+            if status == "committed":
+                reply_committed = True
+            elif status == "rejected":
+                reason = str(result.get("reason") or "rejected")
+                if reason not in REJECTED_REPLY_TERMINAL_REASONS:
+                    rejected.append((proposal, result))
+        if reply_committed or not rejected:
+            return None
+        work_item_id = work["work_item_id"]
+        last_proposal, last_result = rejected[-1]
+        reason = str(last_result.get("reason") or "rejected")
+        now_iso = self._now_iso()
+        fresh = self.db.fetch_one(
+            "SELECT payload FROM work_items WHERE work_item_id=?", (work_item_id,)
+        )
+        fresh_payload = self._safe_json(fresh["payload"]) if fresh is not None else dict(work_payload)
+        rejection_count = int(fresh_payload.get("reply_rejection_count") or 0) + 1
+        fresh_payload["reply_rejection_count"] = rejection_count
+        fresh_payload["reply_rejection_reason"] = reason
+        if rejection_count <= REJECTED_REPLY_MAX_RETRIES:
+            next_retry_at = self._wall_iso_after(0)
+            failure_cause = f"reply_rejected:{reason}"
+            with self._write_tx() as conn:
+                conn.execute(
+                    "UPDATE work_items SET payload=?, status=?, failure_cause=?, next_retry_at=?, "
+                    "updated_at=? WHERE work_item_id=?",
+                    (
+                        json.dumps(fresh_payload, sort_keys=True),
+                        WorkStatus.DEFERRED.value,
+                        failure_cause,
+                        next_retry_at,
+                        now_iso,
+                        work_item_id,
+                    ),
+                )
+                conn.execute(
+                    "UPDATE runs SET status='deferred', returned_at=? WHERE run_id=?",
+                    (now_iso, run["run_id"]),
+                )
+                conn.execute(
+                    "UPDATE leases SET status='released' WHERE lease_id=?",
+                    (run["lease_id"],),
+                )
+                self._trace(
+                    conn,
+                    TraceKind.ERROR,
+                    work_item_id=work_item_id,
+                    prospect_id=work.get("prospect_id"),
+                    agent_id=last_proposal.agent_id,
+                    data={
+                        "event": "reply_rejected_retry_deferred",
+                        "proposal_id": last_proposal.proposal_id,
+                        "reason": reason,
+                        "rejection_count": rejection_count,
+                        "max_retries": REJECTED_REPLY_MAX_RETRIES,
+                        "next_retry_at": next_retry_at,
+                        "external_effect": False,
+                    },
+                )
+            return {
+                "status": "deferred",
+                "work_item_id": work_item_id,
+                "proposal_id": last_proposal.proposal_id,
+                "reason": reason,
+                "reply_rejection_count": rejection_count,
+                "max_retries": REJECTED_REPLY_MAX_RETRIES,
+                "next_retry_at": next_retry_at,
+            }
+        # Bounded retries are exhausted: hand the prospect to the owner with a durable notice.
+        with self._write_tx() as conn:
+            conn.execute(
+                "UPDATE work_items SET payload=?, failure_cause=?, updated_at=? WHERE work_item_id=?",
+                (
+                    json.dumps(fresh_payload, sort_keys=True),
+                    f"reply_rejected_handed_to_owner:{reason}",
+                    now_iso,
+                    work_item_id,
+                ),
+            )
+            notice_action_id = self._insert_owner_notice_action(
+                conn,
+                action_ref=f"rejected_reply:{work_item_id}",
+                title="Reply rejected by checks",
+                body=(
+                    f"A reply for prospect {work.get('prospect_id')} was rejected by the checks "
+                    f"{rejection_count} time(s) ({reason}). Bounded retries are exhausted; "
+                    f"the prospect is handed to the owner."
+                ),
+                prospect_id=work.get("prospect_id"),
+                now_iso=now_iso,
+                metadata={
+                    "work_item_id": work_item_id,
+                    "proposal_id": last_proposal.proposal_id,
+                    "reason": reason,
+                    "rejection_count": rejection_count,
+                    "max_retries": REJECTED_REPLY_MAX_RETRIES,
+                },
+            )
+            opp = self._opportunity_row(
+                conn, work.get("prospect_id"), fresh_payload.get("opportunity_id")
+            )
+            if opp is not None:
+                self._update_opportunity(
+                    conn,
+                    opp["opportunity_id"],
+                    stage="handed_to_owner",
+                    outcome="handed_to_owner",
+                    handoff_reason="reply_rejected_by_checks",
+                    next_follow_up_at=None,
+                    fields={
+                        "last_rejected_reply_reason": reason,
+                        "rejected_reply_work_item_id": work_item_id,
+                    },
+                )
+            self._trace(
+                conn,
+                TraceKind.PROPOSAL,
+                work_item_id=work_item_id,
+                prospect_id=work.get("prospect_id"),
+                agent_id=last_proposal.agent_id,
+                action_id=notice_action_id,
+                data={
+                    "event": "reply_rejected_handed_to_owner",
+                    "proposal_id": last_proposal.proposal_id,
+                    "reason": reason,
+                    "rejection_count": rejection_count,
+                    "max_retries": REJECTED_REPLY_MAX_RETRIES,
+                    "owner_notice_action_id": notice_action_id,
+                    "external_effect": False,
+                },
+            )
+        return {
+            "status": "handed_to_owner",
+            "work_item_id": work_item_id,
+            "proposal_id": last_proposal.proposal_id,
+            "reason": reason,
+            "reply_rejection_count": rejection_count,
+            "owner_notice_action_id": notice_action_id,
         }
 
     # ------------------------------------------------------------------ lead delegation
