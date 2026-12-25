@@ -9,6 +9,7 @@ measured input size.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -206,6 +207,52 @@ def _flagged_trace_texts(raw_work: dict[str, Any]) -> list[str]:
         if text and detect_injection(text):
             flagged.append(text)
     return flagged
+
+
+_PROMISE_PATTERNS = (
+    re.compile(r"\b(?:i|we)\s*(?:'ll|will|shall)\b", re.I),
+    re.compile(r"\b(?:promise|promised|commit|committed|pledge|pledged|guarantee|guaranteed|assure)\b", re.I),
+    re.compile(r"\byou\s*(?:'ll|will)\s+(?:receive|get|have|see|hear)\b", re.I),
+)
+
+
+def _promise_sentences(text: str) -> list[str]:
+    """Extract sentences that make or state a commitment, independent of model declarations."""
+    normalized = str(text or "").replace("\r", " ").replace("\n", " ")
+    sentences = [
+        part.strip()
+        for part in re.split(r"(?<=[.!?])\s+", normalized)
+        if part.strip()
+    ]
+    found: list[str] = []
+    for sentence in sentences:
+        if any(pattern.search(sentence) for pattern in _PROMISE_PATTERNS):
+            clipped = sentence if len(sentence) <= 280 else sentence[:277].rstrip() + "..."
+            if clipped not in found:
+                found.append(clipped)
+    return found
+
+
+def _collect_promises(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Promises found in thread message text, oldest first, capped for the budget."""
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        for sentence in _promise_sentences(str(message.get("body") or "")):
+            if sentence in seen:
+                continue
+            seen.add(sentence)
+            found.append(
+                {
+                    "message_id": message.get("message_id"),
+                    "sent_at": message.get("sent_at"),
+                    "direction": message.get("direction"),
+                    "text": sentence,
+                }
+            )
+    return found[-12:]
 
 
 def _withhold_injected_text(text: str, flagged: list[str]) -> str:
@@ -520,6 +567,14 @@ class ContextAssembler:
             add("goal", business["goal"], 4, protected=True)
         if "commitments" in work:
             add("open_commitments", work["commitments"], 2, protected=True)
+        ordered_thread = sorted(
+            [m for m in (raw_work.get("messages") or []) if isinstance(m, dict)],
+            key=lambda m: (str(m.get("sent_at", "")), str(m.get("message_id", ""))),
+        )
+        thread_promises = _collect_promises(ordered_thread) if "thread" in sources else []
+        if thread_promises:
+            work["thread_promises"] = thread_promises
+            add("thread_promises", thread_promises, 2, protected=True)
         if isinstance(delegation, dict) and delegation:
             raw_refs = delegation.get("input_refs")
             input_refs = (
@@ -676,17 +731,35 @@ class ContextAssembler:
                         hi = mid - 1
                 return text[:lo].rstrip()
 
+            promise_lines = [
+                (
+                    f"[{item.get('sent_at', '')}] {item.get('direction', '')} "
+                    f"(promise): {item.get('text', '')}"
+                )
+                for item in thread_promises
+            ]
+
             def build_summary(dropped: list[dict[str, Any]], limit_tokens: int) -> str:
                 if limit_tokens <= 0:
                     return ""
+                # Promises from message text are pinned ahead of the rolling
+                # window and older summary so they survive repeated compaction.
+                pinned = [
+                    line
+                    for line in promise_lines
+                    if estimate_tokens(line) + 1 <= limit_tokens
+                ][:8]
+                used = sum(estimate_tokens(line) + 1 for line in pinned)
+                remaining_limit = max(0, limit_tokens - used)
                 prefix = str(summary or "").strip()
                 new_lines = [msg_line(m) for m in dropped[-10:]]
                 kept_prefix = ""
                 if prefix:
                     newest_cost = estimate_tokens(new_lines[-1]) + 1 if new_lines else 0
-                    prefix_limit = max(1, limit_tokens - newest_cost) if new_lines else limit_tokens
+                    prefix_limit = max(1, remaining_limit - newest_cost) if new_lines else remaining_limit
                     kept_prefix = _truncate_to_tokens(prefix, prefix_limit)
-                used = estimate_tokens(kept_prefix) + 1 if kept_prefix else 0
+                if kept_prefix:
+                    used += estimate_tokens(kept_prefix) + 1
                 chosen_reversed: list[str] = []
                 for line in reversed(new_lines):
                     cost = estimate_tokens(line) + 1
@@ -694,7 +767,7 @@ class ContextAssembler:
                         chosen_reversed.append(line)
                         used += cost
                 chosen = list(reversed(chosen_reversed))
-                parts = ([kept_prefix] if kept_prefix else []) + chosen
+                parts = pinned + ([kept_prefix] if kept_prefix else []) + chosen
                 return "\n".join(part for part in parts if part)
 
             # Try newest messages first while leaving room for a bounded summary.
