@@ -2,9 +2,11 @@
 
 Python service for a persistent lead agent and specialist agents in a simulated sales market. The implementation phases, safety controls and evidence bundle are summarized in this README and the generated release documents (`RESULTS.md`, `FAILURES.md`, `CLAIMS.md`, `AUTONOMY.md`, `ARCHITECTURE.md`, `CONTEXT.md`).
 
-### Reused frameworks
+### Reused work and own work
 
-Built with Python 3.12 and these open-source frameworks/libraries: FastAPI and Uvicorn (HTTP service), Pydantic (contracts), aiosqlite and SQLite (durable state), LangChain, Deep Agents and LangGraph with `langgraph-checkpoint-sqlite` (agent runtime and durable graph checkpoints), httpx (external contract adapters), the MCP Python SDK (Sim Hours `/mcp` front door), `standardwebhooks` (signed webhook verification), Langfuse (optional tracing), uv/Hatchling (packaging) and pytest (tests).
+**Reused work (credited, not ours).** The project is built on Python 3.12 and these open-source frameworks/libraries: FastAPI and Uvicorn (HTTP service), Pydantic (contracts/validation), aiosqlite and SQLite (durable state), LangChain, Deep Agents and LangGraph with `langgraph-checkpoint-sqlite` (agent runtime and durable graph checkpoints), httpx (HTTP contract adapters), the MCP Python SDK (Sim Hours `/mcp` front door), `standardwebhooks` (signed webhook verification), Langfuse (optional tracing), `uv`/Hatchling (packaging) and `pytest` (tests). We call these libraries through their public APIs and keep their code unmodified; their licenses and ownership remain theirs. The delivery harness referenced by the product registry is the separately built Week 2 product, reached through its HTTP/JSON contract and not vendored here.
+
+**Own work (written for this submission).** Everything else in this repository is our own work for TRP2 Week 3: the operator service under `src/operator_agent/` (SQLite schema and migrations, scoped context assembler, registry schemas and default entries, policy tiers and release-time rechecks, approvals, outbox/attempt/receipt reconciliation, heartbeat scheduler, opt-out/suppression and forgetting/retention, model-failure handling, prompt-injection detector, scripted and OpenAI-compatible model adapters, HTTP API and Sim Hours MCP front door, synthetic market/simulation and evidence export, release-document generators), the evaluation harness and submitted-scenario eval cases (`src/operator_agent/evaluation.py`, `src/operator_agent/eval_submitted.py`), skills/playbooks, scripts, container files, `market/` data, generated evidence/results, and the tests under `tests/`. The market, people and model outputs are synthetic fixtures, not third-party data.
 
 ## Run locally
 

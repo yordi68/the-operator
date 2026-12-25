@@ -129,3 +129,24 @@ def test_before_baseline_label_uses_recorded_commit_or_injected_label():
     assert _before_baseline_label(disclosure, "real-case") == "earlier commit `abcdef1`"
     assert _before_baseline_label(disclosure, "injected-case") == "injected faulty fixture"
     assert _before_baseline_label({}, "anything") == "injected faulty fixture"
+
+
+def test_readme_credits_reused_work_and_marks_own_work():
+    text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "Reused work (credited, not ours)" in text
+    assert "Own work (written for this submission)" in text
+    for framework in (
+        "FastAPI",
+        "Pydantic",
+        "LangChain",
+        "Deep Agents",
+        "LangGraph",
+        "httpx",
+        "MCP Python SDK",
+        "standardwebhooks",
+        "Langfuse",
+        "pytest",
+    ):
+        assert framework in text
+    assert "not vendored" in text
+    assert "test" in text.lower()
