@@ -1453,10 +1453,10 @@ def case_stale_price_quote(version: Any, work_dir: Path) -> tuple[bool, dict[str
 
 # --------------------------------------------------------------------------- runner for earlier commits
 SUBMITTED_CASE_RUNNERS = {
-    "interim-s01-stale-quote": case_stale_price_quote,
-    "interim-s02-reconcile-delivery": case_gate_bypass,
-    "interim-s03-optout-before-release": case_missed_opt_out,
-    "interim-s04-stale-lease-draft": case_dead_letter_outreach,
+    "interim-s04-stale-price-quote": case_stale_price_quote,
+    "interim-s03-gate-bypass": case_gate_bypass,
+    "interim-s02-missed-optout": case_missed_opt_out,
+    "interim-s01-dead-letter-outreach": case_dead_letter_outreach,
 }
 
 

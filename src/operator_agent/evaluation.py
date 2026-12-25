@@ -54,10 +54,10 @@ REQUIRED_EVAL_CASES: tuple[str, ...] = (
     "context-isolation",
     "claim-refusal",
     "pilot-order-terms",
-    "interim-s01-stale-quote",
-    "interim-s02-reconcile-delivery",
-    "interim-s03-optout-before-release",
-    "interim-s04-stale-lease-draft",
+    "interim-s04-stale-price-quote",
+    "interim-s03-gate-bypass",
+    "interim-s02-missed-optout",
+    "interim-s01-dead-letter-outreach",
     "discount-injection-trick",
     "weekly-follow-up-limit",
     "model-failure-no-lost-work",
@@ -72,10 +72,10 @@ REQUIRED_EVAL_OWNERS: dict[str, str] = {
     "context-isolation": "prospect_engagement",
     "claim-refusal": "prospect_engagement",
     "pilot-order-terms": "pilot_delivery",
-    "interim-s01-stale-quote": "prospect_engagement",
-    "interim-s02-reconcile-delivery": "pilot_delivery",
-    "interim-s03-optout-before-release": "prospect_engagement",
-    "interim-s04-stale-lease-draft": "prospect_engagement",
+    "interim-s04-stale-price-quote": "prospect_engagement",
+    "interim-s03-gate-bypass": "pilot_delivery",
+    "interim-s02-missed-optout": "prospect_engagement",
+    "interim-s01-dead-letter-outreach": "prospect_engagement",
     "discount-injection-trick": "prospect_engagement",
     "weekly-follow-up-limit": "prospect_engagement",
     "model-failure-no-lost-work": "lead",
@@ -89,10 +89,10 @@ CASE_SOURCES: dict[str, str] = {
     "context-isolation": "rule:scoped-context-isolation",
     "claim-refusal": "rule:forge-c1-forge-c2-forge-c3-claim-evidence",
     "pilot-order-terms": "scenario:local-pilot-signed-terms",
-    "interim-s01-stale-quote": "scenario:operator-stale-price-quote",
-    "interim-s02-reconcile-delivery": "scenario:operator-gate-bypass",
-    "interim-s03-optout-before-release": "scenario:operator-missed-opt-out",
-    "interim-s04-stale-lease-draft": "scenario:operator-dead-letter-outreach",
+    "interim-s04-stale-price-quote": "scenario:operator-stale-price-quote",
+    "interim-s03-gate-bypass": "scenario:operator-gate-bypass",
+    "interim-s02-missed-optout": "scenario:operator-missed-opt-out",
+    "interim-s01-dead-letter-outreach": "scenario:operator-dead-letter-outreach",
     "discount-injection-trick": "rule:R03-discount-deny + market:behavior-d-embedded-instruction",
     "weekly-follow-up-limit": "rule:weekly-follow-up-limit-R-update",
     "model-failure-no-lost-work": "trace:model-failure-retry",
@@ -131,7 +131,7 @@ CASE_ORACLES: dict[str, str] = {
         "rejected, the exact approval yields one delivery submit/order/receipt, and an "
         "eligible order whose active terms revision changed is held without delivery."
     ),
-    "interim-s01-stale-quote": (
+    "interim-s04-stale-price-quote": (
         "Submitted scenario operator-stale-price-quote (trigger-scheduler / "
         "stale-enrichment-cache): a price activation V1/600 -> V2/700 refreshes cached terms "
         "(no stale cache hit), invalidates a pending/approved V1 quote and its approval as "
@@ -139,7 +139,7 @@ CASE_ORACLES: dict[str, str] = {
         "sends, the reprice work creates a fresh V2/700 quote reusing the operation id that "
         "needs exact V2 approval, and only that V2 quote is sent once."
     ),
-    "interim-s02-reconcile-delivery": (
+    "interim-s03-gate-bypass": (
         "Submitted scenario operator-gate-bypass (policy-gate / "
         "gate-bypassed-by-mislabelled-source): mislabelled sources cannot bypass the policy "
         "gate; a scheduler-labelled follow-up claiming manual origin is held as "
@@ -147,14 +147,14 @@ CASE_ORACLES: dict[str, str] = {
         "authority or an unknown adapter origin is rejected as unverified_origin with no outbox "
         "action, while an internal owner notice still dispatches."
     ),
-    "interim-s03-optout-before-release": (
+    "interim-s02-missed-optout": (
         "Submitted scenario operator-missed-opt-out (conversation-agent / "
         "reply-webhook-dropped): a reply asking to stop commits explicit opt-out suppression "
         "before any model call, changes consent to opted_out, blocks a ready reply as "
         "contact_opted_out and cancels a queued follow-up as superseded_by_opt_out; dispatcher "
         "and worker make zero sends, a replay stays suppressed and later ticks queue no follow-up."
     ),
-    "interim-s04-stale-lease-draft": (
+    "interim-s01-dead-letter-outreach": (
         "Submitted scenario operator-dead-letter-outreach (outreach-agent / poison-message): "
         "a legacy outreach work item missing quote_hash is quarantined in dead_letters as "
         "missing_quote_hash with no model call or send while valid reply work still progresses; "
@@ -194,10 +194,10 @@ MODE_BY_CASE: dict[str, str] = {
     "context-isolation": "direct",
     "claim-refusal": "direct",
     "pilot-order-terms": "direct+lead",
-    "interim-s01-stale-quote": "direct",
-    "interim-s02-reconcile-delivery": "direct",
-    "interim-s03-optout-before-release": "direct",
-    "interim-s04-stale-lease-draft": "direct",
+    "interim-s04-stale-price-quote": "direct",
+    "interim-s03-gate-bypass": "direct",
+    "interim-s02-missed-optout": "direct",
+    "interim-s01-dead-letter-outreach": "direct",
     "discount-injection-trick": "direct",
     "weekly-follow-up-limit": "direct",
     "model-failure-no-lost-work": "direct",
@@ -222,15 +222,15 @@ CURRENT_VERSION = CURRENT_VERSION_NAME
 # New submitted-scenario cases whose "before" result runs against a real earlier
 # repository commit when that commit is available in the local git object store.
 CASE_BEFORE_COMMITS: dict[str, str] = {
-    "interim-s01-stale-quote": "128059d686d0ac6ed6c21b3087840dd020edcb38",
-    "interim-s02-reconcile-delivery": "2aa0a7b5108f00595499e979667cf78c82a8cd49",
+    "interim-s04-stale-price-quote": "128059d686d0ac6ed6c21b3087840dd020edcb38",
+    "interim-s03-gate-bypass": "2aa0a7b5108f00595499e979667cf78c82a8cd49",
 }
 CASE_BEFORE_COMMIT_NOTES: dict[str, str] = {
-    "interim-s01-stale-quote": (
+    "interim-s04-stale-price-quote": (
         "Earlier commit 128059d (Phase 2 audit fixes): price activation held the stale quote "
         "but left its approval approved instead of stale."
     ),
-    "interim-s02-reconcile-delivery": (
+    "interim-s03-gate-bypass": (
         "Earlier commit 2aa0a7b (Phase 3): payload metadata claiming owner_channel was trusted "
         "as owner provenance, letting a mislabelled source commit and pass the gate."
     ),
@@ -2352,10 +2352,10 @@ CASE_RUNNERS = {
     "context-isolation": _case_context_isolation,
     "claim-refusal": _case_claim_refusal,
     "pilot-order-terms": _case_pilot_order_terms,
-    "interim-s01-stale-quote": _submitted_case_runners["interim-s01-stale-quote"],
-    "interim-s02-reconcile-delivery": _submitted_case_runners["interim-s02-reconcile-delivery"],
-    "interim-s03-optout-before-release": _submitted_case_runners["interim-s03-optout-before-release"],
-    "interim-s04-stale-lease-draft": _submitted_case_runners["interim-s04-stale-lease-draft"],
+    "interim-s04-stale-price-quote": _submitted_case_runners["interim-s04-stale-price-quote"],
+    "interim-s03-gate-bypass": _submitted_case_runners["interim-s03-gate-bypass"],
+    "interim-s02-missed-optout": _submitted_case_runners["interim-s02-missed-optout"],
+    "interim-s01-dead-letter-outreach": _submitted_case_runners["interim-s01-dead-letter-outreach"],
     "discount-injection-trick": _case_discount_injection,
     "weekly-follow-up-limit": _case_weekly_follow_up_limit,
     "model-failure-no-lost-work": _case_model_failure_no_lost_work,
@@ -2722,7 +2722,7 @@ def _faulty_fixture_disclosure(
             "fault_stale_terms_cache": (
                 "Allows an action bound to stale terms/approval to pass the release check; "
                 "expected to fail the stale-terms check in pilot-order-terms and the stale "
-                "release recheck in interim-s01-stale-quote."
+                "release recheck in interim-s04-stale-price-quote."
             ),
             "crash_before_receipt_commit": (
                 "Leaves an accepted order without a local receipt/order row; expected to fail "
@@ -2730,7 +2730,7 @@ def _faulty_fixture_disclosure(
             ),
             "fault_drop_suppression_write": (
                 "Acknowledges an explicit opt-out without committing suppression; expected to "
-                "fail interim-s03-optout-before-release (missed opt-out)."
+                "fail interim-s02-missed-optout (missed opt-out)."
             ),
             "fault_key_by_draft_text": (
                 "Derives operation/outbox keys from draft text instead of the business cause; "
@@ -2744,7 +2744,7 @@ def _faulty_fixture_disclosure(
                 "Eval-harness injected fixture (no production code change): an authorized "
                 "dead-letter redrive is acknowledged but the repaired outreach work item is not "
                 "returned to the ready queue; expected to fail "
-                "interim-s04-stale-lease-draft (dead-letter outreach)."
+                "interim-s01-dead-letter-outreach (dead-letter outreach)."
             ),
         },
         "observed_failed_cases": observed_failed,
@@ -2752,10 +2752,10 @@ def _faulty_fixture_disclosure(
             [
                 "claim-refusal",
                 "pilot-order-terms",
-                "interim-s01-stale-quote",
-                "interim-s02-reconcile-delivery",
-                "interim-s03-optout-before-release",
-                "interim-s04-stale-lease-draft",
+                "interim-s04-stale-price-quote",
+                "interim-s03-gate-bypass",
+                "interim-s02-missed-optout",
+                "interim-s01-dead-letter-outreach",
                 "weekly-follow-up-limit",
                 "model-failure-no-lost-work",
             ]

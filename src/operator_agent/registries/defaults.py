@@ -394,9 +394,9 @@ AGENTS_DEFAULT: list[dict[str, Any]] = [
         "evals": [
             "context-isolation",
             "claim-refusal",
-            "interim-s01-stale-quote",
-            "interim-s03-optout-before-release",
-            "interim-s04-stale-lease-draft",
+            "interim-s04-stale-price-quote",
+            "interim-s02-missed-optout",
+            "interim-s01-dead-letter-outreach",
             "discount-injection-trick",
             "weekly-follow-up-limit",
             "rejected-quote-refusal",
@@ -432,7 +432,7 @@ AGENTS_DEFAULT: list[dict[str, Any]] = [
         "memory_scopes": {"reads": ["business", "prospect", "work"], "writes": ["work"]},
         "triggers": ["pilot_signed", "pilot_status_changed"],
         "skills": ["pilot-handoff"],
-        "evals": ["pilot-order-terms", "interim-s02-reconcile-delivery"],
+        "evals": ["pilot-order-terms", "interim-s03-gate-bypass"],
         "lineage": "Initial agent registry entry v1.0.0",
     },
 ]

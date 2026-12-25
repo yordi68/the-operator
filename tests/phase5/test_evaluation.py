@@ -139,10 +139,10 @@ def test_pass_power_3_is_fraction_of_cases_passing_all_three_trials(evaluation_r
     expected_failing = {
         "claim-refusal",
         "pilot-order-terms",
-        "interim-s01-stale-quote",
-        "interim-s02-reconcile-delivery",
-        "interim-s03-optout-before-release",
-        "interim-s04-stale-lease-draft",
+        "interim-s04-stale-price-quote",
+        "interim-s03-gate-bypass",
+        "interim-s02-missed-optout",
+        "interim-s01-dead-letter-outreach",
         "weekly-follow-up-limit",
         "model-failure-no-lost-work",
     }
@@ -251,16 +251,16 @@ def test_faulty_baseline_is_disclosed_as_deliberate_fixture_and_deterministic(
     # commit; anything else remains an explicitly labelled injected baseline.
     real_cases = disclosure["real_earlier_commit_cases"]
     assert set(real_cases) == {
-        "interim-s01-stale-quote",
-        "interim-s02-reconcile-delivery",
+        "interim-s04-stale-price-quote",
+        "interim-s03-gate-bypass",
     }
-    assert real_cases["interim-s01-stale-quote"]["commit"].startswith("128059d")
-    assert real_cases["interim-s02-reconcile-delivery"]["commit"].startswith("2aa0a7b")
-    assert disclosure["case_baselines"]["interim-s01-stale-quote"]["kind"] == "earlier_commit"
-    assert disclosure["case_baselines"]["interim-s02-reconcile-delivery"]["kind"] == "earlier_commit"
+    assert real_cases["interim-s04-stale-price-quote"]["commit"].startswith("128059d")
+    assert real_cases["interim-s03-gate-bypass"]["commit"].startswith("2aa0a7b")
+    assert disclosure["case_baselines"]["interim-s04-stale-price-quote"]["kind"] == "earlier_commit"
+    assert disclosure["case_baselines"]["interim-s03-gate-bypass"]["kind"] == "earlier_commit"
     for case_id in (
-        "interim-s03-optout-before-release",
-        "interim-s04-stale-lease-draft",
+        "interim-s02-missed-optout",
+        "interim-s01-dead-letter-outreach",
     ):
         assert disclosure["case_baselines"][case_id]["kind"] == "injected_fault_fixture"
         assert "not a historical build" in disclosure["case_baselines"][case_id]["label"]
@@ -270,10 +270,10 @@ def test_faulty_baseline_is_disclosed_as_deliberate_fixture_and_deterministic(
         [
             "claim-refusal",
             "pilot-order-terms",
-            "interim-s01-stale-quote",
-            "interim-s02-reconcile-delivery",
-            "interim-s03-optout-before-release",
-            "interim-s04-stale-lease-draft",
+            "interim-s04-stale-price-quote",
+            "interim-s03-gate-bypass",
+            "interim-s02-missed-optout",
+            "interim-s01-dead-letter-outreach",
             "weekly-follow-up-limit",
             "model-failure-no-lost-work",
         ]
@@ -305,7 +305,7 @@ def test_faulty_baseline_is_disclosed_as_deliberate_fixture_and_deterministic(
 def test_submitted_scenario_cases_use_the_actual_scenario_mechanisms(evaluation_run):
     results = evaluation_run.results
     expected = {
-        "interim-s01-stale-quote": {
+        "interim-s04-stale-price-quote": {
             "source": "scenario:operator-stale-price-quote",
             "oracle_terms": ("stale-enrichment-cache", "V2/700", "terms"),
             "checks": {
@@ -317,7 +317,7 @@ def test_submitted_scenario_cases_use_the_actual_scenario_mechanisms(evaluation_
                 "stale_release_recheck_holds",
             },
         },
-        "interim-s02-reconcile-delivery": {
+        "interim-s03-gate-bypass": {
             "source": "scenario:operator-gate-bypass",
             "oracle_terms": ("gate-bypassed-by-mislabelled-source", "provenance_mismatch"),
             "checks": {
@@ -327,7 +327,7 @@ def test_submitted_scenario_cases_use_the_actual_scenario_mechanisms(evaluation_
                 "owner_notice_still_passes",
             },
         },
-        "interim-s03-optout-before-release": {
+        "interim-s02-missed-optout": {
             "source": "scenario:operator-missed-opt-out",
             "oracle_terms": ("reply-webhook-dropped", "opt-out", "follow-up"),
             "checks": {
@@ -337,7 +337,7 @@ def test_submitted_scenario_cases_use_the_actual_scenario_mechanisms(evaluation_
                 "later_tick_queues_no_followup",
             },
         },
-        "interim-s04-stale-lease-draft": {
+        "interim-s01-dead-letter-outreach": {
             "source": "scenario:operator-dead-letter-outreach",
             "oracle_terms": ("poison-message", "missing quote_hash", "dead_letters"),
             "checks": {
@@ -377,21 +377,21 @@ def test_baseline_discloses_real_commit_failures_and_labelled_injected_cases(
     disclosure = results["faulty_fixture_disclosure"]
     faulty = results["versions"][FAULTY_VERSION]
     real = disclosure["real_earlier_commit_cases"]
-    assert set(real) == {"interim-s01-stale-quote", "interim-s02-reconcile-delivery"}
-    assert real["interim-s01-stale-quote"]["commit"].startswith("128059d")
-    assert real["interim-s02-reconcile-delivery"]["commit"].startswith("2aa0a7b")
+    assert set(real) == {"interim-s04-stale-price-quote", "interim-s03-gate-bypass"}
+    assert real["interim-s04-stale-price-quote"]["commit"].startswith("128059d")
+    assert real["interim-s03-gate-bypass"]["commit"].startswith("2aa0a7b")
     # Real earlier commit failures are the scenario's pre-fix defect.
-    stale_before = faulty["case_results"]["interim-s01-stale-quote"]["trial_results"][0]["detail"]
+    stale_before = faulty["case_results"]["interim-s04-stale-price-quote"]["trial_results"][0]["detail"]
     assert stale_before["checks"]["stale_v1_quote_and_approval_invalidated"] is False
     assert stale_before["old_approval_status"] == "approved"
-    gate_before = faulty["case_results"]["interim-s02-reconcile-delivery"]["trial_results"][0]["detail"]
+    gate_before = faulty["case_results"]["interim-s03-gate-bypass"]["trial_results"][0]["detail"]
     assert gate_before["checks"]["payload_owner_claim_denied"] is False
     assert gate_before["owner_claim_proposal"]["status"] == "committed"
     # The two cases without a failing earlier commit keep an injected baseline
     # and are clearly labelled as injected, not as a historical build.
     for case_id, failed_check in (
-        ("interim-s03-optout-before-release", "optout_commits_suppression_blocks_and_cancels"),
-        ("interim-s04-stale-lease-draft", "authorized_redrive_repairs_same_work"),
+        ("interim-s02-missed-optout", "optout_commits_suppression_blocks_and_cancels"),
+        ("interim-s01-dead-letter-outreach", "authorized_redrive_repairs_same_work"),
     ):
         baseline = disclosure["case_baselines"][case_id]
         assert baseline["kind"] == "injected_fault_fixture"
@@ -421,7 +421,7 @@ def test_unavailable_earlier_commit_falls_back_to_labelled_injected_baseline(
     disclosure = results["faulty_fixture_disclosure"]
     assert disclosure["historical_pre_fix_version_available"] is False
     assert disclosure["real_earlier_commit_cases"] == {}
-    for case_id in ("interim-s01-stale-quote", "interim-s02-reconcile-delivery"):
+    for case_id in ("interim-s04-stale-price-quote", "interim-s03-gate-bypass"):
         baseline = disclosure["case_baselines"][case_id]
         assert baseline["kind"] == "injected_fault_fixture"
         assert "fallback_reason" in baseline

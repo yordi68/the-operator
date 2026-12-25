@@ -244,10 +244,10 @@ def _before_baseline_label(disclosure: dict[str, Any], case_id: str) -> str:
 
 def _interim_result_lines(evals: dict[str, Any]) -> list[str]:
     scenarios = [
-        ("S01 The quote that outlived its price (stale price from cache)", "interim-s01-stale-quote"),
-        ("S02 The gate that let the sends through (gate bypass)", "interim-s02-reconcile-delivery"),
-        ("S03 The opt-out that never landed (missed opt-out)", "interim-s03-optout-before-release"),
-        ("S04 The dead-letter outreach (dead-letter outreach)", "interim-s04-stale-lease-draft"),
+        ("S01 The dead-letter outreach (dead-letter outreach)", "interim-s01-dead-letter-outreach"),
+        ("S02 The opt-out that never landed (missed opt-out)", "interim-s02-missed-optout"),
+        ("S03 The gate that let the sends through (gate bypass)", "interim-s03-gate-bypass"),
+        ("S04 The quote that outlived its price (stale price from cache)", "interim-s04-stale-price-quote"),
     ]
     versions = evals.get("versions") if isinstance(evals, dict) else {}
     faulty_name = "v1.1.0-faulty-fixture"

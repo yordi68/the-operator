@@ -86,10 +86,10 @@ def test_generated_docs_keep_known_gaps_interim_results_and_no_raw_dumps(tmp_pat
     failures = docs["FAILURES.md"].read_text(encoding="utf-8")
     assert "## Interim scenarios S01-S04: eval cases and before/after results" in failures
     for case_id in (
-        "interim-s01-stale-quote",
-        "interim-s02-reconcile-delivery",
-        "interim-s03-optout-before-release",
-        "interim-s04-stale-lease-draft",
+        "interim-s04-stale-price-quote",
+        "interim-s03-gate-bypass",
+        "interim-s02-missed-optout",
+        "interim-s01-dead-letter-outreach",
     ):
         assert case_id in failures
     assert "The quote that outlived its price (stale price from cache)" in failures
