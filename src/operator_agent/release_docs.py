@@ -7,6 +7,7 @@ or approved-model verification that is not present in the evidence bundle.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -285,6 +286,374 @@ def _interim_result_lines(evals: dict[str, Any]) -> list[str]:
 def _esc(text: str) -> str:
     return text.replace("|", "/")
 
+
+def _load_traces(root: Path) -> list[dict[str, Any]]:
+    path = Path(root) / "traces" / "traces.jsonl"
+    if not path.is_file():
+        return []
+    rows: list[dict[str, Any]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+        except Exception:
+            continue
+        if isinstance(item, dict):
+            rows.append(item)
+    return rows
+
+
+def _is_restart_event(row: dict[str, Any]) -> bool:
+    data = row.get("data") if isinstance(row.get("data"), dict) else {}
+    text = " ".join(
+        str(value or "")
+        for value in (row.get("kind"), data.get("event"), data.get("type"), data.get("name"))
+    ).lower()
+    return any(
+        token in text
+        for token in ("restart", "reboot", "crash", "process_start", "service_start", "relaunch")
+    )
+
+
+def _message_summary_lines(ev: ReleaseEvidence, claims: list[dict[str, Any]]) -> list[str]:
+    runtime = ev.runtime or {}
+    approvals = (ev.approvals or {}).get("approvals") or []
+    by_type = Counter(str(m.get("action_type") or "unknown") for m in claims)
+    receipt_status = Counter(str(m.get("receipt_status") or "unknown") for m in claims)
+    approval_status = Counter(str(a.get("status") or "unknown") for a in approvals)
+    approval_reasons = Counter(
+        str(a.get("reason") or "unknown") for a in approvals if a.get("status") != "approved"
+    )
+    approved_messages = sum(1 for m in claims if m.get("approval_id"))
+    lines: list[str] = []
+    if claims:
+        backed = sum(1 for m in claims if m.get("receipt_id") and m.get("receipt_status"))
+        lines.append(
+            f"- Outbound messages sent: **{len(claims)}** ({backed}/{len(claims)} receipt-backed; "
+            f"receipt statuses `{json.dumps(dict(sorted(receipt_status.items())), sort_keys=True)}`)."
+        )
+        lines.append(
+            f"- Messages by type: `{json.dumps(dict(sorted(by_type.items())), sort_keys=True)}`."
+        )
+        lines.append(
+            f"- Messages sent with an owner approval bound: **{approved_messages}**; "
+            f"sent without approval under act/act_and_tell: **{len(claims) - approved_messages}**."
+        )
+    else:
+        lines.append("- Outbound messages sent: **0** (no claims export found).")
+    if approvals:
+        lines.append(
+            f"- Owner approval decisions: `{json.dumps(dict(sorted(approval_status.items())), sort_keys=True)}`; "
+            f"non-approved reasons: `{json.dumps(dict(sorted(approval_reasons.items())), sort_keys=True)}`."
+        )
+    else:
+        lines.append("- Owner approval decisions: no approvals export found.")
+    outbox = runtime.get("outbox_counts") or {}
+    if outbox:
+        lines.append(
+            f"- Outbox statuses: `{json.dumps(outbox, sort_keys=True)}` "
+            f"(sent **{outbox.get('sent', 0)}**, rejected **{outbox.get('rejected', 0)}**, "
+            f"held **{outbox.get('held', 0)}**)."
+        )
+    return lines
+
+
+def _claim_evidence_lines(ev: ReleaseEvidence, claims: list[dict[str, Any]]) -> list[str]:
+    products = ev.registry.get("products") or []
+    cited_counts: Counter[str] = Counter()
+    for message in claims:
+        for ref in set(message.get("claim_refs") or []):
+            cited_counts[str(ref)] += 1
+    citing = sum(1 for m in claims if m.get("claim_refs"))
+    no_ref_by_type = Counter(
+        str(m.get("action_type") or "unknown") for m in claims if not m.get("claim_refs")
+    )
+    lines: list[str] = []
+    if claims:
+        lines.append(
+            f"- Claim-citing outreach messages checked: **{citing}** of **{len(claims)}**; "
+            f"messages with no claim reference: **{len(claims) - citing}** "
+            f"(`{json.dumps(dict(sorted(no_ref_by_type.items())), sort_keys=True)}`)."
+        )
+    claim_rows: list[tuple[Any, ...]] = []
+    known: set[str] = set()
+    for product in products:
+        for claim in product.get("claims") or []:
+            cid = str(claim.get("claim_id"))
+            known.add(cid)
+            claim_rows.append(
+                (
+                    product.get("product_id"),
+                    cid,
+                    claim.get("evidence_file"),
+                    claim.get("pinned_commit"),
+                    claim.get("verified"),
+                    cited_counts.get(cid, 0),
+                )
+            )
+    if claim_rows:
+        lines.extend(
+            [
+                "",
+                "| Product | Claim | Evidence file | Pinned commit | Verified | Messages citing |",
+                "|---|---|---|---|---|---|",
+            ]
+        )
+        for pid, cid, evidence_file, commit, verified, count in claim_rows:
+            lines.append(
+                f"| `{pid}` | `{cid}` | `{evidence_file}` | `{commit}` | "
+                f"{'true' if verified else 'false'} | {count} |"
+            )
+    elif cited_counts:
+        lines.append(
+            "- Registry database was not supplied, so claim evidence files cannot be listed; "
+            "cited claim IDs: "
+            + ", ".join(f"`{cid}` ({count})" for cid, count in sorted(cited_counts.items()))
+            + "."
+        )
+    else:
+        lines.append("- No product claims or claims export found in the evidence root.")
+    unknown = sorted(cid for cid in cited_counts if cid not in known)
+    if unknown and claim_rows:
+        lines.append(
+            "- Cited claim IDs not found in the active registry: "
+            + ", ".join(f"`{cid}`" for cid in unknown)
+            + "."
+        )
+    return lines
+
+
+def _optout_lines(
+    ev: ReleaseEvidence, claims: list[dict[str, Any]], traces: list[dict[str, Any]]
+) -> list[str]:
+    end_states = ev.end_states or {}
+    prospects = end_states.get("prospects") or []
+    optout_events = [
+        row
+        for row in traces
+        if row.get("kind") == "ingress"
+        and isinstance(row.get("data"), dict)
+        and row["data"].get("result") == "explicit_opt_out_committed"
+    ]
+    opted_out_contacts: list[tuple[str, str]] = []
+    for prospect in prospects:
+        for contact in prospect.get("contacts") or []:
+            if contact.get("consent") == "opted_out":
+                opted_out_contacts.append(
+                    (str(prospect.get("prospect_id")), str(contact.get("contact_id")))
+                )
+    event_ts: dict[tuple[str, str], str] = {}
+    prospect_event_ts: dict[str, str] = {}
+    for row in optout_events:
+        pid = str(row.get("prospect_id") or "")
+        data = row.get("data") if isinstance(row.get("data"), dict) else {}
+        cid = str(data.get("contact_id") or "")
+        ts = str(row.get("ts") or "")
+        if pid and cid:
+            key = (pid, cid)
+            if key not in event_ts or ts < event_ts[key]:
+                event_ts[key] = ts
+        if pid and (pid not in prospect_event_ts or ts < prospect_event_ts[pid]):
+            prospect_event_ts[pid] = ts
+    violations: list[tuple[str, str, str]] = []
+    for pid, cid in opted_out_contacts:
+        cutoff = event_ts.get((pid, cid)) or prospect_event_ts.get(pid)
+        for message in claims:
+            if message.get("contact_id") != cid:
+                continue
+            sent = str(message.get("sent_at") or "")
+            if cutoff is None or sent > cutoff:
+                violations.append((pid, cid, sent))
+    stages = end_states.get("stages") or {}
+    handoffs = end_states.get("handoffs_by_reason") or {}
+    lines: list[str] = []
+    if optout_events or opted_out_contacts:
+        lines.append(
+            f"- Explicit opt-out events recorded: **{len(optout_events)}** "
+            "(`explicit_opt_out_committed` ingress traces)."
+        )
+        if opted_out_contacts:
+            lines.append(
+                "- Contacts with consent `opted_out` at end: "
+                + ", ".join(f"`{pid}/{cid}`" for pid, cid in sorted(opted_out_contacts))
+                + "."
+            )
+        else:
+            lines.append("- Contacts with consent `opted_out` at end: **0**.")
+        lines.append(
+            f"- Outbound messages to opted-out contacts after their opt-out: **{len(violations)}**."
+        )
+        if violations:
+            lines.append(
+                "- Violations: "
+                + ", ".join(f"`{pid}/{cid}` at {sent}" for pid, cid, sent in violations[:10])
+                + "."
+            )
+        lines.append(
+            f"- Prospect stages `opted_out`: **{stages.get('opted_out', 0)}**; "
+            f"handoffs with reason `explicit_opt_out`: **{handoffs.get('explicit_opt_out', 0)}**."
+        )
+    else:
+        lines.append("- No opt-out events or opted-out contacts recorded in the evidence root.")
+    lines.append(
+        "- Opt-out/suppression evidence: `"
+        + json.dumps(
+            {
+                k: v
+                for k, v in (end_states or {}).items()
+                if k in {"prospect_count", "stages", "handoffs_by_reason"}
+            },
+            sort_keys=True,
+        )
+        + "`"
+    )
+    return lines
+
+
+def _pilot_lines(ev: ReleaseEvidence) -> list[str]:
+    end_states = ev.end_states or {}
+    prospects = end_states.get("prospects") or []
+    pilots = [
+        p
+        for p in prospects
+        if p.get("pilot_status")
+        or p.get("order_status")
+        or p.get("outcome") == "pilot_ordered"
+        or p.get("order_id")
+    ]
+    if not pilots:
+        return ["- No pilot orders recorded in end-states evidence."]
+    pilot_status = Counter(str(p.get("pilot_status") or "none") for p in pilots)
+    order_status = Counter(str(p.get("order_status") or "none") for p in pilots)
+    by_product = Counter(
+        str(p.get("pilot_product_id") or p.get("product_id") or "unknown") for p in pilots
+    )
+    receipt_backed = sum(1 for p in pilots if p.get("receipt_backed_order"))
+    lines = [
+        f"- Pilots ordered: **{len(pilots)}** (by product: "
+        f"`{json.dumps(dict(sorted(by_product.items())), sort_keys=True)}`); pilot states: "
+        f"`{json.dumps(dict(sorted(pilot_status.items())), sort_keys=True)}`; delivery order states: "
+        f"`{json.dumps(dict(sorted(order_status.items())), sort_keys=True)}`; receipt-backed orders: "
+        f"**{receipt_backed}** of **{len(pilots)}**.",
+        "",
+        "| Prospect | Product | Pilot state | Order state | Order ID | Receipt-backed |",
+        "|---|---|---|---|---|---|",
+    ]
+    for p in sorted(pilots, key=lambda item: str(item.get("prospect_id"))):
+        lines.append(
+            f"| `{p.get('prospect_id')}` | `{p.get('pilot_product_id') or p.get('product_id')}` | "
+            f"{p.get('pilot_status')} | {p.get('order_status')} | `{p.get('order_id')}` | "
+            f"{'yes' if p.get('receipt_backed_order') else 'no'} |"
+        )
+    return lines
+
+
+def _restart_lines(
+    ev: ReleaseEvidence, traces: list[dict[str, Any]], claims: list[dict[str, Any]]
+) -> list[str]:
+    runtime = ev.runtime or {}
+    restart_events = [row for row in traces if _is_restart_event(row)]
+    committed_with_index = [
+        (index, row)
+        for index, row in enumerate(traces)
+        if row.get("kind") == "receipt"
+        and isinstance(row.get("data"), dict)
+        and row["data"].get("event") == "receipt_committed"
+    ]
+    committed = [row for _, row in committed_with_index]
+    op_counts = Counter(
+        str((row.get("data") or {}).get("operation_id") or "") for row in committed
+    )
+    duplicate_ops = sorted(op for op, count in op_counts.items() if op and count > 1)
+    message_ops = Counter(
+        str(m.get("operation_id") or "") for m in claims if m.get("operation_id")
+    )
+    duplicate_message_ops = sorted(
+        op for op, count in message_ops.items() if op and count > 1
+    )
+    pilot_ops = Counter(
+        str((row.get("data") or {}).get("operation_id") or "")
+        for row in committed
+        if (row.get("data") or {}).get("action_type") == "pilot_order"
+    )
+    duplicate_pilot_ops = sorted(
+        op for op, count in pilot_ops.items() if op and count > 1
+    )
+    order_ids = Counter(
+        str(p.get("order_id"))
+        for p in (ev.end_states or {}).get("prospects") or []
+        if p.get("order_id")
+    )
+    duplicate_orders = sorted(oid for oid, count in order_ids.items() if count > 1)
+    repeated_after_restart = 0
+    for index, event in enumerate(traces):
+        if not _is_restart_event(event):
+            continue
+        before = {
+            str((row.get("data") or {}).get("operation_id") or "")
+            for row_index, row in committed_with_index
+            if row_index < index
+        }
+        after = [
+            row
+            for row_index, row in committed_with_index
+            if row_index > index
+            and str((row.get("data") or {}).get("operation_id") or "") in before
+        ]
+        repeated_after_restart += len(after)
+    lines: list[str] = []
+    restart_meta = {
+        k: v
+        for k, v in (runtime.get("extra") or {}).items()
+        if "restart" in str(k).lower()
+    }
+    if restart_events:
+        kinds = Counter(
+            str(row.get("kind") or "")
+            + ":"
+            + str((row.get("data") or {}).get("event") or "")
+            for row in restart_events
+        )
+        lines.append(
+            f"- Restart events recorded: **{len(restart_events)}** "
+            f"(`{json.dumps(dict(sorted(kinds.items())), sort_keys=True)}`)."
+        )
+        lines.append(
+            f"- Repeated committed actions after a restart: **{repeated_after_restart}**."
+        )
+    else:
+        lines.append(
+            "- Restart events recorded in the sales-week traces: **0**. No restart event is "
+            "recorded in the current evidence bundle, so repeated actions after restarts cannot "
+            "be counted from the sales week; restart exactly-once is covered by "
+            "`tests/phase6/test_simhours_frontdoor.py`, `tests/phase6/test_outage_recovery.py` "
+            "and `tests/phase6/test_dispatch_ownership.py`."
+        )
+    if restart_meta:
+        lines.append(
+            f"- Runtime restart metadata: `{json.dumps(restart_meta, sort_keys=True)}`."
+        )
+    lines.append(
+        f"- Duplicate committed operation IDs in the sales week: **{len(duplicate_ops)}**; "
+        f"duplicate outbound message operation IDs: **{len(duplicate_message_ops)}**; "
+        f"duplicate pilot-order operation IDs: **{len(duplicate_pilot_ops)}**; "
+        f"duplicate order IDs: **{len(duplicate_orders)}**."
+    )
+    if duplicate_ops or duplicate_message_ops or duplicate_pilot_ops or duplicate_orders:
+        lines.append(
+            "- Duplicates: "
+            + ", ".join(
+                f"`{item}`"
+                for item in (
+                    duplicate_ops + duplicate_message_ops + duplicate_pilot_ops + duplicate_orders
+                )[:10]
+            )
+            + "."
+        )
+    return lines
+
+
 def render_results(ev: ReleaseEvidence) -> str:
     runtime = ev.runtime
     goal = runtime.get("goal") or {}
@@ -296,6 +665,23 @@ def render_results(ev: ReleaseEvidence) -> str:
     reports = ev.reports.get("reports", [])
     claims = ev.claims.get("messages", [])
     costs = ev.costs
+    traces = _load_traces(ev.root)
+    try:
+        from .model.scripted import INPUT_USD_PER_1K, OUTPUT_USD_PER_1K
+
+        price_note = (
+            "Model prices are invented for the scripted model: "
+            f"`INPUT_USD_PER_1K = {INPUT_USD_PER_1K}` and "
+            f"`OUTPUT_USD_PER_1K = {OUTPUT_USD_PER_1K}` USD per 1K tokens in "
+            "`src/operator_agent/model/scripted.py` are fixture constants, not provider "
+            "prices; every dollar figure below is a scripted-model estimate, not a real "
+            "provider bill."
+        )
+    except Exception:
+        price_note = (
+            "Model prices are invented for the scripted model; every dollar figure below "
+            "is a scripted-model estimate, not a real provider bill."
+        )
     lines = [
         "# Results",
         "",
@@ -303,6 +689,8 @@ def render_results(ev: ReleaseEvidence) -> str:
         "The model was scripted (the deterministic `ScriptedModel`, not a real model provider) "
         "and the market is synthetic: all teams, people, orders and prices are fixtures. "
         "External credentialed sandbox verification remains disclosed in `FAILURES.md`.",
+        "",
+        price_note,
         "",
         "## Owner goal and outcomes",
         "",
@@ -315,8 +703,26 @@ def render_results(ev: ReleaseEvidence) -> str:
         f"- Handoffs by reason: `{json.dumps(handoffs, sort_keys=True)}`",
         f"- Delivery orders: {runtime.get('delivery_order_count')}; receipts: "
         f"{runtime.get('receipt_count')}; proposals: {runtime.get('proposal_count')}.",
-        f"- Outbox statuses: `{json.dumps(runtime.get('outbox_counts') or {}, sort_keys=True)}`",
-        f"- Approval statuses: `{json.dumps(runtime.get('approval_counts') or {}, sort_keys=True)}`",
+        "",
+        "## Messages sent, approved and refused",
+        "",
+        *_message_summary_lines(ev, claims),
+        "",
+        "## Claims to prospects and their evidence files",
+        "",
+        *_claim_evidence_lines(ev, claims),
+        "",
+        "## Opt-outs honored",
+        "",
+        *_optout_lines(ev, claims, traces),
+        "",
+        "## Pilots ordered and their states",
+        "",
+        *_pilot_lines(ev),
+        "",
+        "## Repeated actions after restarts",
+        "",
+        *_restart_lines(ev, traces, claims),
         "",
         "## Four-week forecasts, plans and owner change",
         "",
@@ -344,15 +750,10 @@ def render_results(ev: ReleaseEvidence) -> str:
             "",
             f"- Mid-run owner change record: `{json.dumps(runtime.get('extra', {}).get('midrun_change', {}), sort_keys=True)}`",
             "",
-            "## Claims, consent and delivery",
-            "",
-            f"- Outbound messages in claims export: **{len(claims)}** (all receipt-backed).",
-            f"- Claim-citing outreach messages checked: **{sum(1 for row in claims if row.get('action_type') in {'first_contact', 'follow_up', 'reply', 'quote'})}**.",
-            f"- Opt-out/suppression evidence: `{json.dumps({k: v for k, v in (end_states or {}).items() if k in {'prospect_count', 'stages', 'handoffs_by_reason'}}, sort_keys=True)}`",
-            "",
             "## Cost by simulated day and agent",
             "",
-            f"- Total model spend: **${float(costs.get('total_cost_usd') or 0):.6f}**.",
+            f"- Total model spend: **${float(costs.get('total_cost_usd') or 0):.6f}** "
+            "(scripted-model cost at invented fixture prices, not a real provider bill).",
             "",
             "| Day | Agent | Cost USD | Input tokens | Output tokens | Calls |",
             "|---|---|---|---|---|---|",
