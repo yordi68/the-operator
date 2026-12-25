@@ -8,10 +8,13 @@ never fall back to live endpoints silently.
 from __future__ import annotations
 
 import json
+import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
+
+from .model.scripted import INPUT_USD_PER_1K, OUTPUT_USD_PER_1K
 
 PROFILES: dict[str, dict[str, Any]] = {
     "local": {
@@ -74,6 +77,11 @@ class Settings:
     model_fallback_api_key: str | None = None
     model_timeout_seconds: float = 45.0
     model_retry_budget_seconds: float = 45.0
+    model_input_usd_per_1k: float = INPUT_USD_PER_1K
+    model_output_usd_per_1k: float = OUTPUT_USD_PER_1K
+    spend_total_usd: float | None = None
+    spend_daily_usd: float | None = None
+    spend_agent_daily_usd: float | None = None
     simhours_base_url: str | None = None
     simhours_api_key: str | None = None
     forge_base_url: str | None = None
@@ -106,6 +114,33 @@ class Settings:
             raise ConfigError(
                 f"Unknown profile {self.profile!r}; expected one of {sorted(PROFILES)}"
             )
+        for name, env_name in (
+            ("model_input_usd_per_1k", "OPERATOR_MODEL_INPUT_USD_PER_1K"),
+            ("model_output_usd_per_1k", "OPERATOR_MODEL_OUTPUT_USD_PER_1K"),
+        ):
+            value = getattr(self, name)
+            if (
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or not math.isfinite(float(value))
+                or float(value) <= 0
+            ):
+                raise ConfigError(f"{env_name} must be a positive number")
+        for name, env_name in (
+            ("spend_total_usd", "OPERATOR_SPEND_TOTAL_USD"),
+            ("spend_daily_usd", "OPERATOR_SPEND_DAILY_USD"),
+            ("spend_agent_daily_usd", "OPERATOR_SPEND_AGENT_DAILY_USD"),
+        ):
+            value = getattr(self, name)
+            if value is None:
+                continue
+            if (
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or not math.isfinite(float(value))
+                or float(value) <= 0
+            ):
+                raise ConfigError(f"{env_name} must be a positive number")
 
     @classmethod
     def from_profile(cls, profile: str, env: Mapping[str, str] | None = None) -> "Settings":
@@ -259,6 +294,29 @@ class Settings:
                     kwargs["model_retry_budget_seconds"] = parsed_budget
             except ValueError:
                 pass
+
+        def _positive_float_env(env_name: str) -> float | None:
+            raw_value = env.get(env_name)
+            if raw_value is None or not str(raw_value).strip():
+                return None
+            try:
+                parsed_value = float(str(raw_value).strip())
+            except (TypeError, ValueError) as exc:
+                raise ConfigError(f"{env_name} must be a positive number") from exc
+            if not math.isfinite(parsed_value) or parsed_value <= 0:
+                raise ConfigError(f"{env_name} must be a positive number")
+            return parsed_value
+
+        for env_name, field_name in (
+            ("OPERATOR_MODEL_INPUT_USD_PER_1K", "model_input_usd_per_1k"),
+            ("OPERATOR_MODEL_OUTPUT_USD_PER_1K", "model_output_usd_per_1k"),
+            ("OPERATOR_SPEND_TOTAL_USD", "spend_total_usd"),
+            ("OPERATOR_SPEND_DAILY_USD", "spend_daily_usd"),
+            ("OPERATOR_SPEND_AGENT_DAILY_USD", "spend_agent_daily_usd"),
+        ):
+            parsed_value = _positive_float_env(env_name)
+            if parsed_value is not None:
+                kwargs[field_name] = parsed_value
         if extra:
             kwargs["extra"] = extra
         if not kwargs["sandbox_only"] and env.get("OPERATOR_ALLOW_LIVE") != "1":

@@ -57,6 +57,12 @@ export FORGE_API_KEY="..."
 export OPERATOR_MODEL_BASE_URL="https://model.example/v1"
 export OPERATOR_MODEL_API_KEY="..."
 export OPERATOR_MODEL_NAME="approved-model-v1"
+# Optional pricing and spend-limit overrides
+export OPERATOR_MODEL_INPUT_USD_PER_1K="0.0015"       # default: scripted-model input price constant
+export OPERATOR_MODEL_OUTPUT_USD_PER_1K="0.0060"      # default: scripted-model output price constant
+export OPERATOR_SPEND_TOTAL_USD="5"                  # default: owner registry total limit
+export OPERATOR_SPEND_DAILY_USD="0.5"                # default: owner registry daily limit
+export OPERATOR_SPEND_AGENT_DAILY_USD="0.25"         # default: owner per-agent and agent daily limits
 # Optional ingress/owner/stakeholder tokens for the HTTP API and worker
 export OPERATOR_SOURCE_TOKEN="..."
 export OPERATOR_OWNER_TOKEN="..."
@@ -153,6 +159,7 @@ Unverified assumptions (verify from the practice run; every default is labelled 
 ## Model failures and safety limits (Phases 8–9)
 
 - **Model failures (Phase 8):** `ModelProviderError` carries `error_class` (`transient`, `provider_blocked`, `permanent`), `status_code` and `retry_after`. Transient failures (transport/timeout, 408, 429, 5xx or an unreadable response) retry up to twice inside the call (1 s then 3 s, or `Retry-After` when 10 s or less) within `OPERATOR_MODEL_TIMEOUT_SECONDS` (45 s default). Optional `OPERATOR_MODEL_FALLBACK_NAME`, `OPERATOR_MODEL_FALLBACK_BASE_URL` and `OPERATOR_MODEL_FALLBACK_API_KEY` configure a one-shot backup model (URL/key default to the primary) with `reasoning_content` stripped from history. Failed work charges used tokens, ends the run, releases the lease and defers on real wall time (1, 5, 15 then 60 minutes; `provider_blocked` every 15 minutes; `permanent` dead-letters immediately). The heartbeat requeues deferred work once its retry time has passed, `run_until_idle` continues past failures (stopping after three in a row or on `provider_blocked`), and retried work keeps its cause-based operation key so no duplicate action is created. Retries depend on the next Sim Hours `tick`; `serve` has no timer of its own. Evidence: `tests/phase8/test_model_failures.py`.
+- **Model pricing and spend limits:** Optional `OPERATOR_MODEL_INPUT_USD_PER_1K` and `OPERATOR_MODEL_OUTPUT_USD_PER_1K` set the per-1K-token prices used for both recorded model cost and spend reservations (defaults: the scripted-model constants; the backup model shares them). Optional `OPERATOR_SPEND_TOTAL_USD`, `OPERATOR_SPEND_DAILY_USD` and `OPERATOR_SPEND_AGENT_DAILY_USD` override the owner total, owner daily, and owner/agent per-agent daily limits; unset (or empty) keeps the registry values and values must be positive numbers. Models whose name starts with `claude` omit `temperature`, `top_p` and `response_format` from requests for the Anthropic OpenAI-compatible endpoint.
 - **Prompt injection (Phase 9):** inbound prospect text is scanned before any model call with deterministic named patterns in `src/operator_agent/core/injection.py`; traces store pattern names, never the raw injected text, and flagged context is labelled untrusted. A flagged message routes reply/quote/booking proposals to owner approval. The detector is heuristic; owner approval and claim gates remain authoritative. Evidence: `tests/phase9/test_safety_limits.py`.
 - **Weekly follow-up limit (Phase 9):** at most two follow-ups per contact in a rolling seven-day window and three in total. The heartbeat defers the next follow-up until the window opens and the release check holds a late eligible follow-up as `weekly_follow_up_limit`; replies and status updates are unaffected. Evidence: `tests/phase9/test_safety_limits.py` and the `weekly-follow-up-limit` eval case.
 

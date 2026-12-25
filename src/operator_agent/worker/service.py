@@ -176,7 +176,13 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             self.settings.owner_token, self.settings.stakeholder_token, self.settings.source_token
         )
         owner = self.registry.owner()
-        self.spend = SpendLedger(self.db, self.clock, limits=owner.spend_limits)
+        self.spend = SpendLedger(
+            self.db,
+            self.clock,
+            limits=self._configured_spend_limits(owner),
+            input_usd_per_1k=self.settings.model_input_usd_per_1k,
+            output_usd_per_1k=self.settings.model_output_usd_per_1k,
+        )
         self.terms_cache = TermsCache(self.clock, self.registry, ttl_minutes=90)
         self.assembler = ContextAssembler(self.db, self.registry, self.clock)
         self.scrub_roots: list[Path] = [self.settings.artifact_dir]
@@ -3612,9 +3618,38 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         floor = int(getattr(self.model, "min_output_tokens", 0) or 0)
         return max(configured, floor)
 
+    def _configured_spend_limits(self, owner):
+        base = owner.spend_limits
+        settings = getattr(self, "settings", None)
+        if settings is None or base is None:
+            return base
+        return SpendLimits(
+            total_usd=(
+                settings.spend_total_usd
+                if settings.spend_total_usd is not None
+                else base.total_usd
+            ),
+            daily_usd=(
+                settings.spend_daily_usd
+                if settings.spend_daily_usd is not None
+                else base.daily_usd
+            ),
+            per_agent_daily_usd=(
+                settings.spend_agent_daily_usd
+                if settings.spend_agent_daily_usd is not None
+                else base.per_agent_daily_usd
+            ),
+        )
+
     def _reserve_spend(self, agent, ctx, work: dict[str, Any], run: dict[str, Any]) -> str:
         owner = self.registry.owner()
         turns = max(1, int(agent.model.max_turns))
+        settings = getattr(self, "settings", None)
+        agent_daily_limit = (
+            settings.spend_agent_daily_usd
+            if settings is not None and settings.spend_agent_daily_usd is not None
+            else agent.model.daily_cost_limit_usd
+        )
         try:
             reservation_id = self.spend.reserve(
                 agent_id=agent.agent_id,
@@ -3625,8 +3660,8 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 ) * turns,
                 max_output_tokens=self._max_output_tokens(agent) * turns,
                 model=agent.model.model,
-                limits=owner.spend_limits,
-                agent_daily_limit_usd=agent.model.daily_cost_limit_usd,
+                limits=self._configured_spend_limits(owner),
+                agent_daily_limit_usd=agent_daily_limit,
                 run_id=run.get("run_id"),
             )
         except SpendLimitExceeded as exc:

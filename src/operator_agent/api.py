@@ -119,6 +119,8 @@ def create_app(
                 model_name=settings.model_name,
                 timeout=settings.model_timeout_seconds,
                 retry_budget_seconds=settings.model_retry_budget_seconds,
+                input_usd_per_1k=settings.model_input_usd_per_1k,
+                output_usd_per_1k=settings.model_output_usd_per_1k,
             )
             if settings.model_fallback_name:
                 backup = ApprovedChatModel(
@@ -127,6 +129,8 @@ def create_app(
                     model_name=settings.model_fallback_name,
                     timeout=settings.model_timeout_seconds,
                     retry_budget_seconds=settings.model_retry_budget_seconds,
+                    input_usd_per_1k=settings.model_input_usd_per_1k,
+                    output_usd_per_1k=settings.model_output_usd_per_1k,
                 )
                 model = FallbackChatModel(primary=primary, backup=backup)
             else:

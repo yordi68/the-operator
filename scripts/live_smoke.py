@@ -380,10 +380,26 @@ def _run_scenario(
     services = FakeServices(clock)
     settings = _settings(root)
     db = Database(settings.db_path)
+    # Use the deployment's timeouts, prices and spend limits, not the defaults.
+    from_env = Settings.from_profile("local")
+    for name in (
+        "model_timeout_seconds",
+        "model_retry_budget_seconds",
+        "model_input_usd_per_1k",
+        "model_output_usd_per_1k",
+        "spend_total_usd",
+        "spend_daily_usd",
+        "spend_agent_daily_usd",
+    ):
+        setattr(settings, name, getattr(from_env, name))
     adapter = ApprovedChatModel(
         base_url=base_url,
         api_key=api_key,
         model_name=model_name,
+        timeout=settings.model_timeout_seconds,
+        retry_budget_seconds=settings.model_retry_budget_seconds,
+        input_usd_per_1k=settings.model_input_usd_per_1k,
+        output_usd_per_1k=settings.model_output_usd_per_1k,
     )
     model = RecordingModel(adapter, max_calls=max_calls)
     service = OperatorService(db=db, services=services, model=model, settings=settings)

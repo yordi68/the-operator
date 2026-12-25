@@ -193,8 +193,34 @@ class ApprovedChatModel:
         with self._events_lock:
             self.events.append(event)
 
+    def _is_claude(self) -> bool:
+        return self.model_name.strip().lower().startswith("claude")
+
     @staticmethod
-    def _parse_output(content: str) -> dict[str, Any]:
+    def _extract_single_json_object(text: str) -> dict[str, Any] | None:
+        decoder = json.JSONDecoder()
+        objects: list[dict[str, Any]] = []
+        index = 0
+        while index < len(text):
+            start = text.find("{", index)
+            if start == -1:
+                break
+            try:
+                parsed, end = decoder.raw_decode(text, start)
+            except Exception:
+                index = start + 1
+                continue
+            if isinstance(parsed, dict):
+                objects.append(parsed)
+                if len(objects) > 1:
+                    return None
+            index = end
+        return objects[0] if len(objects) == 1 else None
+
+    @staticmethod
+    def _parse_output(
+        content: str, *, extract_prose: bool = True
+    ) -> dict[str, Any]:
         text = (content or "").strip()
         match = _FENCE_RE.match(text)
         if match:
@@ -202,6 +228,10 @@ class ApprovedChatModel:
         try:
             parsed = json.loads(text)
         except Exception:
+            if extract_prose:
+                extracted = ApprovedChatModel._extract_single_json_object(text)
+                if extracted is not None:
+                    return extracted
             return {"__non_object__": content}
         if isinstance(parsed, dict):
             return parsed
@@ -287,15 +317,17 @@ class ApprovedChatModel:
             ]
         )
         tools = self._native_tools(task)
+        claude = self._is_claude()
         body: dict[str, Any] = {
             "model": self.model_name,
             "messages": messages,
             "max_tokens": int(task.max_output_tokens),
-            "temperature": 0,
         }
+        if not claude:
+            body["temperature"] = 0
         if tools:
             body["tools"] = tools
-        else:
+        elif not claude:
             body["response_format"] = {"type": "json_object"}
         headers = {"x-opencode-session": self._session_id(task)}
 
@@ -477,7 +509,7 @@ class ApprovedChatModel:
             content = raw_content or ""
         else:
             content = str(raw_content)
-            output = self._parse_output(content)
+            output = self._parse_output(content, extract_prose=self._is_claude())
         estimated_input = estimate_tokens(
             json.dumps(messages, default=str)
             + "\n"
