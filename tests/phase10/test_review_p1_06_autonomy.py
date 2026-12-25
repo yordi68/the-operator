@@ -46,7 +46,6 @@ def test_simulated_week_includes_restart_stop_forget_and_autonomy_cites_traces(t
     events = [
         (row["trace_id"], (row.get("data") or {}).get("event") or (row.get("data") or {}).get("result"))
         for row in traces
-        if row.get("kind") in {"control", "memory"}
     ]
     event_names = {event for _, event in events}
     assert {

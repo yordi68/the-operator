@@ -55,6 +55,38 @@ def _label_untrusted_message(item: dict[str, Any]) -> dict[str, Any]:
     return labelled
 
 
+def _flagged_trace_texts(raw_work: dict[str, Any]) -> list[str]:
+    """Raw inbound strings flagged as injected; traces keep patterns, not raw text."""
+    flagged: list[str] = []
+    candidates: list[dict[str, Any]] = []
+    latest = raw_work.get("latest_event")
+    if isinstance(latest, dict):
+        candidates.append(latest)
+    for item in raw_work.get("messages") or []:
+        if isinstance(item, dict):
+            candidates.append(item)
+    for item in candidates:
+        text = str(item.get("text") or item.get("body") or "")
+        if text and detect_injection(text):
+            flagged.append(text)
+    return flagged
+
+
+def _withhold_injected_text(text: str, flagged: list[str]) -> str:
+    """Replace flagged raw text in trace content while leaving context intact."""
+    if not flagged:
+        return text
+    marker = "[untrusted_instruction_text_withheld]"
+    out = text
+    for raw in flagged:
+        if raw in out:
+            out = out.replace(raw, marker)
+        escaped = json.dumps(raw)[1:-1]
+        if escaped != raw and escaped in out:
+            out = out.replace(escaped, marker)
+    return out
+
+
 class ContextBudgetExceeded(RuntimeError):
     """Raised when protected context alone exceeds an agent's budget."""
 
@@ -608,6 +640,7 @@ class ContextAssembler:
         excluded = list(recipe.excluded) + [f"prospect:{pid}" for pid in other_prospects] + ["sealed_fixtures"]
         excluded = sorted(set(excluded))
 
+        flagged_texts = _flagged_trace_texts(raw_work)
         trace = ContextTrace(
             sections=[
                 {
@@ -615,7 +648,7 @@ class ContextAssembler:
                     "tokens": s["tokens"],
                     "source_ids": s["source_ids"][:50],
                     "protected": s["protected"],
-                    "text": s["text"],
+                    "text": _withhold_injected_text(s["text"], flagged_texts),
                 }
                 for s in sections
             ],

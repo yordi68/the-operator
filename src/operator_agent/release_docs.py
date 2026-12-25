@@ -1210,7 +1210,7 @@ def render_context(ev: ReleaseEvidence) -> str:
     return "\n".join(lines)
 
 
-def _load_traces(ev: ReleaseEvidence) -> list[dict[str, Any]]:
+def _load_autonomy_traces(ev: ReleaseEvidence) -> list[dict[str, Any]]:
     path = ev.root / "traces" / "traces.jsonl"
     if not path.is_file():
         return []
@@ -1251,7 +1251,7 @@ def _trace_ref(rows: list[dict[str, Any]], predicate, *, limit: int = 1) -> str:
 
 def render_autonomy(ev: ReleaseEvidence) -> str:
     runtime = ev.runtime
-    traces = _load_traces(ev)
+    traces = _load_autonomy_traces(ev)
 
     def ref(predicate, limit: int = 1) -> str:
         return _trace_ref(traces, predicate, limit=limit)
@@ -1341,11 +1341,11 @@ def render_autonomy(ev: ReleaseEvidence) -> str:
         lambda r, d: r.get("kind") == "control" and d.get("event") == "resume"
     )
     stopped_heartbeat_ref = ref(
-        lambda r, d: r.get("kind") == "control"
+        lambda r, d: r.get("kind") == "heartbeat"
         and d.get("event") == "heartbeat_skipped_stopped"
     )
     stopped_run_ref = ref(
-        lambda r, d: r.get("kind") == "control"
+        lambda r, d: r.get("kind") == "routing"
         and d.get("event") == "run_blocked_stopped"
     )
     restart_ref = ref(
@@ -1458,9 +1458,10 @@ def render_autonomy(ev: ReleaseEvidence) -> str:
         f"- Local execution uses the scripted deterministic model; no real-model sales run was done "
         f"and approved-provider behavior is wired but not credentialed in this environment "
         f"(trace: {model_call_ref}).",
-        "- Live Sim Hours/Forge sandbox contract semantics, guessed market tool names, the heuristic "
-        "injection detector and self-hosted Langfuse collection remain to be verified with credentials "
-        "or practice runs; see `FAILURES.md` and `CLAIMS.md`.",
+        f"- Live Sim Hours/Forge sandbox contract semantics, guessed market tool names, the heuristic "
+        f"injection detector and self-hosted Langfuse collection remain to be verified with credentials "
+        f"or practice runs; no live sandbox trace exists (local model call trace: {model_call_ref}); "
+        f"see `FAILURES.md` and `CLAIMS.md`.",
         "",
         "## Evidence",
         "",

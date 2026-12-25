@@ -1,0 +1,58 @@
+{
+  "version": "1.0",
+  "owner": "ada_quinn",
+  "description": "Simulated owner script for the four-week sales week: approvals, refusals, mid-run price/rule/plan change, draft edit, restart, stop/resume, fact replacement and a verified forget request.",
+  "approval_policy": {
+    "default": "approve",
+    "approval_note": "simulated owner approval",
+    "refusal_reason": "owner declined requested terms",
+    "fallback_refusal_team_id": "cedardesk",
+    "fallback_refusal_action_type": "quote"
+  },
+  "midrun_change": {
+    "day": 14,
+    "price": {
+      "product_id": "forge",
+      "price_credits": 700,
+      "change_reason": "owner activates Forge V2 at 700 credits in week 3"
+    },
+    "rule": {
+      "rule_id": "R03",
+      "append": " Owner reminder for weeks 3-4: list price only; no discounts or special terms.",
+      "scope": "business",
+      "rationale": "mid-run owner review after two observed weeks"
+    },
+    "plan": {
+      "plan_ref": "weeks-3-4-owner-review",
+      "adjustment_template": "Owner review at day 14: {booked_so_far} qualified call(s) observed; Forge V2 list price 700 credits active; keep list-price discipline and prioritize in-budget teams for the remainder.",
+      "metric": "qualified_calls_booked",
+      "target": 7.0
+    },
+    "edit_pending_quote": {
+      
+    }
+  },
+  "stop_resume": {
+    "day": 9,
+    "stop_reason": "owner pause during week 2",
+    "resume_reason": "owner resumes work after pause"
+  },
+  "restart": {
+    "day": 10,
+    "note": "process restart mid-week; pending work resumes from SQLite"
+  },
+  "replace_fact": {
+    "day": 20,
+    "scope": "prospect",
+    "scope_id": "alder-finch-accounting",
+    "key": "fact:stated_need",
+    "value": "Remove duplicate reconciliation rows from monthly ledger exports (owner-verified scope).",
+    "source_note": "owner verified stated-need correction"
+  },
+  "forget": {
+    "day": 27,
+    "scope": "contact",
+    "scope_id": "priya_vale",
+    "reason": "verified forget request from contact"
+  }
+}

@@ -3734,7 +3734,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         """
         if self.is_stopped():
             self._trace_now(
-                TraceKind.CONTROL,
+                TraceKind.ROUTING,
                 data={"event": "run_blocked_stopped", "stopped": True, "model_calls": 0},
             )
             return {"status": "stopped"}
