@@ -60,7 +60,7 @@ class SimHoursFrontDoor:
         service: Any,
         settings: Any,
         deliver_timeout: float | None = None,
-        world_timeout: float = 20.0,
+        world_timeout: float = 90.0,  # asking a simulated person is slow
     ) -> None:
         self.service = service
         self.db = service.db
@@ -896,6 +896,11 @@ class SimHoursFrontDoor:
 
     def recover_unfinished_events(self) -> list[dict[str, Any]]:
         """Public startup recovery entry for interrupted Sim Hours deliveries."""
+        if self._market is not None:
+            # Market events take minutes of model calls; never run them under
+            # the scheduler's service lock, which ``stop`` also needs.
+            self._executor.submit(self._recover_unfinished_events)
+            return []
         return self._recover_unfinished_events()
 
     def _recover_unfinished_events(
