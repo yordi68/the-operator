@@ -244,7 +244,7 @@ class MarketAgent:
             self._trace("market_tool_error", TraceKind.ERROR, tool=name, error=str(exc)[:300])
             return {"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
         value = _unwrap(result)
-        if name.startswith("crm_") and _failed(value) and value.get("error") == "unavailable":
+        if _failed(value) and value.get("error") == "unavailable":
             self._outage = True
         self._trace(
             "market_tool", tool=name, write=write, ok=not _failed(value),
