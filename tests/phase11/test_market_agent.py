@@ -123,3 +123,10 @@ def test_spend_limit_defers_the_event(market):
     agent.limit_total = 0.0
     answer = agent.handle("e", "mail.received", {"from_person": "p1_cto", "lead_id": "p1", "body": "hi"})
     assert answer["status"] == "deferred"
+
+
+def test_approval_poll_ignores_a_pending_request_without_using_the_model(market):
+    agent, transport = market[0], market[1]
+    agent._log("approval_requested", "order-1", amount=400000, answer={"approval_id": "ap-1"})
+    assert agent._check_approvals("tick") == 0
+    assert transport.writes("teamchat_get_approval") == [{"approval_id": "ap-1"}]

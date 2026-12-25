@@ -699,6 +699,30 @@ class MarketAgent:
             handled += 1
         return handled
 
+    def _check_approvals(self, event_id: str) -> int:
+        """Poll approvals we asked for; the owner may answer days later."""
+        resolved = {r["subject"] for r in self._records("approval_resolved")}
+        handled = 0
+        for request in self._records("approval_requested"):
+            ids = _find(request.get("answer"), "approval_id") or _find(request.get("answer"), "id")
+            if not ids or str(ids[0]) in resolved:
+                continue
+            answer = self._call("teamchat_get_approval", {"approval_id": str(ids[0])})
+            statuses = [str(v).lower() for v in _find(answer, "status") + _find(answer, "decision")]
+            if not any(v in ("approved", "rejected", "denied", "refused", "declined") for v in statuses):
+                continue
+            self._run_role(
+                "lead",
+                f"The owner answered our approval request '{request['subject']}' "
+                f"(amount {request.get('amount')} cents): {json.dumps(answer, default=str)[:1500]}\n"
+                "Finish the work that was waiting on it, or hand off with the reason if refused.",
+                event_id,
+            )
+            self._log("approval_resolved", str(ids[0]), answer=answer)
+            resolved.add(str(ids[0]))
+            handled += 1
+        return handled
+
     def kickoff(self) -> str:
         with self._lock:
             self._load_world()
@@ -720,7 +744,8 @@ class MarketAgent:
                     )
                 elif kind == "tick":
                     handled = self._read_inbox(event_id)
-                    summary = f"inbox={handled} {self._outreach_and_follow_ups(event_id)}"
+                    decided = self._check_approvals(event_id)
+                    summary = f"inbox={handled} approvals={decided} {self._outreach_and_follow_ups(event_id)}"
                 else:
                     if kind == "owner.changed":
                         amounts = _cents_values(payload) | _amounts_cents(json.dumps(payload))
