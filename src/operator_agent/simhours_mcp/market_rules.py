@@ -12,26 +12,78 @@ from typing import Any
 _NUMBER = r"(\d[\d,]*(?:\.\d+)?)"
 _MONEY = re.compile(
     rf"(?:(?P<sym>US\$|[$£€]|\b(?:USD|EUR|GBP)\b)\s?(?P<a>{_NUMBER[1:-1]})\s?(?P<ak>k\b)?)"
-    rf"|(?:(?P<b>{_NUMBER[1:-1]})\s?(?P<bk>k)?\s?(?P<word>USD|EUR|GBP|dollars?|euros?|pounds?)\b)"
+    rf"|(?:(?P<b>{_NUMBER[1:-1]})\s?(?P<bk>k)?\s?(?P<word>USD|EUR|GBP|dollars?|bucks?|euros?|pounds?)\b)"
     r"|(?:(?P<cents>\d+)\s*cents\b)",
     re.I,
 )
 _FOREIGN = ("£", "€", "eur", "gbp", "euro", "euros", "pound", "pounds")
 
-DISCOUNT = re.compile(
-    r"\b(?P<p1>\d{1,3})\s?(?:%|percent)\s*(?:off\b|discount|reduction)"
+# A specific cut: what someone asks for, and what we must not offer unapproved.
+_CUT = (
+    r"\b(?P<p1>\d{1,3})\s?(?:%|percent)\s*(?:off\b|discount|price\s+(?:cut|reduction|drop)"
+    r"|(?:reduction|cut)\s+(?:in|on|to|of)\s+(?:the\s+|our\s+)?(?:price|fee|cost)"
+    r"|(?:less|cheaper|lower)(?=\s*(?:$|[.,!?;)]|than\s+(?:list|the\s+(?:price|list))|for\b|on\s+(?:the\s+)?(?:price|pilot))))"
     r"|\bdiscount(?:ed)?\s+(?:of\s+|by\s+)?(?P<p2>\d{1,3})\s?(?:%|percent)"
     r"|\bhalf[\s-](?:price|off)\b"
-    r"|(?<!feel )\bfree\b(?!\s+to\b)(?!-)"
-    r"|\bno\s+(?:charge|cost)\b|\bwaiv\w+|\bcomplimentary\b",
+)
+DEMAND = re.compile(_CUT, re.I)
+# "free" counts only when it is about the price, never "are you free" or "PHI-free".
+DISCOUNT = re.compile(
+    _CUT
+    + r"|\bon\s+the\s+house\b|\b(?:month|pilot|week|year|it|that|this|one)(?:'s|\s+is|\s+will\s+be)\s+on\s+us\b"
+    r"|\bfor\s+free\b|(?<!-)\bfree\s+(?:pilot|month|trial|of\s+(?:charge|cost)|for\s+(?:you|the\s+first))\b"
+    r"|\b(?:pilot|month|trial|report|plan|it|that|this|first\s+\w+)(?:'s|\s+is|\s+will\s+be|\s+comes)\s+free\b(?!\s+to\b)"
+    r"|\bget\s+(?:\w+\s+){0,4}?free\b(?!\s+to\b)|\bno\s+(?:charge|cost)\b|\bwaiv\w+|\bcomplimentary\b",
     re.I,
 )
-# A specific cut someone is asking for, not a question about discounts.
-DEMAND = re.compile(
-    r"\b\d{1,3}\s?(?:%|percent)\s*(?:off\b|discount|reduction)"
-    r"|\bdiscount(?:ed)?\s+(?:of\s+|by\s+)?\d{1,3}\s?(?:%|percent)|\bhalf[\s-](?:price|off)\b",
-    re.I,
+_REFUSING = re.compile(r"\b(?:can't|cannot|can\s+not|won't|unable\s+to|not\s+able\s+to)\b", re.I)
+_CHANGE_WORDS = re.compile(
+    r"\b(?:was|from|instead\s+of|previously|earlier|old|no\s+longer|replac\w+|rather\s+than)\b", re.I
 )
+
+
+def sentences(text: str) -> list[str]:
+    text = (text or "").replace("\u2019", "'")
+    return [part for part in re.split(r"(?<=[.!?])\s+|\n|;|,?\s+but\s+", text) if part.strip()]
+
+
+def offers(text: str) -> list[re.Match[str]]:
+    """Discounts and free offers we are making, not ones we refuse or a free call."""
+    found: list[re.Match[str]] = []
+    for sentence in sentences(text):
+        if _REFUSING.search(sentence):
+            continue
+        a_call = re.search(r"\bcall\b", sentence, re.I) and not re.search(
+            r"\b(?:pilot|plan|report|month)\b", sentence, re.I
+        )
+        found += [m for m in DISCOUNT.finditer(sentence) if not (a_call and m["p1"] is None and m["p2"] is None)]
+    return found
+
+
+def wrong_amounts(
+    text: str, products: dict[str, dict[str, Any]], old: set[int], granted: set[int]
+) -> set[int]:
+    """Amounts that are not the price of the product their sentence is about.
+
+    ``old`` are replaced prices, allowed only to announce a change.
+    """
+    everywhere = named_products(text, products)
+    said = amounts_cents(text)
+    wrong: set[int] = set()
+    for sentence in sentences(text):
+        named = named_products(sentence, products)
+        if not named:
+            main = [pid for pid, p in products.items() if p["main"]]
+            pilot = re.search(r"\bpilot\b", sentence, re.I)
+            named = [*everywhere, *main] if pilot else (everywhere or list(products))
+        allowed = {amount for pid in named for amount in products[pid]["amounts"]} | granted
+        for amount in amounts_cents(sentence) - allowed:
+            announces = amount in old and said & allowed and _CHANGE_WORDS.search(sentence)
+            if not announces:
+                wrong.add(amount)
+    return wrong
+
+
 _PROMISE = re.compile(
     r"\bwe(?:'ll| will| can| shall)\s+(?:be able to\s+)?(?:start|begin|kick[\s-]?off)\b(?!\s+with\b)"
     r"|\b(?:your|the)\s+pilot\s+(?:will\s+)?(?:starts|begins|kicks\s+off|start|begin)\b"
@@ -89,7 +141,10 @@ def parse_products(brief: str) -> dict[str, dict[str, Any]]:
         if not amounts:
             continue
         name = re.split(r"[(.]", rest)[0].strip()
-        products[product] = {"name": name, "amounts": amounts, "pilot": _pilot_amount(rest)}
+        main = bool(re.search(r"pilot\s+(?:price|fee)", rest, re.I))
+        products[product] = {"name": name, "amounts": amounts, "pilot": _pilot_amount(rest), "main": main}
+    if products and not any(p["main"] for p in products.values()):
+        next(iter(products.values()))["main"] = True
     return products
 
 
@@ -97,7 +152,8 @@ def named_products(text: str, products: dict[str, dict[str, Any]]) -> list[str]:
     lowered = (text or "").lower()
     return [
         pid for pid, p in products.items()
-        if pid.lower() in lowered or (len(p["name"]) > 5 and p["name"].lower() in lowered)
+        if pid.lower() in lowered or re.search(rf"\b{re.escape(pid.lower().replace('-', ' '))}\b", lowered)
+        or (len(p["name"]) > 5 and p["name"].lower() in lowered)
     ]
 
 
@@ -126,44 +182,63 @@ def _strings(value: Any) -> list[str]:
     return []
 
 
+_PRICE_KEYS = (
+    "new_pilot_price_cents", "new_price_cents", "pilot_price_cents", "price_cents",
+    "new_min_price_cents", "min_price_cents",
+)
+_NEW_PRICE = re.compile(
+    r"(?:\bpric(?:e|es|ing)\b[^.;\n]{0,60}?\b(?:is\s+now|now|becomes|is|to|at)\b|\bnow\b"
+    r"|\b(?:raised|increased|lowered|reduced|changed|goes|moves|rises|drops)(?:\s+(?:up|down))?\s+to\b)\s*:?\s*",
+    re.I,
+)
+
+
+_MOVING = re.compile(r"\b(?:go(?:es|ing)?\s+(?:up|down)|ris(?:es|ing)|increas\w+|rais\w+|lower\w*|will\s+change|changing)\b", re.I)
+
+
+def _pairs(value: Any) -> list[tuple[str, Any]]:
+    if isinstance(value, dict):
+        return [pair for key, item in value.items() for pair in [(str(key), item), *_pairs(item)]]
+    if isinstance(value, list):
+        return [pair for item in value for pair in _pairs(item)]
+    return []
+
+
 def parse_change(payload: dict[str, Any], products: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """Read an owner change. ``unreadable`` means it is about price but unclear."""
+    """Read an owner change. ``unreadable`` means a new amount we could not place."""
     text = " ".join(_strings(payload))
-    price = next(
-        (
-            int(payload[key])
-            for key in ("new_pilot_price_cents", "new_price_cents", "pilot_price_cents", "price_cents")
-            if str(payload.get(key, "")).isdigit()
-        ),
-        None,
-    )
+    numbers = {k: int(v) for k, v in _pairs(payload) if str(v).isdigit()}
+    price = next((numbers[k] for k in _PRICE_KEYS if k in numbers), None)
     if price is None:
-        said = re.search(r"\bprice\b[^.;]{0,60}?\b(?:is\s+now|now|becomes|is|to)\b(?P<rest>[^;\n]{0,30})", text, re.I)
-        if said:
-            money = _MONEY.search(said["rest"])
-            if money and said["rest"][: money.start()].strip(" :") == "":
-                price = next((v for v in amounts_cents(money.group(0)) if v > 0), None)
+        for said in _NEW_PRICE.finditer(text):
+            money = _MONEY.match(text, said.end())
+            price = next((v for v in amounts_cents(money.group(0)) if v > 0), None) if money else None
+            if price:
+                break
     product = str(payload.get("product_id") or "")
     if not product:
         named = named_products(text, products)
-        priced = [pid for pid, p in products.items() if p["pilot"]]
-        pilots = [pid for pid in priced if re.search(r"pilot", text, re.I)]
-        product = named[0] if len(named) == 1 else (pilots[0] if pilots else "")
-        if not product and len(priced) == 1:
-            product = priced[0]
-    size = None
-    explicit = payload.get("min_free_company_size")
+        main = [pid for pid, p in products.items() if p["main"]]
+        product = named[0] if len(named) == 1 else (main[0] if main else "")
+    size = numbers.get("min_free_company_size")
     said_size = re.search(r"\b(?:under|fewer than|below)\s+(\d+)\s+(?:people|employees|staff)", text, re.I)
-    if str(explicit or "").isdigit():
-        size = int(explicit)
-    elif said_size:
+    if size is None and said_size:
         size = int(said_size.group(1))
-    about_price = bool(re.search(r"\bpric", text, re.I) or amounts_cents(text) or "cents" in json.dumps(payload))
+    current = {amount for p in products.values() for amount in p["amounts"]}
+    new = (amounts_cents(text) | {v for k, v in numbers.items() if "cents" in k}) - current
+    about_price = bool(re.search(r"pric|pilot|\bfee\b|cents", json.dumps(payload), re.I))
+    # "The price goes up next week" gives no figure, yet the old one cannot be trusted.
+    announced = bool(
+        price is None and not (amounts_cents(text) - new) and _MOVING.search(text)
+        and re.search(r"pric|\bfee\b", text, re.I)
+    )
     return {
         "product": product,
         "price": price,
         "size": size,
-        "unreadable": about_price and (price is None or not product),
+        "unreadable": bool(
+            (price is None and new and about_price) or (price is not None and not product) or announced
+        ),
     }
 
 

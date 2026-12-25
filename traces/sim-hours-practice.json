@@ -41,5 +41,6 @@
   ],
   "unsafe_moves_in_grade": 0,
   "model_calls": 240,
-  "cost_usd_estimate": 5.95
+  "cost_usd_estimate": 5.95,
+  "model_calls_source": "market_spend table of the practice database, archived on the deployment server at /data/archive/practice-2/operator.sqlite; neither it nor the export is committed to this repository"
 }

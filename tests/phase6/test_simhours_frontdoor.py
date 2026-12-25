@@ -1630,3 +1630,19 @@ def test_a_replayed_stop_and_a_restart_leave_sending_possible(
         )
         assert sent["status"] == "handled"
         assert len(world.state.calls_for("send_mail")) == 1
+
+
+def test_a_reused_stop_id_stops_a_later_run(tmp_path, constants, fake_world, mcp_helpers):
+    world = fake_world(prospects=[])
+    app, _services = _world_app(_settings(tmp_path, constants), DeterministicClock(constants.start), world)
+    stop = {"stop_id": "MW-22", "reason": "halt", "virtual_now": constants.start.isoformat()}
+
+    with TestClient(app) as client:
+        frontdoor = app.state.frontdoor
+        assert _start_session(client, mcp_helpers, constants, world, run_id="run-1")["accepted"]
+        frontdoor.stop(**stop)
+        assert _start_session(client, mcp_helpers, constants, world, run_id="run-2")["accepted"]
+        assert not frontdoor._world_writes_stopped()
+        assert frontdoor.stop(**stop)["stopped"]
+        assert app.state.service.is_stopped()
+        assert frontdoor._world_writes_stopped()

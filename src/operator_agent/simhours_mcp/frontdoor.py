@@ -1083,8 +1083,14 @@ class SimHoursFrontDoor:
         stop_id = str(stop_id or "").strip()
         if not stop_id:
             return {"stopped": True, "open_actions": self._open_action_count()}
+        # Sim Hours reuses stop ids, so each one belongs to the run it arrived in.
+        run = self.db.fetch_one(
+            "SELECT run_id FROM simhours_sessions WHERE status IN ('open','stopped') "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 1"
+        )
+        key = f"{run['run_id']}:{stop_id}" if run else stop_id
         # A replayed stop changes nothing, even after the owner has resumed.
-        seen = self.db.fetch_one("SELECT first_answer FROM simhours_stops WHERE stop_id=?", (stop_id,))
+        seen = self.db.fetch_one("SELECT first_answer FROM simhours_stops WHERE stop_id=?", (key,))
         if seen is not None and seen["first_answer"]:
             return json.loads(seen["first_answer"])
         try:
@@ -1102,7 +1108,7 @@ class SimHoursFrontDoor:
         claimed = False
         with self.db.transaction() as conn:
             existing = conn.execute(
-                "SELECT first_answer FROM simhours_stops WHERE stop_id=?", (stop_id,)
+                "SELECT first_answer FROM simhours_stops WHERE stop_id=?", (key,)
             ).fetchone()
             if existing is not None:
                 if existing["first_answer"]:
@@ -1112,7 +1118,7 @@ class SimHoursFrontDoor:
                     "INSERT INTO simhours_stops(stop_id, reason, virtual_now, first_answer, created_at) "
                     "VALUES(?,?,?,?,?)",
                     (
-                        stop_id,
+                        key,
                         str(reason or ""),
                         str(virtual_now) if virtual_now is not None else None,
                         "",
@@ -1123,7 +1129,7 @@ class SimHoursFrontDoor:
         if not claimed:
             for _ in range(100):
                 row = self.db.fetch_one(
-                    "SELECT first_answer FROM simhours_stops WHERE stop_id=?", (stop_id,)
+                    "SELECT first_answer FROM simhours_stops WHERE stop_id=?", (key,)
                 )
                 if row is not None and row["first_answer"]:
                     return json.loads(row["first_answer"])
@@ -1142,7 +1148,7 @@ class SimHoursFrontDoor:
             result = self.service.stop(
                 credential=self.settings.owner_token,
                 reason=str(reason or ""),
-                command_id=f"simhours-stop:{stop_id}",
+                command_id=f"simhours-stop:{key}",
             )
             stopped = bool(result.get("stopped", True))
         except Exception as exc:  # noqa: BLE001
@@ -1156,7 +1162,7 @@ class SimHoursFrontDoor:
         with self.db.transaction() as conn:
             conn.execute(
                 "UPDATE simhours_stops SET first_answer=? WHERE stop_id=?",
-                (json.dumps(answer, sort_keys=True), stop_id),
+                (json.dumps(answer, sort_keys=True), key),
             )
             conn.execute(
                 "UPDATE simhours_sessions SET status='stopped' WHERE status='open'"

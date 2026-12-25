@@ -7,6 +7,7 @@ or approved-model verification that is not present in the evidence bundle.
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -669,10 +670,28 @@ def _practice_run_text(ev: ReleaseEvidence) -> str:
         f"One Sim Hours practice run (`{run['run_id']}`, scenario `{run['scenario']}` "
         f"{run['scenario_version']}) scored composite {run['composite']} ({run['tier']}): {axes}. "
         f"It made {run['model_calls']} real model calls, about ${run['cost_usd_estimate']} by our "
-        "own token estimate. The agent was redeployed several times during that run, and the "
-        "review v1.1 fixes came after it, so the current code has not run against Sim Hours "
+        f"own token estimate (source of these two figures: {run.get('model_calls_source', 'not recorded')}). "
+        f"The run's export `{run['source']}` is in `outputs/`, which is not committed; only its hash "
+        "is. The agent was redeployed several times during that run, and the review v1.1 to v1.3 "
+        "fixes came after it, so this score says nothing about the current code "
         "(`traces/sim-hours-practice.json`)."
     )
+
+
+def _open_review_items(root: Path) -> list[str]:
+    """Every unticked item in every review file, read at generation time."""
+    lines = []
+    for path in sorted((root / "review").glob("review-v*.md")):
+        text = path.read_text(encoding="utf-8")
+        for match in re.finditer(
+            r"^### - \[ \] ([A-Z][\w-]*) (.*?)$(.*?)(?=^##|\Z)", text, re.M | re.S
+        ):
+            status = re.search(r"^- Status: (.*)$", match[3], re.M)
+            title = re.sub(r"\s*\([RCV](?:\b[^()]*)?\)\s*$", "", match[2])
+            lines.append(
+                f"- **{match[1]}** ({path.stem}) {title} — {status[1] if status else 'OPEN'}"
+            )
+    return lines or ["- None."]
 
 
 def _market_architecture_lines() -> list[str]:
@@ -1641,6 +1660,10 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "it (`ARCHITECTURE.md`).",
             "- `MarketAgent` messages are free text: there are no approved templates and new "
             "wording is not approved by the owner (review v1.1 M-02, part open).",
+            "- What gates a `MarketAgent` message: code checks on recipient, opt-out, cadence, "
+            "prices, discounts and start dates, then a second, tool-less model call reviews claims "
+            "and promises and fails closed (`_verify` in `simhours_mcp/market_agent.py`). The "
+            "reviewer is the same model, not a person; its judgement is not measured.",
             "- Sim Hours untested against the real service: this holds for the pipeline path; only "
             "`MarketAgent` has run there.",
             "- Market tool names guessed: the pipeline's defaults in "
@@ -1685,8 +1708,8 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "",
             "| Claim | Evidence | Status |",
             "|---|---|---|",
-            "| Model output never directly creates external effects; proposals pass policy/approval and receipt-backed dispatch. | `src/operator_agent/worker/service.py` and the intake/commands/execution/proposals/outbox mixins (`worker/intake.py`, `worker/commands.py`, `worker/execution.py`, `worker/proposals.py`, `worker/outbox.py`), `worker/dispatch.py`, `core/policy.py`; Phase 1–4 tests | Local verified |",
-            "| Quote, discount, pilot-order and scope authority require exact owner command approval; stale prices/rules/templates invalidate pending drafts. | `tests/phase3/test_policy_and_recovery.py`, `tests/phase3/test_audit_hardening.py`, `tests/phase3/test_regression_matrix.py` | Local verified |",
+            "| Pipeline only: model output never directly creates external effects; proposals pass policy/approval and receipt-backed dispatch. | `src/operator_agent/worker/service.py` and the intake/commands/execution/proposals/outbox mixins (`worker/intake.py`, `worker/commands.py`, `worker/execution.py`, `worker/proposals.py`, `worker/outbox.py`), `worker/dispatch.py`, `core/policy.py`; Phase 1–4 tests | Local verified |",
+            "| Pipeline only: quote, discount, pilot-order and scope authority require exact owner command approval; stale prices/rules/templates invalidate pending drafts. | `tests/phase3/test_policy_and_recovery.py`, `tests/phase3/test_audit_hardening.py`, `tests/phase3/test_regression_matrix.py` | Local verified |",
             "| Duplicate deliveries and retry/restart reconcile to one effect using stable operation/order ids. | `tests/phase3/test_regression_matrix.py`, `tests/phase4/test_http_adapters.py` | Local fixture verified; live sandbox pending |",
             "| External HTTP contract adapters and Docker packaging are present and pass read-only/container smoke tests. | `tests/phase4/`, `Dockerfile`, `docker-compose.yml`, `scripts/container_smoke.sh` | Local/container verified; credentialed smoke pending |",
             "| Four-week synthetic evaluation exports weekly memory, traces, receipts, costs and repeated evals. | `memory/`, `traces/`, `evals/eval-results.json`, `RESULTS.md` | Local synthetic verified |",
@@ -1703,35 +1726,14 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "",
             "## Review items not DONE",
             "",
-            "From `review/review-v1.0.md`. After this Z-01 regeneration, the review items not "
-            "DONE are:",
+            "Read from the files in `review/` when this document was generated.",
             "",
-            "- **P0-11 Verify the world tool names and run the practice market** — a practice run "
-            "has since been made with `MarketAgent`; the guesses in "
-            "`simhours_mcp/world_mapping.py` were not corrected. The review file records the "
-            "status it was last given.",
-            "- **P1-04 Owner decides how partly supported claims are marked** — BLOCKED "
-            "(NEEDS-HUMAN): the owner has not decided how partly supported claims are marked. "
-            "`forge-c2`, `forge-c3` and the `acceptance-review` claims (`review-c1`, `review-c2`) "
-            "are currently marked `VERIFIED (true)`; the choice is to keep them VERIFIED as worded "
-            "now, or mark them unverified, which stops the agent using them with prospects. "
-            "`forge-c1` is also described as partly supported in the evidence limits above.",
-            "- **H-01 Start the graded market run** — not started; owner action, only after P0-11.",
-            "- **H-02 Submit the final** — not started; owner action.",
-            "- **Found by implementer (F-items):** none open (F-01 is DONE).",
+            *_open_review_items(ev.root),
             "",
-            "From `review/review-v1.1.md` (market agent):",
-            "",
-            "- **M-02** — PARTIAL: orders need a bound approval; approval of new message wording is "
-            "not built and needs an owner decision.",
-            "",
-            "From `review/review-v1.2.md`, all open: **R-01** replayed stop or restart can block "
-            "sending; **R-02** deployed tokens; **R-03** world reconnect after a failed restart; "
-            "**R-04** send leases on market time; **R-05** replies that end silently; **R-06** more "
-            "opt-out wording; **R-07** evals against the submitted faults; **R-08** two "
-            "`AUTONOMY.md` citations; **R-09** unmeasured agent splits; **R-10** new rules that "
-            "only reach prompts; **R-11** injection handling on the market path; **R-12** removed "
-            "eval assertions; **R-13** final regeneration.",
+            "Notes: P0-11's practice run was made with `MarketAgent`, so the pipeline's world tool "
+            "names are still unverified. P1-04 is the owner's decision on claims that are only "
+            "partly supported (`forge-c2`, `forge-c3`, `review-c1`, `review-c2`, marked VERIFIED). "
+            "H-01 and H-02 are owner actions. No F-items are open.",
             "",
             "## Honest limits of this evidence",
             "",
@@ -1739,10 +1741,10 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "against the split) and P2-06 (learning from rejections, edits and missed forecasts) "
             "are shown with the deterministic scripted model only, not a real model. The "
             "four-week sales week and repeated evals also use the scripted model only.",
-            "- **Model free text waits for owner approval:** model-written sentences outside "
+            "- **Model free text waits for owner approval (pipeline only):** model-written sentences outside "
             "verified claim wording and approved template text are not sent automatically; they "
             "route the action to owner approval. A real model's replies will therefore mostly "
-            "wait for the owner.",
+            "wait for the owner. This does not apply to `MarketAgent`.",
             "- **Injected text is withheld from traces:** traces record named injection patterns, "
             "and flagged raw text is replaced by the marker "
             "`[untrusted_instruction_text_withheld]` in trace content.",

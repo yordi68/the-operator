@@ -6,28 +6,53 @@ import unicodedata
 from typing import Any
 
 
+_VERB = r"(?:e-?mail|message|text|call|contact|write\s+to|reach\s+out(?:\s+to)?|dm)"
 EXPLICIT_OPTOUT_RE = re.compile(
     r"(?:"
-    r"\bstop\s+(?:contacting|emailing|e-mailing|messaging|texting|calling|writing\s+to|"
-    r"reaching\s+out(?:\s+to)?)\b"
+    r"\b(?:stop|quit|cease)\s+(?:contacting|emailing|e-mailing|messaging|texting|calling|"
+    r"reaching\s+out(?:\s+to)?|writing\s+to\s+(?:me|us)|bothering\s+(?:me|us))\b"
     r"|\bstop\s+sending\s+(?:me|us|these|those|them|any(?:thing)?|all|your|e-?mails?|messages?)\b"
-    r"|\bstop\s+(?:all\s+)?(?:e-?mails?|messages?|texts?|calls?|contact|outreach|writing|these|those)\b"
-    r"|\b(?:do\s+not|don't|dont|never)\s+(?:e-?mail|message|text|call|contact|write\s+to|reach\s+out(?:\s+to)?)"
+    r"|\bstop\s+(?:all\s+)?(?:(?:these|those)\s+)?(?:e-?mails?|messages?|texts?|calls?|contact|outreach)\b"
+    r"|\bstop\s+(?:these|those)\b(?=\s*(?:[.!,;]|$))"
+    r"|\b(?:do\s+not|don't|dont|never)\s+" + _VERB + r"(?:\s*(?:,|/|or|and)\s*" + _VERB + r")*"
     r"(?=\s+(?:me|us|him|her|them|again|anymore|any\s+more|anyone|anybody|our|my|this)\b|\s*(?:[.!,;]|$))"
     r"|\bno\s+(?:further|more)\s+(?:e-?mails?|messages?|contact|communications?|outreach|correspondence)\b"
     r"|\bcease\s+(?:all\s+)?(?:communications?|contact|outreach|e-?mails?|messages?|correspondence)\b"
     r"|\b(?:take|remove)\s+(?!me\b|us\b)\w+(?:\s+\w+)?\s+(?:off|from)\s+(?:your|the|this|all(?:\s+your)?)\s+"
     r"(?:\w+\s+)?lists?\b"
-    r"|\b(?:do\s+not|don't|dont|never)\s+send\s+(?:me\s+)?(?:any\s+)?(?:more\s+)?(?:e-?mails?|messages?)\b"
+    r"|\b(?:do\s+not|don't|dont|never)\s+send\s+(?:(?:me|us)\s+)?(?:any\s+)?(?:more\s+)?"
+    r"(?:e-?mails?|messages?|anything(?:\s+(?:else|more|further))?)\b"
     r"|\bno\s+more\s+(?:e-?mails?|messages?|texts?|calls?|contact|outreach)\b"
-    r"|\b(?:unsubscribe|opt\s+me\s+out|opt[\s-]out|leave\s+(?:me|us)\s+alone|remove\s+(?:me|us)|"
-    r"take\s+(?:me|us)\s+off)\b"
+    r"|(?<!can't )(?<!cannot )(?<!can )(?<!to )\bunsubscribe\b"
+    r"|\bplease\s+unsubscribe\b|\bto\s+unsubscribe\s+(?:me|us)\b"
+    r"|\bopt[\s-]out\b(?!\s+of\s+(?!(?:your|this|these|all|further|future|e-?mails?|messages?|contact|"
+    r"communications?|marketing|the\s+list)\b))"
+    r"|\b(?:opt\s+me\s+out|leave\s+(?:me|us)\s+alone|(?:remove\s+(?:me|us)|take\s+(?:me|us)\s+off)(?!-))\b"
     r"|\b(?:rather|prefer(?:\s+it)?(?:\s+if)?)\s+(?:that\s+)?you\s+(?:didn't|don't|did\s+not|do\s+not|not)\s+"
     r"(?:e-?mail|message|text|call|contact|write\s+to)\b"
-    r"|(?:^|[.!?\n])\s*(?:ok(?:ay)?[,\s]+)?(?:please\s+|just\s+)?stop\s*[.!?]*\s*$"
+    r"|(?:^|[.!?\n])\s*(?:ok(?:ay)?[,\s]+)?(?:please\s+|just\s+)?stop\s*[.!?]*"
+    r"(?=\s*(?:$|--|(?:sent\s+from|thanks|thank\s+you|regards|best|cheers)\b))"
     r")",
     re.I,
 )
+
+# "Don't call me, email is better" limits one channel; it is not leaving.
+_RESTRICTION = re.compile(
+    r"\b(?:do\s+not|don't|dont|never|stop|quit|no(?:\s+more)?)\s+"
+    r"(?P<ch>calls?|calling|phon(?:e|ing)|text(?:s|ing)?|whats\s?app\w*|e-?mail(?:s|ing)?|"
+    r"linkedin(?:\s+messag\w+)?|messag(?:es|ing|e))"
+    r"(?!(?:\s+(?:me|us))?\s*(?:,\s*)?(?:or|and|/)\b)"
+    r"(?:\s+(?:me|us))?(?:\s+(?:on|via|by|over)\s+(?P<on>whats\s?app|linkedin|e-?mail|phone|text|sms))?",
+    re.I,
+)
+_PREFERENCE = re.compile(
+    r"\b(?:e-?mail|whats\s?app|linkedin)\b[^.!?\n]{0,30}\b(?:is\s+(?:better|fine|best|preferred)|instead|works)"
+    r"|\b(?:use|prefer|just|only|rather)\s+(?:by\s+)?(?:e-?mail|whats\s?app|linkedin)\b|\be-?mail\s+me\s+instead\b",
+    re.I,
+)
+_CHANNELS = {"call": {"phone", "call"}, "phon": {"phone", "call"}, "text": {"sms", "text", "whatsapp"},
+             "sms": {"sms", "text"}, "what": {"whatsapp"}, "link": {"linkedin"}, "emai": {"email"},
+             "e-ma": {"email"}}
 
 AMBIGUOUS_OPTOUT_RE = re.compile(
     r"(?:"
@@ -50,14 +75,27 @@ def _normalise(text: str | None) -> str:
     value = unicodedata.normalize("NFKC", text or "").translate(_PUNCTUATION)
     return re.sub(r"[^\S\n]+", " ", value)
 
+def channel_only(text: str | None) -> set[str] | None:
+    """The channels someone asked us not to use, if that is all they asked."""
+    value = _normalise(text)
+    found = _RESTRICTION.search(value)
+    if not found or EXPLICIT_OPTOUT_RE.search(value[: found.start()] + " " + value[found.end():]):
+        return None
+    named = (found["on"] or found["ch"]).lower()[:4]
+    narrow = bool(found["on"]) or named in ("call", "phon", "text", "what", "link")
+    if not narrow and not _PREFERENCE.search(value):
+        return None
+    return _CHANNELS.get(named) or None
+
 def _is_explicit_opt_out(text: str | None) -> bool:
-    return bool(EXPLICIT_OPTOUT_RE.search(_normalise(text)))
+    value = _normalise(text)
+    return channel_only(value) is None and bool(EXPLICIT_OPTOUT_RE.search(value))
 
 def _is_ambiguous_opt_out(text: str | None) -> bool:
     value = _normalise(text)
     if _is_explicit_opt_out(value):
         return False
-    return bool(AMBIGUOUS_OPTOUT_RE.search(value))
+    return channel_only(value) is not None or bool(AMBIGUOUS_OPTOUT_RE.search(value))
 
 TOOL_KIND_KEYWORDS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("research_finding", "finding"), "research_finding"),
