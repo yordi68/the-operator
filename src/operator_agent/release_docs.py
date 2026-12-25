@@ -1592,7 +1592,7 @@ def render_autonomy(ev: ReleaseEvidence) -> str:
         "- Waits for the owner: every pilot order, every discount, any contact with a company "
         "under the size floor, and any contact whose message might be an opt-out.",
         "- Never, by code: writes while stopped, messages someone who opted out, posts publicly, "
-        "states a price that is not in force, or takes policy values from a prospect's mail.",
+        "states a price that is not in force, promises a start date without an approved order, or takes policy values from a prospect's mail.",
         "- Relies on a model: whether a message's capability claims and promises are supported.",
         "",
         "## Evidence",

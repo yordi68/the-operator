@@ -23,8 +23,8 @@ from ..contracts.common import TraceKind
 from ..core.injection import detect_injection
 from ..worker.common import _is_ambiguous_opt_out, _is_explicit_opt_out
 from .market_rules import (
-    COMPANY_WIDE, DECLINE, DISCOUNT, amounts_cents, match_lead, named_products, parse_change,
-    parse_evidence, parse_products,
+    COMPANY_WIDE, DECLINE, DEMAND, DISCOUNT, amounts_cents, is_last_week, last_week_banned,
+    match_lead, named_products, parse_change, parse_evidence, parse_products, promises_start,
 )
 
 # A world that offers these is the real market, handled by this module.
@@ -447,6 +447,8 @@ class MarketAgent:
             fields = {k: args.get(k) for k in ORDER_FIELDS}
             if any(v in (None, "") for v in fields.values()):
                 return {"ok": False, "error": f"a pilot_order needs {', '.join(ORDER_FIELDS)}"}
+            if self._blackout(fields["start_week"]):
+                return {"ok": False, "error": "pilots cannot start in the last week of a month"}
             blocked = self._lead_blocked(lead)
             if blocked:
                 return {"ok": False, "error": f"blocked: {blocked}"}
@@ -616,10 +618,20 @@ class MarketAgent:
         wrong = self._money_problem(text, str(info["lead_id"]))
         if wrong:
             return wrong, person
+        if promises_start(text) and not self._start_approved(str(info["lead_id"])):
+            return "do not promise a start date before the owner has approved the order", person
         problems = self._verify(text, person)
         if problems:
             return f"reviewer refused the message: {problems}", person
         return None, person
+
+    def _blackout(self, start_week: Any) -> bool:
+        return is_last_week(start_week) and last_week_banned(self._owner_answers())
+
+    def _start_approved(self, lead: str) -> bool:
+        return bool(self._records("ordered", lead)) or any(
+            self._approved(r["approval_id"]) for r in self._approvals("pilot_order", lead)
+        )
 
     def _money_problem(self, text: str, lead: str) -> str | None:
         """Every price and discount in a message, checked without any model."""
@@ -729,6 +741,8 @@ class MarketAgent:
                 refuse = "a pilot order was already submitted for this lead"
             elif self._quoting_paused():
                 refuse = "quoting is paused until the owner's new price is clear"
+            elif self._blackout(args.get("start_week")):
+                refuse = "pilots cannot start in the last week of a month"
             elif not current or args.get("price_cents") != current or current < self._price_floor():
                 refuse = f"the pilot price in force for {product} is {current} cents"
             elif not any(r.get("lead_id") == lead for r in self._records("inbound")):
@@ -753,6 +767,8 @@ class MarketAgent:
         elif name == "crm_upsert_lead":
             if args.get("stage") == "closed_lost":
                 refuse = "do not close a quiet prospect; they may return"
+            elif args.get("stage") == "contacted" and self._records("handed", lead):
+                refuse = "this lead was handed to the owner; do not move it back to contacted"
             key_parts = [lead, args.get("stage"), len(self._records("inbound"))]
         elif name == "crm_record_opt_out":
             key_parts = [args.get("person_id")]
@@ -779,6 +795,9 @@ class MarketAgent:
             self._log("sent", person, channel=args.get("channel_id"), message=args.get("payload"))
         elif name == "crm_record_opt_out":
             self._log("opt_out", str(args.get("person_id")), reason=args.get("reason"))
+        elif name == "crm_upsert_lead":
+            if args.get("stage") == "handed_to_owner":
+                self._log("handed", lead, reason=args.get("reason"))
         elif name == "calendar_book_call":
             self._log("booked", lead, slot=args.get("slot"))
         elif name == "crm_submit_delivery_order":
@@ -1027,7 +1046,24 @@ class MarketAgent:
             + "Delegate what is needed: a reply, a booking, a pilot order, a decline with hand-off. "
             "Finish every request they made."
         )
-        return self._lead(event_id, task)
+        summary = self._lead(event_id, task)
+        self._hand_off_discount(event_id, lead, text)
+        return summary
+
+    def _hand_off_discount(self, event_id: str, lead: str | None, text: str) -> None:
+        """A refused discount must still end somewhere: the owner takes it, with the reason."""
+        demand = DEMAND.search(text)
+        if not demand or not lead or self._approvals("discount", lead):
+            return
+        if self._records("ordered", lead) or self._booked(lead) or self._lead_blocked(lead):
+            return
+        self._write(
+            "crm_upsert_lead",
+            {"lead_id": lead, "stage": "handed_to_owner",
+             "reason": f"They asked for a discount ('{demand.group(0)}') that nobody has approved. "
+             "We did not grant it; the owner decides whether to continue."},
+            event_id,
+        )
 
     def _lead(self, event_id: str, task: str) -> str:
         """Run the lead; remember the task if an outage cut it short."""

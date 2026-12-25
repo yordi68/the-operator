@@ -1603,3 +1603,30 @@ def test_new_run_lifts_a_sim_hours_stop_but_not_an_owner_stop(
         )
         assert answer["accepted"]
         assert app.state.service.is_stopped() is set_by_owner
+
+
+def test_a_replayed_stop_and_a_restart_leave_sending_possible(
+    tmp_path, constants, fake_world, seed_prospect, mcp_helpers
+):
+    world = fake_world(prospects=[])
+    clock = DeterministicClock(constants.start)
+    settings = _settings(tmp_path, constants)
+    stop = {"stop_id": "stop-1", "reason": "halt", "virtual_now": constants.start.isoformat()}
+
+    app, _services = _world_app(settings, clock, world)
+    with TestClient(app) as client:
+        seed_prospect(app.state.service, enqueue=False)
+        assert _start_session(client, mcp_helpers, constants, world)["accepted"] is True
+        frontdoor = app.state.frontdoor
+        frontdoor.stop(**stop)
+        app.state.service.resume(credential=settings.owner_token, reason="go", command_id="resume-1")
+        frontdoor.stop(**stop)  # a replay of the old stop
+        assert not frontdoor._world_writes_stopped()
+
+    restarted, _services = _world_app(settings, clock, world)
+    with TestClient(restarted) as client:
+        sent = _deliver(
+            client, mcp_helpers, "evt-after-restart", "mail.received", constants.start, _mail_payload(constants)
+        )
+        assert sent["status"] == "handled"
+        assert len(world.state.calls_for("send_mail")) == 1

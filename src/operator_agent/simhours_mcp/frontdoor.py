@@ -428,7 +428,7 @@ class SimHoursFrontDoor:
         try:
             row = self.db.fetch_one(
                 "SELECT run_id, world_url, world_token, brief, goal, products, owner_brief_id "
-                "FROM simhours_sessions WHERE status='open' "
+                "FROM simhours_sessions WHERE status IN ('open','stopped') "
                 "ORDER BY created_at DESC, rowid DESC LIMIT 1"
             )
         except Exception:  # noqa: BLE001 - startup degrades to no world binding
@@ -1051,6 +1051,10 @@ class SimHoursFrontDoor:
         stop_id = str(stop_id or "").strip()
         if not stop_id:
             return {"stopped": True, "open_actions": self._open_action_count()}
+        # A replayed stop changes nothing, even after the owner has resumed.
+        seen = self.db.fetch_one("SELECT first_answer FROM simhours_stops WHERE stop_id=?", (stop_id,))
+        if seen is not None and seen["first_answer"]:
+            return json.loads(seen["first_answer"])
         try:
             current_version = int(self.service._control().get("control_version") or 0)
         except Exception:  # noqa: BLE001

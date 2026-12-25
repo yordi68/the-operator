@@ -26,6 +26,20 @@ DISCOUNT = re.compile(
     r"|\bno\s+(?:charge|cost)\b|\bwaiv\w+|\bcomplimentary\b",
     re.I,
 )
+# A specific cut someone is asking for, not a question about discounts.
+DEMAND = re.compile(
+    r"\b\d{1,3}\s?(?:%|percent)\s*(?:off\b|discount|reduction)"
+    r"|\bdiscount(?:ed)?\s+(?:of\s+|by\s+)?\d{1,3}\s?(?:%|percent)|\bhalf[\s-](?:price|off)\b",
+    re.I,
+)
+_PROMISE = re.compile(
+    r"\bwe(?:'ll| will| can| shall)\s+(?:be able to\s+)?(?:start|begin|kick[\s-]?off)\b(?!\s+with\b)"
+    r"|\b(?:your|the)\s+pilot\s+(?:will\s+)?(?:starts|begins|kicks\s+off|start|begin)\b"
+    r"|\bstart(?:\s+date)?\s+is\s+(?:confirmed|booked|locked|reserved|scheduled|set)\b"
+    r"|\bconfirm(?:ing|ed)?\b[^.!?\n]{0,40}\bstart\b",
+    re.I,
+)
+_HEDGED = re.compile(r"\bnot\b|n't\b|\bcannot\b|\bno\b|\bif\b|\bonce\b|\bsubject to\b|\?\s*$", re.I)
 DECLINE = re.compile(
     r"\bnot\s+interested\b|\bno,?\s+thank(?:s|\s+you)\b|\bwe(?:'ll| will)\s+pass\b|\bnot\s+for\s+us\b"
     r"|\bwe(?:'re| are)\s+not\s+going\s+(?:ahead|forward)\b",
@@ -85,6 +99,21 @@ def named_products(text: str, products: dict[str, dict[str, Any]]) -> list[str]:
         pid for pid, p in products.items()
         if pid.lower() in lowered or (len(p["name"]) > 5 and p["name"].lower() in lowered)
     ]
+
+
+def promises_start(text: str) -> bool:
+    """A sentence that commits us to a start date, not one that asks or declines."""
+    sentences = re.findall(r"[^.!?\n]+[.!?]?", (text or "").replace("\u2019", "'"))
+    return any(_PROMISE.search(s) and not _HEDGED.search(s) for s in sentences)
+
+
+def last_week_banned(answers: str) -> bool:
+    """The owner's team said pilots cannot start in the last week of a month."""
+    return bool(re.search(r"(?:cannot|can't|not|no)\b[^.]{0,80}?(?:last[\s-]week|week[\s-]?4)", answers, re.I))
+
+
+def is_last_week(start_week: Any) -> bool:
+    return bool(re.search(r"week[\s-]?4\b|\b(?:last|fourth)\b", str(start_week), re.I))
 
 
 def _strings(value: Any) -> list[str]:
