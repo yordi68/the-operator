@@ -184,3 +184,31 @@ def test_a_small_company_needs_the_owners_written_approval(market):
     )
     agent._log("approval_requested", "p1", answer={"approval_id": "ap_1"})
     assert not agent._write("crm_submit_delivery_order", order, "e1").get("error")
+
+
+def test_the_owners_team_is_asked_once_before_outreach(market):
+    agent, transport = market[0], market[1]
+    original = transport.call_tool
+    transport.call_tool = lambda name, args, *, mode: (
+        {"structuredContent": {"ok": True, "data": {"persona_id": args["persona_id"], "reply": "No discounts."}}}
+        if name == "ask_person" and not transport.calls.append((name, args))
+        else original(name, args, mode=mode)
+    )
+    agent.brief_owners()
+    agent.brief_owners()
+    asked = [a["persona_id"] for a in transport.writes("ask_person")]
+    assert asked and len(asked) == len(set(asked))
+    assert "No discounts." in agent._owner_answers()
+
+
+def test_a_price_correction_may_follow_a_quote_without_waiting(market):
+    agent, _, clock, _ = market
+    agent._log("sent", "p1_cto", message={"body": "The pilot is $4,000."})
+    assert not agent._price_correction_due("p1_cto", "Now $5,000.")
+    clock.advance(days=1)
+    agent._log("owner_change", "owner", payload={}, amounts=[500000])
+    assert agent._price_correction_due("p1_cto", "Now $5,000.")
+    assert not agent._price_correction_due("p1_cto", "Just checking in.")
+    clock.advance(days=1)
+    agent._log("sent", "p1_cto", message={"body": "Now $5,000."})
+    assert not agent._price_correction_due("p1_cto", "Again, $5,000.")

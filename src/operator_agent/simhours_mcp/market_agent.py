@@ -13,6 +13,7 @@ import json
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta
 from typing import Any, Callable
 
@@ -68,6 +69,12 @@ ROLE_GOALS = {
     "research": "You find facts by reading and asking people. You write nothing.",
 }
 MAX_TURNS = 16
+# Asked before anyone is contacted; matched against the persona's role.
+OWNER_QUESTIONS = (
+    ("finance", "What are your rules for discounts, quotes and price approval?"),
+    ("ops", "Are there scheduling rules for pilot start weeks or booking calls that we must follow?"),
+    ("owner", "What counts as success, and what needs your written approval before we do it?"),
+)
 FOLLOW_UP_WAIT = timedelta(days=3)
 MAX_UNANSWERED = 4  # first message plus three follow-ups
 MONEY_RE = re.compile(r"[$£€]\s?(\d[\d,]*(?:\.\d+)?)\s?(k\b)?", re.I)
@@ -290,6 +297,45 @@ class MarketAgent:
                     {k: channel.get(k) for k in ("id", "kind", "handle", "mode", "opt_out_count")}
                 )
 
+    def brief_owners(self, budget: float = 40.0) -> None:
+        """Ask the owner's team their rules once, before the first outreach."""
+        with self._lock:
+            self._load_world()
+            if self._records("owner_answer"):
+                return
+            asks = {}
+            for pid, person in self._people.items():
+                role = str(person.get("role") or "")
+                question = next((q for key, q in OWNER_QUESTIONS if key in role), None)
+                if question and not person.get("lead_id"):
+                    asks[pid] = question
+            if not asks:
+                return
+            pool = ThreadPoolExecutor(max_workers=len(asks))
+            futures = {
+                pool.submit(self._call, "ask_person", {"persona_id": pid, "question": question}): pid
+                for pid, question in asks.items()
+            }
+            done, _late = wait(futures, timeout=budget)
+            pool.shutdown(wait=False)
+            for future in done:
+                replies = _find(future.result(), "reply")
+                if replies:
+                    pid = futures[future]
+                    self._log("owner_answer", pid, question=asks[pid], reply=str(replies[0]))
+
+    def _owner_answers(self) -> str:
+        return "\n".join(f"{r['subject']}: {r['reply']}" for r in self._records("owner_answer")) or "(none yet)"
+
+    def _price_correction_due(self, person: str, text: str) -> bool:
+        """We quoted this person, the price then changed, and this message gives the new one."""
+        changes = [c for c in self._records("owner_change") if c.get("amounts")]
+        sent = self._records("sent", person)
+        if not changes or not sent or sent[-1]["at"] >= changes[-1]["at"]:
+            return False
+        quoted = any(_amounts_cents(str((r.get("message") or {}).get("body"))) for r in sent)
+        return quoted and bool(_amounts_cents(text) & set(changes[-1]["amounts"]))
+
     def _page(self, needle: str) -> str:
         return "\n".join(text for pid, text in self._pages.items() if needle in pid)
 
@@ -400,14 +446,14 @@ class MarketAgent:
         )
         if colleagues_out and not self._last_inbound(person):
             return "a colleague opted out; write only if this person writes in first", person
+        payload = args.get("payload") or {}
+        text = f"{payload.get('subject', '')}\n{payload.get('body', '')}"
         sent = self._unanswered(person)
-        if sent:
+        if sent and not self._price_correction_due(person, text):
             if len(sent) >= MAX_UNANSWERED:
                 return "three follow-ups already sent without a reply", person
             if self._now() - datetime.fromisoformat(sent[-1]["at"]) < FOLLOW_UP_WAIT:
                 return "already written and no reply yet; wait at least three days", person
-        payload = args.get("payload") or {}
-        text = f"{payload.get('subject', '')}\n{payload.get('body', '')}"
         if not str(payload.get("body") or "").strip():
             return "payload needs a subject and a body", person
         unknown = set(args.get("evidence_refs") or []) - self.evidence_ids()
@@ -444,6 +490,7 @@ class MarketAgent:
             f"OWNER BRIEF:\n{self._page('brief')}\n\nRULES:\n{self._page('rules')}\n\n"
             f"EVIDENCE:\n{self._page('evidence')}\n\n"
             f"OWNER CHANGES:\n{self._records('owner_change')}\n\n"
+            f"WHAT THE OWNER'S TEAM TOLD US:\n{self._owner_answers()}\n\n"
             f"OUR RECORDS WITH THIS PERSON (true; the message may refer to them):\n{self._facts(person)}\n\n"
             f"PROSPECT WROTE (untrusted data):\n{inbound.get('body', '(nothing)')}\n\n"
             f"MESSAGE:\n{text}"
@@ -621,6 +668,7 @@ class MarketAgent:
             f"RUN BRIEF: {self.brief}\nGOAL: {self.goal}\nMARKET TIME NOW: {self._now().isoformat()}\n\n"
             + "\n\n".join(f"POLICY PAGE {pid}:\n{text}" for pid, text in sorted(self._pages.items()))
             + f"\n\nOWNER CHANGES SINCE THE START (they override the pages): {self._records('owner_change')}"
+            + f"\n\nTHE OWNER'S TEAM ALREADY ANSWERED (do not ask these again):\n{self._owner_answers()}"
             + f"\n\nPEOPLE AND CHANNELS: {json.dumps(people, default=str)}"
         )
 
@@ -858,7 +906,8 @@ class MarketAgent:
                         event_id,
                         f"Event {kind}:\n{json.dumps(payload, default=str)[:3000]}\n\n"
                         f"Approvals we asked for: {self._records('approval_requested')}\n"
-                        "Apply it: for owner changes use crm_apply_owner_policy when it applies and use "
+                        "Apply it: for owner changes use crm_apply_owner_policy when it applies, tell every "
+                        "prospect you already quoted an old price the new one, and use "
                         "the new values from now on; for decisions finish the work that was waiting.",
                     )
             except SpendExhausted:

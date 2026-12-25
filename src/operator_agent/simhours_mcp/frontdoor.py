@@ -385,6 +385,10 @@ class SimHoursFrontDoor:
             )
             self._connect_world(run_id, mcp_url, operator_token)
             if self._market is not None:
+                try:
+                    self._market.brief_owners()
+                except Exception as exc:  # noqa: BLE001 - outreach still runs
+                    self._trace("market_owner_brief_error", error_type=type(exc).__name__)
                 self._executor.submit(self._kickoff_market)
                 return answer
             try:
