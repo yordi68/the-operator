@@ -225,6 +225,28 @@ class SimHoursFrontDoor:
             "version": __version__,
         }
 
+    def _lift_earlier_run_stop(self, run_id: str) -> None:
+        """A Sim Hours ``stop`` ends that run; a new run must not inherit it.
+
+        Only a stop that came through the ``stop`` tool is lifted. A stop the
+        owner set any other way stays in force.
+        """
+        control = self.service._control()
+        if not control.get("stopped"):
+            return
+        from_sim_hours = self.db.fetch_one(
+            "SELECT 1 FROM simhours_stops WHERE reason=? LIMIT 1",
+            (str(control.get("reason") or ""),),
+        )
+        if from_sim_hours is None:
+            return
+        self.service.resume(
+            credential=self.settings.owner_token,
+            reason=f"new run {run_id}",
+            command_id=f"simhours-new-run:{run_id}",
+        )
+        self._trace("earlier_run_stop_lifted", run_id=run_id)
+
     # ------------------------------------------------------------------ start_session
     def start_session(
         self,
@@ -350,6 +372,7 @@ class SimHoursFrontDoor:
                 )
             return stored_existing["first_answer"]
         if is_new:
+            self._lift_earlier_run_stop(run_id)
             self._advance_clock(virtual_now)
             self._trace(
                 "start_session_accepted",

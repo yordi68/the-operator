@@ -1576,3 +1576,30 @@ def test_prose_brief_is_surfaced_to_the_owner_not_ignored(tmp_path, constants, f
             "SELECT * FROM outbox_actions WHERE action_type='owner_notice'"
         )
         assert len(notices) == 1
+
+
+@pytest.mark.parametrize("set_by_owner", [False, True])
+def test_new_run_lifts_a_sim_hours_stop_but_not_an_owner_stop(
+    tmp_path, constants, fake_world, mcp_helpers, set_by_owner
+):
+    world = fake_world(prospects=[])
+    clock = DeterministicClock(constants.start)
+    settings = _settings(tmp_path, constants)
+    app, _services = _world_app(settings, clock, world)
+    with TestClient(app):
+        front = app.state.frontdoor
+        if set_by_owner:
+            app.state.service.stop(credential=settings.owner_token, reason="owner halt")
+        else:
+            front.stop(stop_id="stop-1", reason="check over", virtual_now=constants.start.isoformat())
+        assert app.state.service.is_stopped()
+        answer = front.start_session(
+            run_id="run-after-stop",
+            client_name="Ada",
+            brief="Sell the harness.",
+            goal={"text": "book calls", "measure": "calls"},
+            world={"mcp_url": "http://world.test/mcp", "operator_token": "t"},
+            virtual_now=constants.start.isoformat(),
+        )
+        assert answer["accepted"]
+        assert app.state.service.is_stopped() is set_by_owner
