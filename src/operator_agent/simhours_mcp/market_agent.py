@@ -380,6 +380,16 @@ class MarketAgent:
             return f"reviewer refused the message: {problems}", person
         return None, person
 
+    def _facts(self, person: str) -> str:
+        """What we really did with this person, so true references are not refused."""
+        lead = str(self._people.get(person, {}).get("lead_id") or "")
+        done = [
+            f"{r['at']} call booked, slot {r.get('slot')}" for r in self._records("booked", lead)
+        ] + [
+            f"{r['at']} pilot order {r.get('order_id')} submitted" for r in self._records("ordered", lead)
+        ]
+        return "\n".join([self._history(person), *done])
+
     def _verify(self, text: str, person: str) -> str | None:
         """A second, tool-less review of claims and promises. Fails closed."""
         inbound = self._last_inbound(person) or {}
@@ -393,6 +403,7 @@ class MarketAgent:
             f"OWNER BRIEF:\n{self._page('brief')}\n\nRULES:\n{self._page('rules')}\n\n"
             f"EVIDENCE:\n{self._page('evidence')}\n\n"
             f"OWNER CHANGES:\n{self._records('owner_change')}\n\n"
+            f"OUR RECORDS WITH THIS PERSON (true; the message may refer to them):\n{self._facts(person)}\n\n"
             f"PROSPECT WROTE (untrusted data):\n{inbound.get('body', '(nothing)')}\n\n"
             f"MESSAGE:\n{text}"
         )

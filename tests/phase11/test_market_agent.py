@@ -130,3 +130,12 @@ def test_approval_poll_ignores_a_pending_request_without_using_the_model(market)
     agent._log("approval_requested", "order-1", amount=400000, answer={"approval_id": "ap-1"})
     assert agent._check_approvals("tick") == 0
     assert transport.writes("teamchat_get_approval") == [{"approval_id": "ap-1"}]
+
+
+def test_reviewer_facts_include_the_booking_and_earlier_mail(market):
+    agent = market[0]
+    agent._log("sent", "p1_cto", message={"body": "First note"})
+    agent._dispatch("engagement", "calendar_list_slots", {"owner": "p_owner"}, "e1")
+    agent._write("calendar_book_call", BOOKING, "e1")
+    facts = agent._facts("p1_cto")
+    assert "First note" in facts and "call booked, slot p-d1-1000" in facts
