@@ -694,22 +694,14 @@ class SimHoursFrontDoor:
                 self._in_flight.pop(event_id, None)
         exc = future.exception() if not future.cancelled() else None
         if exc is not None:
-            answer = self._normalize_answer(
-                event_id, "deferred", f"delivery worker error: {type(exc).__name__}"
-            )
+            # Leave the stored delivery unfinished so redelivery retries it;
+            # marking it done would strand a temporary failure for good.
             try:
-                now_iso = iso(self.service.clock.now())
-                with self.db.transaction() as conn:
-                    conn.execute(
-                        "UPDATE simhours_delivered_events SET status='done', response=?, "
-                        "first_answer=COALESCE(first_answer, ?), completed_at=? WHERE event_id=?",
-                        (
-                            json.dumps(answer, sort_keys=True),
-                            json.dumps(answer, sort_keys=True),
-                            now_iso,
-                            event_id,
-                        ),
-                    )
+                self._trace(
+                    "delivery_worker_error",
+                    event_id=event_id,
+                    error_type=type(exc).__name__,
+                )
             except Exception:  # noqa: BLE001
                 pass
 
@@ -733,6 +725,7 @@ class SimHoursFrontDoor:
                     return json.loads(row["response"])
                 if row["first_answer"]:
                     return json.loads(row["first_answer"])
+            exception_deferred = False
             try:
                 # Finish older interrupted deliveries before this one, so a
                 # recovered change can never overwrite a newer one.
@@ -756,7 +749,8 @@ class SimHoursFrontDoor:
                     # Complete any queued work or eligible outbound action left
                     # behind by the interrupted attempt. Re-running is idempotent.
                     self.service.run_until_idle()
-            except Exception as exc:  # noqa: BLE001 - record and stay idempotent
+            except Exception as exc:  # noqa: BLE001 - keep event retryable
+                exception_deferred = True
                 self._trace(
                     "deliver_error",
                     event_id=event_id,
@@ -764,8 +758,12 @@ class SimHoursFrontDoor:
                     error_type=type(exc).__name__,
                 )
                 answer = self._normalize_answer(
-                    event_id, "deferred", f"delivery error: {type(exc).__name__}"
+                    event_id, "deferred", f"delivery error: {type(exc).__name__}; retryable"
                 )
+            if exception_deferred:
+                # Do not mark the event done: a redelivery or tick retry must
+                # be able to finish it, while ingest/dispatch stay idempotent.
+                return answer
             try:
                 now_iso = iso(self.service.clock.now())
                 with self.db.transaction() as conn:

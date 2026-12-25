@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -27,8 +29,77 @@ from ..core.render import payload_hash
 from ..persistence.db import iso, parse_iso
 from ..registries.store import RegistryValidationError, validate_entry
 
+DISPATCH_RETRY_BASE_SECONDS = 5.0
+DISPATCH_RETRY_MAX_SECONDS = 3600.0
+RETRYABLE_HELD_REASONS = {
+    "max_attempts_exceeded",
+    "transient_dispatch_failure",
+    "reconciliation_indeterminate",
+    "reconciliation_capability_unavailable",
+    "ambiguous_effect",
+}
+AUTO_REDRIVE_HELD_REASONS = {
+    "max_attempts_exceeded",
+    "transient_dispatch_failure",
+}
+LOOKUP_HELD_REASONS = {
+    "reconciliation_indeterminate",
+    "reconciliation_capability_unavailable",
+}
+_DISPATCH_SCHEMA_LOCK = threading.Lock()
+
 
 class DispatchMixin:
+    def _dispatch_retry_delay(self, failures: int) -> float:
+        exponent = max(0, min(int(failures) - 1, 12))
+        return float(
+            min(
+                DISPATCH_RETRY_MAX_SECONDS,
+                DISPATCH_RETRY_BASE_SECONDS * (2 ** exponent),
+            )
+        )
+
+    def _ensure_dispatch_schema(self) -> None:
+        if getattr(self, "_dispatch_schema_ready", False):
+            return
+        with _DISPATCH_SCHEMA_LOCK:
+            if getattr(self, "_dispatch_schema_ready", False):
+                return
+            try:
+                with self._write_tx() as conn:
+                    for table, columns in (
+                        (
+                            "attempts",
+                            (
+                                ("next_retry_at", "TEXT"),
+                                ("reconcile_failures", "INTEGER NOT NULL DEFAULT 0"),
+                            ),
+                        ),
+                        (
+                            "approval_requests",
+                            (("next_retry_at", "TEXT"),),
+                        ),
+                    ):
+                        existing = {
+                            row["name"]
+                            for row in conn.execute(
+                                f"PRAGMA table_info({table})"
+                            ).fetchall()
+                        }
+                        if not existing:
+                            continue
+                        for name, ddl in columns:
+                            if name in existing:
+                                continue
+                            try:
+                                conn.execute(
+                                    f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"
+                                )
+                            except Exception:  # noqa: BLE001 - concurrent DDL
+                                pass
+            except Exception:  # noqa: BLE001 - schema helper must not break dispatch
+                pass
+            self._dispatch_schema_ready = True
     def _adapter_for(self, action_type: str) -> str | None:
         return {
             "first_contact": "mail",
@@ -198,10 +269,12 @@ class DispatchMixin:
             "stopped": False, "dispatched": 0, "blocked": 0, "held": 0, "errors": 0,
             "ambiguous": 0, "reconciled": 0, "confirmed_absent": 0, "reconciliation_indeterminate": 0,
         }
+        self._ensure_dispatch_schema()
         rec = self.reconcile_attempts()
         report["reconciled"] = rec["reconciled"]
         report["reconciliation_indeterminate"] = rec["indeterminate"]
         report["confirmed_absent"] = rec["confirmed_absent"]
+        self._redrive_due_held_actions()
         self.expire_approvals()
         self._dispatch_approval_requests()
         now = self._now()
@@ -221,9 +294,16 @@ class DispatchMixin:
         return report
 
     def _dispatch_approval_requests(self) -> int:
-        """Send queued owner approval requests once, keyed by approval id."""
+        """Send queued owner approval requests once, keyed by approval id.
+
+        Failed sends back off instead of giving up after three attempts, unknown
+        outcomes are looked up before any resend, and a lookup failure holds the
+        request without resending until the lookup recovers.
+        """
+        self._ensure_dispatch_schema()
         sent = 0
-        now_iso = self._now_iso()
+        now = self._now()
+        now_iso = iso(now)
         rows = self.db.fetch_all(
             "SELECT ar.*, ap.status AS approval_status FROM approval_requests ar "
             "LEFT JOIN approvals ap ON ap.approval_id = ar.approval_id "
@@ -233,14 +313,6 @@ class DispatchMixin:
             if self.is_stopped():
                 break
             row = dict(row)
-            if row["status"] == "attempted" and row["attempts"] >= 3:
-                with self._write_tx() as conn:
-                    conn.execute(
-                        "UPDATE approval_requests SET status='held', last_error=?, updated_at=? "
-                        "WHERE approval_id=? AND status='attempted'",
-                        ("max_attempts_exceeded", now_iso, row["approval_id"]),
-                    )
-                continue
             if row.get("approval_status") not in (None, "pending"):
                 with self._write_tx() as conn:
                     conn.execute(
@@ -248,6 +320,9 @@ class DispatchMixin:
                         "WHERE approval_id=? AND status IN ('eligible','attempted')",
                         (now_iso, row["approval_id"]),
                     )
+                continue
+            next_retry_at = parse_iso(row.get("next_retry_at"))
+            if next_retry_at is not None and next_retry_at > now:
                 continue
             try:
                 payload = json.loads(row["payload"] or "{}")
@@ -275,19 +350,122 @@ class DispatchMixin:
                 action_id=str(payload.get("action_id") or row["action_id"]),
                 metadata=dict(payload.get("metadata") or {}),
             )
+            if row["status"] == "attempted":
+                # The previous attempt may have been accepted. Look it up
+                # before considering any resend.
+                try:
+                    found = self.services.approvals.lookup(notification.idempotency_key)
+                except (LookupUnavailable, LookupIndeterminate) as exc:
+                    retry_delay = self._dispatch_retry_delay(
+                        max(1, int(row.get("attempts") or 1))
+                    )
+                    retry_at = iso(now + timedelta(seconds=retry_delay))
+                    with self._write_tx() as conn:
+                        conn.execute(
+                            "UPDATE approval_requests SET status='attempted', last_error=?, "
+                            "next_retry_at=?, updated_at=? WHERE approval_id=?",
+                            (
+                                f"lookup_indeterminate:{type(exc).__name__}",
+                                retry_at,
+                                now_iso,
+                                row["approval_id"],
+                            ),
+                        )
+                        self._trace(
+                            conn,
+                            TraceKind.RECONCILIATION,
+                            action_id=row["action_id"],
+                            prospect_id=payload.get("prospect_id"),
+                            data={
+                                "event": "approval_request_lookup_indeterminate",
+                                "approval_id": row["approval_id"],
+                                "request_key": row["request_key"],
+                                "error_type": type(exc).__name__,
+                                "next_retry_at": retry_at,
+                                "holds_action": True,
+                                "external_call": True,
+                            },
+                        )
+                    continue
+                except Exception as exc:  # noqa: BLE001 - unreliable lookup: hold, do not resend
+                    retry_delay = self._dispatch_retry_delay(
+                        max(1, int(row.get("attempts") or 1))
+                    )
+                    retry_at = iso(now + timedelta(seconds=retry_delay))
+                    with self._write_tx() as conn:
+                        conn.execute(
+                            "UPDATE approval_requests SET status='attempted', last_error=?, "
+                            "next_retry_at=?, updated_at=? WHERE approval_id=?",
+                            (
+                                f"lookup_unavailable:{type(exc).__name__}",
+                                retry_at,
+                                now_iso,
+                                row["approval_id"],
+                            ),
+                        )
+                        self._trace(
+                            conn,
+                            TraceKind.RECONCILIATION,
+                            action_id=row["action_id"],
+                            prospect_id=payload.get("prospect_id"),
+                            data={
+                                "event": "approval_request_lookup_held",
+                                "approval_id": row["approval_id"],
+                                "request_key": row["request_key"],
+                                "error_type": type(exc).__name__,
+                                "next_retry_at": retry_at,
+                                "holds_action": True,
+                                "external_call": True,
+                            },
+                        )
+                    continue
+                if found is not None:
+                    provider_ref = found.get("provider_ref")
+                    with self._write_tx() as conn:
+                        conn.execute(
+                            "UPDATE approval_requests SET status='sent', provider_ref=?, "
+                            "last_error=NULL, sent_at=?, next_retry_at=NULL, updated_at=? "
+                            "WHERE approval_id=? AND status='attempted'",
+                            (
+                                str(provider_ref) if provider_ref is not None else None,
+                                now_iso,
+                                now_iso,
+                                row["approval_id"],
+                            ),
+                        )
+                        self._trace(
+                            conn,
+                            TraceKind.DISPATCH,
+                            action_id=row["action_id"],
+                            prospect_id=payload.get("prospect_id"),
+                            data={
+                                "event": "approval_request_reconciled",
+                                "approval_id": row["approval_id"],
+                                "request_key": row["request_key"],
+                                "provider_ref": provider_ref,
+                                "source": "lookup",
+                                "external_call": True,
+                            },
+                        )
+                    sent += 1
+                    continue
+                # Confirmed absent: safe to send again with the same key.
             try:
                 with self._write_tx() as conn:
                     conn.execute(
                         "UPDATE approval_requests SET status='attempted', attempts=attempts+1, "
-                        "updated_at=? WHERE approval_id=?",
+                        "next_retry_at=NULL, updated_at=? WHERE approval_id=?",
                         (now_iso, row["approval_id"]),
                     )
                 result = self.services.approvals.notify(notification)
                 provider_ref = (result or {}).get("provider_ref")
+                if provider_ref is None and isinstance(result, dict):
+                    provider_ref = result.get("provider_ref")
                 with self._write_tx() as conn:
                     conn.execute(
                         "UPDATE approval_requests SET status='sent', provider_ref=?, last_error=NULL, "
-                        "sent_at=?, updated_at=? WHERE approval_id=? AND status IN ('attempted','eligible')",
+                        "next_retry_at=NULL, sent_at=?, updated_at=? "
+                        "WHERE approval_id=? AND status IN ('attempted','eligible')",
                         (
                             str(provider_ref) if provider_ref is not None else None,
                             now_iso,
@@ -311,29 +489,143 @@ class DispatchMixin:
                     )
                 sent += 1
             except AmbiguousEffectError as exc:
+                attempts = int(row.get("attempts") or 0) + 1
+                retry_delay = self._dispatch_retry_delay(max(1, attempts))
+                retry_at = iso(now + timedelta(seconds=retry_delay))
                 with self._write_tx() as conn:
                     conn.execute(
-                        "UPDATE approval_requests SET status='attempted', last_error=?, updated_at=? "
-                        "WHERE approval_id=?",
-                        (str(exc)[:200], now_iso, row["approval_id"]),
+                        "UPDATE approval_requests SET status='attempted', last_error=?, "
+                        "next_retry_at=?, updated_at=? WHERE approval_id=?",
+                        (str(exc)[:200], retry_at, now_iso, row["approval_id"]),
                     )
             except (AdapterUnavailable, AdapterRejected) as exc:
+                attempts = int(row.get("attempts") or 0) + 1
+                retry_delay = self._dispatch_retry_delay(max(1, attempts))
+                retry_at = iso(now + timedelta(seconds=retry_delay))
                 with self._write_tx() as conn:
                     conn.execute(
-                        "UPDATE approval_requests SET status='eligible', last_error=?, updated_at=? "
-                        "WHERE approval_id=?",
-                        (f"{type(exc).__name__}: {str(exc)[:160]}", now_iso, row["approval_id"]),
+                        "UPDATE approval_requests SET status='eligible', last_error=?, "
+                        "next_retry_at=?, updated_at=? WHERE approval_id=?",
+                        (
+                            f"{type(exc).__name__}: {str(exc)[:160]}",
+                            retry_at,
+                            now_iso,
+                            row["approval_id"],
+                        ),
                     )
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - outcome unknown: look up later
+                attempts = int(row.get("attempts") or 0) + 1
+                retry_delay = self._dispatch_retry_delay(max(1, attempts))
+                retry_at = iso(now + timedelta(seconds=retry_delay))
                 with self._write_tx() as conn:
                     conn.execute(
-                        "UPDATE approval_requests SET status='held', last_error=?, updated_at=? "
-                        "WHERE approval_id=?",
-                        (f"{type(exc).__name__}: {str(exc)[:160]}", now_iso, row["approval_id"]),
+                        "UPDATE approval_requests SET status='attempted', last_error=?, "
+                        "next_retry_at=?, updated_at=? WHERE approval_id=?",
+                        (
+                            f"{type(exc).__name__}: {str(exc)[:160]}",
+                            retry_at,
+                            now_iso,
+                            row["approval_id"],
+                        ),
                     )
         return sent
 
+    def _redrive_due_held_actions(self) -> int:
+        """Re-drive retryable held actions whose backoff has elapsed."""
+        now = self._now()
+        now_iso = iso(now)
+        try:
+            rows = self.db.fetch_all(
+                "SELECT action_id FROM outbox_actions WHERE status='held' "
+                "AND held_reason IN (" + ",".join("?" for _ in AUTO_REDRIVE_HELD_REASONS) + ") "
+                "AND (dispatch_after IS NULL OR dispatch_after <= ?) "
+                "ORDER BY created_at, rowid",
+                (*sorted(AUTO_REDRIVE_HELD_REASONS), now_iso),
+            )
+        except Exception:  # noqa: BLE001
+            return 0
+        ids = [row["action_id"] for row in rows]
+        if not ids:
+            return 0
+        result = self.redrive_held_actions(action_ids=ids)
+        return int(result.get("redriven", 0)) + int(
+            result.get("requeued_for_lookup", 0)
+        )
+
+    def redrive_held_actions(
+        self,
+        *,
+        action_ids: list[str] | None = None,
+        reasons: set[str] | None = None,
+    ) -> dict[str, int]:
+        """Safely re-drive held (or explicitly named) actions.
+
+        An action with an unresolved attempt may already have taken effect, so
+        it is queued for lookup reconciliation rather than made eligible to
+        resend. Only actions with no unresolved attempt are returned to the
+        eligible queue.
+        """
+        self._ensure_dispatch_schema()
+        now_iso = self._now_iso()
+        redriven = 0
+        lookup = 0
+        skipped = 0
+        if action_ids:
+            placeholders = ",".join("?" for _ in action_ids)
+            rows = self.db.fetch_all(
+                f"SELECT * FROM outbox_actions WHERE action_id IN ({placeholders}) ORDER BY created_at, rowid",
+                tuple(action_ids),
+            )
+        else:
+            selected_reasons = set(reasons or RETRYABLE_HELD_REASONS)
+            rows = self.db.fetch_all(
+                "SELECT * FROM outbox_actions WHERE status='held' AND held_reason IN ("
+                + ",".join("?" for _ in selected_reasons)
+                + ") ORDER BY created_at, rowid",
+                tuple(sorted(selected_reasons)),
+            )
+        for row in rows:
+            action = dict(row)
+            if action["status"] in {"sent", "reconciled", "rejected", "blocked", "stale", "expired"}:
+                skipped += 1
+                continue
+            unresolved = self.db.fetch_one(
+                "SELECT * FROM attempts WHERE action_id=? AND status IN ('started','ambiguous') "
+                "ORDER BY rowid DESC LIMIT 1",
+                (action["action_id"],),
+            )
+            if action["status"] == "ambiguous" or unresolved is not None:
+                with self._write_tx() as conn:
+                    if unresolved is not None:
+                        conn.execute(
+                            "UPDATE attempts SET next_retry_at=?, updated_at=? WHERE attempt_id=?",
+                            (now_iso, now_iso, unresolved["attempt_id"]),
+                        )
+                    conn.execute(
+                        "UPDATE outbox_actions SET status='ambiguous', dispatch_after=NULL, "
+                        "updated_at=? WHERE action_id=? AND status IN ('held','ambiguous','attempted')",
+                        (now_iso, action["action_id"]),
+                    )
+                lookup += 1
+                continue
+            if action["status"] in {"held", "eligible"}:
+                with self._write_tx() as conn:
+                    conn.execute(
+                        "UPDATE outbox_actions SET status='eligible', attempt_id=NULL, "
+                        "held_reason=NULL, dispatch_after=?, updated_at=? WHERE action_id=?",
+                        (now_iso, now_iso, action["action_id"]),
+                    )
+                redriven += 1
+                continue
+            skipped += 1
+        return {
+            "redriven": redriven,
+            "requeued_for_lookup": lookup,
+            "skipped": skipped,
+        }
+
     def _dispatch_action(self, action_id: str) -> str:
+        self._ensure_dispatch_schema()
         now = self._now()
         now_iso = iso(now)
         with self._write_tx() as conn:
@@ -479,27 +771,30 @@ class DispatchMixin:
         except (AdapterUnavailable, AdapterRejected) as exc:
             with self._write_tx() as conn:
                 conn.execute(
-                    "UPDATE attempts SET status='failed', error=?, resolved_at=?, updated_at=? WHERE attempt_id=?",
+                    "UPDATE attempts SET status='failed', error=?, resolved_at=?, next_retry_at=NULL, "
+                    "updated_at=? WHERE attempt_id=?",
                     (str(exc)[:200], now_iso, now_iso, attempt_id),
                 )
                 failed_count = int(conn.execute(
                     "SELECT COUNT(*) AS c FROM attempts WHERE action_id=? AND status='failed'", (action_id,)
                 ).fetchone()["c"])
-                if failed_count >= 3:
-                    conn.execute(
-                        "UPDATE outbox_actions SET status='held', held_reason='max_attempts_exceeded', updated_at=? WHERE action_id=?",
-                        (now_iso, action_id),
-                    )
-                else:
-                    conn.execute(
-                        "UPDATE outbox_actions SET status='eligible', attempt_id=NULL, updated_at=? WHERE action_id=?",
-                        (now_iso, action_id),
-                    )
+                retry_delay = (
+                    0.0
+                    if failed_count <= 1
+                    else self._dispatch_retry_delay(failed_count - 1)
+                )
+                retry_at = iso(now + timedelta(seconds=retry_delay))
+                conn.execute(
+                    "UPDATE outbox_actions SET status='eligible', attempt_id=NULL, held_reason=NULL, "
+                    "dispatch_after=?, updated_at=? WHERE action_id=?",
+                    (retry_at, now_iso, action_id),
+                )
                 self._trace(
                     conn, TraceKind.DISPATCH, action_id=action_id, work_item_id=action["work_item_id"],
                     prospect_id=action["prospect_id"],
                     data={"decision": "failed_before_accept", "attempt_id": attempt_id, "error": type(exc).__name__,
-                          "failed_attempts": failed_count, "external_call": True, "ambiguous": False},
+                          "failed_attempts": failed_count, "retry_delay_seconds": retry_delay,
+                          "next_retry_at": retry_at, "external_call": True, "ambiguous": False},
                 )
             return "errors"
         except Exception as exc:  # noqa: BLE001 - malformed request or programming error recorded as held
@@ -726,10 +1021,12 @@ class DispatchMixin:
         return "unsupported", None
 
     def reconcile_attempts(self) -> dict[str, int]:
+        self._ensure_dispatch_schema()
         report = {"reconciled": 0, "confirmed_absent": 0, "indeterminate": 0, "duplicates": 0}
         attempts = self.db.fetch_all(
             "SELECT * FROM attempts WHERE status IN ('started','ambiguous') ORDER BY started_at, rowid"
         )
+        now = self._now()
         for attempt_row in attempts:
             attempt = dict(attempt_row)
             # Explicitly labeled fault fixture: a pre-fix revision did not
@@ -745,18 +1042,35 @@ class DispatchMixin:
             if action_row is None:
                 continue
             action = dict(action_row)
-            if action["status"] not in ("attempted", "ambiguous"):
+            lookup_held = (
+                action["status"] == "held"
+                and action.get("held_reason") in LOOKUP_HELD_REASONS
+            )
+            if action["status"] not in ("attempted", "ambiguous") and not lookup_held:
+                continue
+            retry_at = parse_iso(attempt.get("next_retry_at"))
+            if retry_at is not None and retry_at > now:
                 continue
             if self.is_stopped():
                 break
-            now_iso = self._now_iso()
+            now_iso = iso(now)
             try:
                 lookup, result_data = self._lookup_adapter(attempt, action)
             except (LookupUnavailable, LookupIndeterminate) as exc:
+                failures = int(attempt.get("reconcile_failures") or 0) + 1
+                retry_delay = 0.0 if failures <= 1 else self._dispatch_retry_delay(failures - 1)
+                next_retry_at = iso(now + timedelta(seconds=retry_delay))
                 with self._write_tx() as conn:
                     conn.execute(
-                        "UPDATE attempts SET status='ambiguous', error=?, updated_at=? WHERE attempt_id=?",
-                        (f"lookup_indeterminate:{type(exc).__name__}", now_iso, attempt["attempt_id"]),
+                        "UPDATE attempts SET status='ambiguous', error=?, reconcile_failures=?, "
+                        "next_retry_at=?, updated_at=? WHERE attempt_id=?",
+                        (
+                            f"lookup_indeterminate:{type(exc).__name__}",
+                            failures,
+                            next_retry_at,
+                            now_iso,
+                            attempt["attempt_id"],
+                        ),
                     )
                     conn.execute(
                         "UPDATE outbox_actions SET status='ambiguous', held_reason='reconciliation_indeterminate', updated_at=? WHERE action_id=?",
@@ -766,15 +1080,27 @@ class DispatchMixin:
                         conn, TraceKind.RECONCILIATION, action_id=action["action_id"],
                         work_item_id=action["work_item_id"], prospect_id=action["prospect_id"],
                         data={"event": "reconciliation", "attempt_id": attempt["attempt_id"], "result": "indeterminate",
-                              "reason": "lookup_unavailable", "error_type": type(exc).__name__, "holds_action": True},
+                              "reason": "lookup_unavailable", "error_type": type(exc).__name__, "holds_action": True,
+                              "failure_count": failures, "retry_delay_seconds": retry_delay,
+                              "next_retry_at": next_retry_at},
                     )
                 report["indeterminate"] += 1
                 continue
-            except Exception as exc:  # noqa: BLE001 - capability unavailable
+            except Exception as exc:  # noqa: BLE001 - temporary lookup failure: hold and retry later
+                failures = int(attempt.get("reconcile_failures") or 0) + 1
+                retry_delay = 0.0 if failures <= 1 else self._dispatch_retry_delay(failures - 1)
+                next_retry_at = iso(now + timedelta(seconds=retry_delay))
                 with self._write_tx() as conn:
                     conn.execute(
-                        "UPDATE attempts SET status='ambiguous', error=?, updated_at=? WHERE attempt_id=?",
-                        (f"lookup_unsupported:{type(exc).__name__}", now_iso, attempt["attempt_id"]),
+                        "UPDATE attempts SET status='ambiguous', error=?, reconcile_failures=?, "
+                        "next_retry_at=?, updated_at=? WHERE attempt_id=?",
+                        (
+                            f"lookup_unsupported:{type(exc).__name__}",
+                            failures,
+                            next_retry_at,
+                            now_iso,
+                            attempt["attempt_id"],
+                        ),
                     )
                     conn.execute(
                         "UPDATE outbox_actions SET status='held', held_reason='reconciliation_capability_unavailable', updated_at=? WHERE action_id=?",
@@ -784,20 +1110,27 @@ class DispatchMixin:
                         conn, TraceKind.RECONCILIATION, action_id=action["action_id"],
                         work_item_id=action["work_item_id"], prospect_id=action["prospect_id"],
                         data={"event": "reconciliation", "attempt_id": attempt["attempt_id"],
-                              "result": "held_capability_unavailable", "reason": "no_reliable_lookup"},
+                              "result": "held_capability_unavailable", "reason": "lookup_unreliable",
+                              "error_type": type(exc).__name__, "failure_count": failures,
+                              "retry_delay_seconds": retry_delay, "next_retry_at": next_retry_at},
                     )
                 report["indeterminate"] += 1
                 continue
             if lookup == "unsupported":
+                next_retry_at = iso(now + timedelta(seconds=DISPATCH_RETRY_MAX_SECONDS))
                 with self._write_tx() as conn:
-                    conn.execute("UPDATE attempts SET status='ambiguous', updated_at=? WHERE attempt_id=?", (now_iso, attempt["attempt_id"]))
+                    conn.execute(
+                        "UPDATE attempts SET status='ambiguous', next_retry_at=?, updated_at=? WHERE attempt_id=?",
+                        (next_retry_at, now_iso, attempt["attempt_id"]),
+                    )
                     conn.execute(
                         "UPDATE outbox_actions SET status='held', held_reason='reconciliation_capability_unavailable', updated_at=? WHERE action_id=?",
                         (now_iso, action["action_id"]),
                     )
                     self._trace(conn, TraceKind.RECONCILIATION, action_id=action["action_id"],
                                 data={"event": "reconciliation", "attempt_id": attempt["attempt_id"],
-                                      "result": "held_capability_unavailable"})
+                                      "result": "held_capability_unavailable",
+                                      "next_retry_at": next_retry_at})
                 report["indeterminate"] += 1
                 continue
             if self.is_stopped():
@@ -806,13 +1139,15 @@ class DispatchMixin:
             if lookup == "absent":
                 with self._write_tx() as conn:
                     conn.execute(
-                        "UPDATE attempts SET status='failed', error='confirmed_absent', resolved_at=?, updated_at=? WHERE attempt_id=?",
+                        "UPDATE attempts SET status='failed', error='confirmed_absent', resolved_at=?, "
+                        "next_retry_at=NULL, reconcile_failures=0, updated_at=? WHERE attempt_id=?",
                         (now_iso, now_iso, attempt["attempt_id"]),
                     )
                     conn.execute(
-                        "UPDATE outbox_actions SET status='eligible', attempt_id=NULL, held_reason=NULL, updated_at=? "
-                        "WHERE action_id=? AND status IN ('attempted','ambiguous')",
-                        (now_iso, action["action_id"]),
+                        "UPDATE outbox_actions SET status='eligible', attempt_id=NULL, held_reason=NULL, "
+                        "dispatch_after=?, updated_at=? "
+                        "WHERE action_id=? AND status IN ('attempted','ambiguous','held')",
+                        (now_iso, now_iso, action["action_id"]),
                     )
                     self._trace(
                         conn, TraceKind.RECONCILIATION, action_id=action["action_id"],
@@ -858,10 +1193,11 @@ class DispatchMixin:
             if existing is not None:
                 if attempt:
                     conn.execute(
-                        "UPDATE attempts SET status='reconciled', receipt_id=?, resolved_at=?, updated_at=? WHERE attempt_id=?",
+                        "UPDATE attempts SET status='reconciled', receipt_id=?, resolved_at=?, "
+                        "next_retry_at=NULL, reconcile_failures=0, updated_at=? WHERE attempt_id=?",
                         (existing["receipt_id"], now_iso, now_iso, attempt["attempt_id"]),
                     )
-                if action["status"] in {"attempted", "ambiguous"}:
+                if action["status"] in {"attempted", "ambiguous", "held"}:
                     conn.execute(
                         "UPDATE outbox_actions SET status='reconciled', receipt_id=?, updated_at=? WHERE action_id=?",
                         (existing["receipt_id"], now_iso, action_id),
@@ -911,7 +1247,8 @@ class DispatchMixin:
             )
             if attempt:
                 conn.execute(
-                    "UPDATE attempts SET status=?, receipt_id=?, order_id=?, resolved_at=?, updated_at=? WHERE attempt_id=?",
+                    "UPDATE attempts SET status=?, receipt_id=?, order_id=?, resolved_at=?, "
+                    "next_retry_at=NULL, reconcile_failures=0, updated_at=? WHERE attempt_id=?",
                     (
                         "reconciled" if reconciled else "succeeded", receipt_id,
                         result_data.get("order_id") or attempt.get("order_id"), now_iso, now_iso,
