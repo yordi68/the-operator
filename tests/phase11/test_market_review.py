@@ -501,7 +501,14 @@ def test_a_new_run_on_the_same_database_handles_repeated_event_ids(db):
         conn.execute(
             "INSERT INTO simhours_delivered_events(event_id, kind, virtual_now, payload, status, response, "
             "created_at) VALUES('MW-01','tick',?, '{}','done','{}',?)", (START, START))
-    front._set_aside_earlier_events("a-new-run")
+    front._connect_world = lambda *a, **k: None  # no network: the agent is already attached
+    front._lift_earlier_run_stop = lambda run_id: None
+    accepted = front.start_session(
+        run_id="a-new-run", client_name="Client", brief="Brief", goal={}, virtual_now=START,
+        world={"mcp_url": "http://world.invalid/mcp", "operator_token": "test"},
+    )
+    assert accepted["accepted"]
+    front._market = agent
     front.deliver(event_id="MW-01", kind="mail.received", virtual_now=START, payload=mail("Hello?"))
     assert agent._records("inbound", "p1_cto")
 
