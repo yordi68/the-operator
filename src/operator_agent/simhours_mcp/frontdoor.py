@@ -24,6 +24,7 @@ from ..persistence.db import iso, parse_iso
 from ..worker.service import CommandRejected
 from . import event_parsing as parsing
 from . import world_mapping as mapping
+from .market_agent import MARKET_MARKER_TOOLS, ChatClient, MarketAgent
 from .world_client import WorldClient, WorldMCPTransport, save_tools_snapshot
 
 CONTRACT_NAME = "operator"
@@ -83,6 +84,9 @@ class SimHoursFrontDoor:
         self._world_stopped = False
         self._world_stop_control_version = 0
         self._closed = False
+        self._market: MarketAgent | None = None
+        # Replaceable in tests; returns None when no real model is configured.
+        self.market_model_factory = self._build_market_model
         if hasattr(service.services, "set_trace_callback"):
             try:
                 service.services.set_trace_callback(self._trace_callback)
@@ -379,6 +383,10 @@ class SimHoursFrontDoor:
                 run_id=run_id,
                 client_name=str(client_name),
             )
+            self._connect_world(run_id, mcp_url, operator_token)
+            if self._market is not None:
+                self._executor.submit(self._kickoff_market)
+                return answer
             try:
                 self.service.apply_session_brief(
                     run_id, brief, goal, products, owner_brief_id
@@ -389,7 +397,6 @@ class SimHoursFrontDoor:
                     run_id=run_id,
                     error_type=type(exc).__name__,
                 )
-            self._connect_world(run_id, mcp_url, operator_token)
             self._discover_prospects(run_id, brief, goal, products)
         return answer
 
@@ -429,6 +436,8 @@ class SimHoursFrontDoor:
         if not run_id or not url or not token:
             return False
         self._rebind_world_if_needed(run_id, url, token, source="startup")
+        if self._market is not None:
+            return True
         try:
             goal_value = json.loads(row["goal"] or "{}")
             products_value = (
@@ -471,6 +480,7 @@ class SimHoursFrontDoor:
                 tool_names=sorted(self._known_tools),
                 snapshot_path=str(path),
             )
+            self._start_market(run_id, transport, tools)
         except Exception as exc:  # noqa: BLE001 - session remains accepted
             if transport is not None:
                 try:
@@ -490,6 +500,56 @@ class SimHoursFrontDoor:
                 run_id=run_id,
                 error_type=type(exc).__name__,
             )
+
+    # ------------------------------------------------------------------ market agent
+    def _build_market_model(self) -> Any:
+        key = getattr(self.settings, "model_api_key", None)
+        url = getattr(self.settings, "model_base_url", None)
+        if not key or not url:
+            return None
+        return ChatClient(url, key, self.settings.model_name)
+
+    def _start_market(self, run_id: str, transport: Any, tools: list[dict[str, Any]]) -> None:
+        self._market = None
+        if not MARKET_MARKER_TOOLS <= set(self._known_tools):
+            return
+        model = self.market_model_factory()
+        row = self.db.fetch_one(
+            "SELECT client_name, brief, goal FROM simhours_sessions WHERE run_id=?", (run_id,)
+        )
+        if model is None or row is None:
+            self._trace("market_agent_unavailable", run_id=run_id)
+            return
+        settings = self.settings
+        self._market = MarketAgent(
+            db=self.db,
+            clock=self.service.clock,
+            transport=transport,
+            tools=tools,
+            model=model,
+            is_stopped=self.service.is_stopped,
+            trace=self._trace_callback,
+            limits=(
+                float(getattr(settings, "spend_total_usd", None) or 20.0),
+                float(getattr(settings, "spend_daily_usd", None) or 10.0),
+                float(getattr(settings, "spend_agent_daily_usd", None) or 5.0),
+            ),
+            prices_per_1k=(
+                float(getattr(settings, "model_input_usd_per_1k", None) or 0.003),
+                float(getattr(settings, "model_output_usd_per_1k", None) or 0.015),
+            ),
+            run_id=run_id,
+            client_name=str(row["client_name"]),
+            brief=str(row["brief"]),
+            goal=str(row["goal"]),
+        )
+
+    def _kickoff_market(self) -> None:
+        try:
+            summary = self._market.kickoff() if self._market is not None else ""
+            self._trace("market_kickoff_done", summary=summary)
+        except Exception as exc:  # noqa: BLE001 - the next tick retries
+            self._trace("market_kickoff_error", error_type=type(exc).__name__, error=str(exc)[:300])
 
     # ------------------------------------------------------------------ discovery
     def _discover_prospects(
@@ -888,6 +948,8 @@ class SimHoursFrontDoor:
         self, event_id: str, kind: str, virtual_now: Any, payload: dict[str, Any]
     ) -> dict[str, Any]:
         self._trace("deliver_received", event_id=event_id, kind=kind)
+        if self._market is not None:
+            return self._market.handle(event_id, kind, payload)
         if kind == "tick":
             if parsing.parse_iso(virtual_now) is None:
                 return {"status": "deferred", "summary": "missing_or_invalid_virtual_now"}

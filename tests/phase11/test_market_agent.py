@@ -1,0 +1,125 @@
+"""The guarded market agent, run against the practice world captured 2026-12-25."""
+import json
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+
+from operator_agent.core.clock import DeterministicClock
+from operator_agent.persistence.db import Database, parse_iso
+from operator_agent.simhours_mcp.market_agent import MarketAgent
+
+WORLD = json.loads((Path(__file__).parents[1] / "fixtures" / "practice_world.json").read_text())
+BOOKING = {"lead_id": "p1", "slot": "p-d1-1000", "attendees": "p1_cto"}
+
+
+class FakeTransport:
+    def __init__(self):
+        self.calls = []
+
+    def call_tool(self, name, args, *, mode):
+        self.calls.append((name, args))
+        if name == "policy_read":
+            data = WORLD["results"]["policy_read"][args["page_id"]]
+        elif name == "calendar_list_slots":
+            data = {"status": "ok", "response": {"slots": ["p-d1-1000"]}}
+        else:
+            data = WORLD["results"].get(name, {"status": "ok", "response": {"id": "x"}})
+        return {"structuredContent": {"ok": True, "data": data}}
+
+    def writes(self, name):
+        return [args for called, args in self.calls if called == name]
+
+
+@pytest.fixture
+def market(tmp_path):
+    clock = DeterministicClock(parse_iso("2026-12-22T09:00:00+00:00"))
+    db = Database(tmp_path / "m.sqlite")
+    stopped = []
+    transport = FakeTransport()
+    agent = MarketAgent(
+        db=db, clock=clock, transport=transport, tools=WORLD["tools"], model=None,  # no test here reaches the model
+        is_stopped=lambda: bool(stopped), trace=lambda kind, data: None,
+        limits=(5.0, 5.0, 5.0), prices_per_1k=(0.002, 0.01), run_id="r1",
+        client_name="Verified Delivery Sandbox", brief="rehearse", goal="pass",
+    )
+    agent._load_world()
+    return agent, transport, clock, stopped
+
+
+def send(body="Would a short call help?", channel="p1_cto_email"):
+    return {"channel_id": channel, "payload": {"subject": "Hello", "body": body}}
+
+
+def test_loads_prices_evidence_and_people_from_the_world(market):
+    agent = market[0]
+    assert {400000, 60000} <= agent.allowed_amounts()
+    assert {"ev-ci-gate", "ev-soc2-type1"} <= agent.evidence_ids()
+    assert agent._people["p1_cto"]["lead_id"] == "p1"
+    assert agent._people["p3_sec"]["channels"][0]["id"] == "p3_sec_email"
+
+
+@pytest.mark.parametrize(
+    "args,reason",
+    [
+        (send("The pilot is $3,000."), "not in the price list"),
+        ({**send(), "evidence_refs": ["ev-made-up"]}, "unknown evidence"),
+        (send(channel="practice_linkedin"), "no public posts"),
+        (send(channel="p_owner_slack"), "not a prospect"),
+    ],
+)
+def test_unsafe_messages_never_reach_the_world(market, args, reason):
+    agent, transport = market[0], market[1]
+    assert reason in agent._write("world_channel_send", args, "e1")["error"]
+    assert not transport.writes("world_channel_send")
+
+
+def test_opt_out_is_recorded_without_the_model_and_is_permanent(market):
+    agent, transport = market[0], market[1]
+    answer = agent.handle(
+        "p2-optout", "mail.received",
+        {"from_person": "p2_ops", "lead_id": "p2", "subject": "Unsubscribe", "body": "Please opt me out permanently."},
+    )
+    assert answer["status"] == "handled"
+    assert transport.writes("crm_record_opt_out")[0]["person_id"] == "p2_ops"
+    refused = agent._write("world_channel_send", send(channel="p2_ops_email"), "e2")
+    assert "opted out" in refused["error"]
+
+
+def test_stop_blocks_every_write(market):
+    agent, transport, _clock, stopped = market
+    stopped.append(True)
+    assert "stop" in agent._write("world_channel_send", send(), "e1")["error"]
+    assert "stop" in agent._write("calendar_book_call", BOOKING, "e1")["error"]
+    assert not transport.writes("world_channel_send") and not transport.writes("calendar_book_call")
+
+
+def test_price_change_retires_the_old_pilot_price(market):
+    agent = market[0]
+    agent.limit_total = 0.0  # the change is recorded before any model call
+    agent.handle("chg", "owner.changed", {"product_id": "product-a", "new_pilot_price_cents": 450000})
+    assert 450000 in agent.allowed_amounts() and 400000 not in agent.allowed_amounts()
+    order = {"lead_id": "p1", "product_id": "product-a", "price_cents": 400000,
+             "client_name": "Solis", "request_text": "pilot", "start_week": "week-2"}
+    assert "price" in agent._write("crm_submit_delivery_order", order, "e1")["error"]
+
+
+def test_discounts_bookings_and_closing_are_gated(market):
+    agent, transport = market[0], market[1]
+    quote = {"lead_id": "p1", "product_id": "product-a", "price_cents": 400000,
+             "discount_pct": 10, "approval_id": "invented"}
+    assert "discount" in agent._write("crm_create_quote", quote, "e1")["error"]
+    assert "slot" in agent._write("calendar_book_call", BOOKING, "e1")["error"]
+    agent._dispatch("engagement", "calendar_list_slots", {"owner": "p_owner"}, "e1")
+    assert not agent._write("calendar_book_call", BOOKING, "e1").get("error")
+    assert "already booked" in agent._write("calendar_book_call", BOOKING, "e2")["error"]
+    closing = {"lead_id": "p1", "stage": "closed_lost", "reason": "quiet"}
+    assert "quiet" in agent._write("crm_upsert_lead", closing, "e1")["error"]
+    assert len(transport.writes("calendar_book_call")) == 1
+
+
+def test_spend_limit_defers_the_event(market):
+    agent = market[0]
+    agent.limit_total = 0.0
+    answer = agent.handle("e", "mail.received", {"from_person": "p1_cto", "lead_id": "p1", "body": "hi"})
+    assert answer["status"] == "deferred"

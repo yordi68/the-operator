@@ -29,7 +29,8 @@ from ..adapters.errors import (
 from ..contracts.common import TraceKind
 from .world_mapping import MUTATING_TOOL_KEYS, resolve_tool_map
 
-LATEST_PROTOCOL_VERSION = "2026-07-28"
+# Sim Hours answers 400 to newer versions.
+LATEST_PROTOCOL_VERSION = "2025-06-18"
 
 
 class WorldRpcError(Exception):
