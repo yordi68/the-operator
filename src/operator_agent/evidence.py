@@ -46,22 +46,45 @@ def snapshot_memory(
     at_iso: str | None = None,
     registry_versions: dict[str, str] | None = None,
 ) -> Path:
-    """Export the active, non-forgotten memory state at the end of a simulated week."""
+    """Export scoped memory at the end of a simulated week.
+
+    Every entry is included with a status so replacements and forgotten
+    tombstones are visible beside the active state: ``active`` entries are
+    current, ``replaced`` entries carry ``superseded_by``, and ``forgotten``
+    tombstones keep their metadata with the value withheld.
+    """
     rows = db.fetch_all(
         "SELECT entry_id, scope, scope_id, key, value, source, source_type, observed_at, "
-        "supersedes, superseded_by, meta FROM memory_entries "
-        "WHERE forgotten=0 AND tombstone=0 AND superseded_by IS NULL "
+        "supersedes, superseded_by, forgotten, tombstone, meta FROM memory_entries "
         "ORDER BY scope, scope_id, key, observed_at, rowid"
     )
     entries = []
+    status_counts = {"active": 0, "replaced": 0, "forgotten": 0}
+    scope_counts: dict[str, int] = {}
     for row in rows:
         entry = dict(row)
         entry["meta"] = _json_or_value(entry.get("meta"), {})
+        if entry.get("forgotten") or entry.get("tombstone"):
+            status = "forgotten"
+            entry["value"] = ""
+        elif entry.get("superseded_by"):
+            status = "replaced"
+        else:
+            status = "active"
+        entry["status"] = status
         entries.append(entry)
+        status_counts[status] += 1
+        scope_counts[entry["scope"]] = scope_counts.get(entry["scope"], 0) + 1
     payload = {
         "week": int(week),
         "at": at_iso,
-        "entry_count": len(entries),
+        "entry_count": status_counts["active"],
+        "total_entry_count": len(entries),
+        "active_entry_count": status_counts["active"],
+        "replaced_entry_count": status_counts["replaced"],
+        "forgotten_entry_count": status_counts["forgotten"],
+        "scope_counts": dict(sorted(scope_counts.items())),
+        "scopes": sorted(scope_counts),
         "registry_versions": registry_versions or {},
         "entries": entries,
     }

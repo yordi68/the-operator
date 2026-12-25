@@ -779,6 +779,8 @@ def run_four_week_simulation(
         "weekly_snapshots": [],
         "midrun": {},
         "delivery_status_updates": 0,
+        "replace_fact": None,
+        "forget": None,
     }
     midrun_forecast_id: str | None = None
     first_activity_iso: str | None = None
@@ -827,6 +829,28 @@ def run_four_week_simulation(
             midrun_forecast_id = midrun["forecast_id"]
         _approve_flow(service, db, normalized, state)
         service.run_until_idle()
+        if day == 20:
+            state["replace_fact"] = _submit(
+                service,
+                {
+                    "type": "replace_fact",
+                    "scope": "prospect",
+                    "scope_id": "alder-finch-accounting",
+                    "key": "fact:stated_need",
+                    "value": "Remove duplicate reconciliation rows from monthly ledger exports (owner-verified scope).",
+                    "source_note": "owner verified stated-need correction",
+                },
+            )
+        if day == 27:
+            state["forget"] = _submit(
+                service,
+                {
+                    "type": "forget_subject",
+                    "scope": "contact",
+                    "scope_id": "priya_vale",
+                    "reason": "verified forget request from contact",
+                },
+            )
         if day in {7, 14, 21, 28}:
             snapshot_path = snapshot_memory(
                 db,
@@ -860,6 +884,8 @@ def run_four_week_simulation(
             },
             "first_activity_at": first_activity_iso,
             "delivery_status_updates": state["delivery_status_updates"],
+            "replace_fact": state["replace_fact"],
+            "forget": state["forget"],
         },
     )
     result = {
@@ -874,6 +900,8 @@ def run_four_week_simulation(
         "midrun_forecast_id": midrun_forecast_id,
         "weekly_snapshots": state["weekly_snapshots"],
         "midrun_change": state["midrun"],
+        "replace_fact": state["replace_fact"],
+        "forget": state["forget"],
         "runtime_summary": export["runtime_summary_data"],
         "evidence": export,
     }

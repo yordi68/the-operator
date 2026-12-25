@@ -1413,17 +1413,34 @@ class DispatchMixin:
                     source=receipt_id, observed_at=now_iso, source_type="receipt",
                     meta={"action_type": action_type, "contact_id": contact_id},
                 )
+                if action.get("work_item_id"):
+                    remember(
+                        conn, scope="work", scope_id=action["work_item_id"],
+                        key=f"sent:{action_id}",
+                        value=f"{action_type} to {contact_id}: {(subject or body)[:160]}",
+                        source=receipt_id, observed_at=now_iso, source_type="receipt",
+                        meta={"action_type": action_type, "contact_id": contact_id, "receipt_id": receipt_id},
+                    )
                 for commitment_text in proposal.get("commitments") or []:
                     if not isinstance(commitment_text, str) or not commitment_text.strip():
                         continue
+                    commitment_id = self._id("com")
                     conn.execute(
                         "INSERT INTO commitments(commitment_id, prospect_id, work_item_id, text, source_receipt_id, "
                         "source_message, status, created_at) VALUES(?,?,?,?,?,?,?,?)",
                         (
-                            self._id("com"), prospect_id, action["work_item_id"], commitment_text.strip(), receipt_id,
+                            commitment_id, prospect_id, action["work_item_id"], commitment_text.strip(), receipt_id,
                             body[:500], "open", now_iso,
                         ),
                     )
+                    if action.get("work_item_id"):
+                        remember(
+                            conn, scope="work", scope_id=action["work_item_id"],
+                            key=f"commitment:{commitment_id}",
+                            value=commitment_text.strip(),
+                            source=receipt_id, observed_at=now_iso, source_type="commitment",
+                            meta={"prospect_id": prospect_id, "receipt_id": receipt_id},
+                        )
                 if opp:
                     fields = json.loads(opp["fields"] or "{}")
                     stage = opp["stage"]
@@ -1520,6 +1537,13 @@ class DispatchMixin:
                     source=receipt_id, observed_at=now_iso, source_type="receipt",
                     meta={"contact_id": contact_id, "booking_receipt_id": receipt_id},
                 )
+                if action.get("work_item_id"):
+                    remember(
+                        conn, scope="work", scope_id=action["work_item_id"],
+                        key=f"booked_call:{action_id}", value=f"call booked for {slot}",
+                        source=receipt_id, observed_at=now_iso, source_type="receipt",
+                        meta={"contact_id": contact_id, "booking_receipt_id": receipt_id},
+                    )
 
             elif action_type == "pilot_order":
                 order = payload.get("order") or {}
@@ -1579,6 +1603,14 @@ class DispatchMixin:
                     self._queue_pipeline_update_action(
                         conn, opp, "pilot_ordered", outcome="pilot_ordered", reason="delivery_order_accepted",
                         source_op=action["operation_id"], now_iso=now_iso,
+                    )
+                if action.get("work_item_id"):
+                    remember(
+                        conn, scope="work", scope_id=action["work_item_id"],
+                        key=f"pilot_order:{action_id}",
+                        value=f"pilot order {order_id} for {order.get('product_id')} receipt {receipt_id}",
+                        source=receipt_id, observed_at=now_iso, source_type="receipt",
+                        meta={"order_id": order_id, "pilot_id": pilot_id, "receipt_id": receipt_id},
                     )
 
             if action["policy_tier"] == PolicyTier.ACT_AND_TELL.value and action_type != "owner_notice":

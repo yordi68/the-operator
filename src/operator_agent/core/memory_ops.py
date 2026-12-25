@@ -271,6 +271,15 @@ def forget_in_transaction(
             primary_entries.append(r)
             _collect_strings(r["value"], terms)
             _collect_strings(r["meta"], terms)
+    for wid in sorted(target_work_ids):
+        rows = conn.execute(
+            "SELECT * FROM memory_entries WHERE scope='work' AND scope_id=? AND forgotten=0",
+            (wid,),
+        ).fetchall()
+        for r in rows:
+            primary_entries.append(r)
+            _collect_strings(r["value"], terms)
+            _collect_strings(r["meta"], terms)
     if prospect_id and scope in {"prospect", "contact"}:
         pr = conn.execute("SELECT * FROM prospects WHERE prospect_id=?", (prospect_id,)).fetchone()
         if pr:
@@ -420,6 +429,18 @@ def forget_in_transaction(
         rows = conn.execute(
             "SELECT entry_id FROM memory_entries WHERE scope=? AND scope_id=? AND forgotten=0",
             (sc, sid),
+        ).fetchall()
+        for r in rows:
+            conn.execute(
+                "UPDATE memory_entries SET forgotten=1, tombstone=1, value='', key='forgotten', meta='{}' "
+                "WHERE entry_id=?",
+                (r["entry_id"],),
+            )
+            entries_forgotten += 1
+    for wid in sorted(target_work_ids):
+        rows = conn.execute(
+            "SELECT entry_id FROM memory_entries WHERE scope='work' AND scope_id=? AND forgotten=0",
+            (wid,),
         ).fetchall()
         for r in rows:
             conn.execute(
@@ -775,6 +796,13 @@ def forget_in_transaction(
             conn.execute(
                 "UPDATE memory_entries SET forgotten=1, tombstone=1, value='', key='forgotten', meta='{}' "
                 "WHERE forgotten=0 AND scope='prospect' AND scope_id=? "
+                "AND (instr(value, ?) > 0 OR instr(meta, ?) > 0)",
+                (prospect_id, term, term),
+            )
+            conn.execute(
+                "UPDATE memory_entries SET forgotten=1, tombstone=1, value='', key='forgotten', meta='{}' "
+                "WHERE forgotten=0 AND scope='work' AND scope_id IN "
+                "(SELECT work_item_id FROM work_items WHERE prospect_id=?) "
                 "AND (instr(value, ?) > 0 OR instr(meta, ?) > 0)",
                 (prospect_id, term, term),
             )

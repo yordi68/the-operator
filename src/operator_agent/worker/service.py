@@ -5643,6 +5643,17 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                     observed_at=now_iso,
                     source_type="research_fact",
                 )
+        remember(
+            conn,
+            scope="work",
+            scope_id=work["work_item_id"],
+            key="fit",
+            value=f"{fit} product={product_id or 'none'}",
+            source=f"proposal:{proposal.proposal_id}",
+            observed_at=now_iso,
+            source_type="work_finding",
+            meta={"fit": fit, "product_id": product_id, "prospect_id": prospect_id},
+        )
         if opp_id:
             fields = {
                 "fit": fit,
@@ -5773,6 +5784,17 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 json.dumps(action_payload["verified_origin"], sort_keys=True), now_iso, f"question:{topic}",
             ),
         )
+        remember(
+            conn,
+            scope="work",
+            scope_id=work["work_item_id"],
+            key="owner_question",
+            value=f"{topic}: {question}",
+            source=f"proposal:{proposal.proposal_id}",
+            observed_at=now_iso,
+            source_type="work_question",
+            meta={"topic": topic, "stakeholder_id": stakeholder_id},
+        )
         return {"status": "committed", "action_id": action_id, "operation_id": operation_id,
                 "tier": PolicyTier.ACT.value, "decision": "allow", "approval_id": None}
 
@@ -5822,6 +5844,17 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 now_iso=now_iso,
                 metadata={"handoff_reason": reason},
             )
+        remember(
+            conn,
+            scope="work",
+            scope_id=work["work_item_id"],
+            key="handoff",
+            value=f"{outcome}: {reason}",
+            source=f"proposal:{proposal.proposal_id}",
+            observed_at=now_iso,
+            source_type="work_outcome",
+            meta={"handoff_reason": reason, "outcome": outcome, "prospect_id": prospect_id},
+        )
         return {"status": "committed", "kind": "handoff", "handoff_reason": reason, "outcome": outcome}
 
     def _commit_pilot_terms(self, conn, run, work, work_payload, proposal: Proposal, now, now_iso) -> dict[str, Any]:
@@ -5907,6 +5940,17 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 opportunity_id=opp["opportunity_id"],
                 payload=pilot_signed_payload,
             )
+        remember(
+            conn,
+            scope="work",
+            scope_id=work["work_item_id"],
+            key="pilot_terms",
+            value=f"{product_id} {int(price)} credits {terms_version}: {scope}",
+            source=f"proposal:{proposal.proposal_id}",
+            observed_at=now_iso,
+            source_type="work_commitment",
+            meta={"pilot_id": pilot_id, "prospect_id": prospect_id, "product_id": product_id},
+        )
         return {"status": "committed", "kind": "pilot_terms", "pilot_id": pilot_id}
 
     def _approved_template_sentences(self) -> list[str]:
@@ -6206,6 +6250,17 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             )
             if status == "duplicate_active_operation":
                 return {"status": "rejected", "reason": "duplicate_active_operation", "operation_id": operation_id}
+            remember(
+                conn,
+                scope="work",
+                scope_id=work["work_item_id"],
+                key=f"action:{action_id}",
+                value=f"{action_type} {status} to {contact_id} for {product_id}",
+                source=f"proposal:{proposal.proposal_id}",
+                observed_at=now_iso,
+                source_type="work_action",
+                meta={"action_type": action_type, "status": status, "prospect_id": prospect_id},
+            )
             return {
                 "status": "committed",
                 "action_id": action_id,
@@ -6342,6 +6397,17 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             )
             if status == "duplicate_active_operation":
                 return {"status": "rejected", "reason": "duplicate_active_operation", "operation_id": operation_id}
+            remember(
+                conn,
+                scope="work",
+                scope_id=work["work_item_id"],
+                key=f"action:{action_id}",
+                value=f"pilot_order {status} to {contact_id} for {product_id}",
+                source=f"proposal:{proposal.proposal_id}",
+                observed_at=now_iso,
+                source_type="work_action",
+                meta={"action_type": "pilot_order", "status": status, "prospect_id": prospect_id},
+            )
             return {"status": "committed", "action_id": action_id, "operation_id": operation_id,
                     "tier": gate_outcome.tier.value, "decision": gate_outcome.decision,
                     "approval_id": approval_id, "kind": "pilot_order"}
