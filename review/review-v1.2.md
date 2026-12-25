@@ -32,8 +32,8 @@ The `local` profile, the compose default, still accepts `owner-token-ada`. The s
 ### - [ ] R-03 Retry the world connection after a failed restart (R; P0-01)
 If the world is unreachable at restart, it is never retried and nothing sends. In a market run, events then fall through to the other handler.
 **Done when:** ticks retry the connection, events stay retryable until it succeeds, and a test covers both paths.
-- Status: OPEN
-- Notes:
+- Status: PARTIAL: the retry covers market runs only
+- Notes: Happened for real on 2026-12-25: a 502 at session start sent a run to the old pipeline. Now the connection is retried three times at session start and on every later event, and events stay retryable until it succeeds. Commit `b650cd0`. Tests `tests/phase11/test_run_blockers.py` (`test_a_world_error_at_session_start_is_retried_at_once`, `test_events_wait_for_the_world_and_never_reach_the_old_pipeline`). A restart uses the same event path but has no test of its own; a deployment with no model keeps the old behaviour.
 - Review:
 
 ### - [ ] R-04 Time send leases on real time (R; P0-08)
