@@ -241,11 +241,11 @@
           "sealed_fixtures",
           "other_contact_threads"
         ],
-        "budget_tokens": 4500,
+        "budget_tokens": 5200,
         "max_recent_messages": 12,
         "variants": {
-          "first_contact": 4500,
-          "follow_up": 4500,
+          "first_contact": 5200,
+          "follow_up": 5200,
           "reply": 6000
         }
       },

@@ -23,6 +23,142 @@ from ..core.tokens import estimate_json_tokens, estimate_tokens
 
 SKILLS_DIR = Path(__file__).resolve().parent.parent / "skills"
 
+# Outreach prompts must always carry a bounded, prospect-scoped set of sourced
+# memory facts (research findings and stakeholder answers). The section is
+# protected and capped deterministically so a large fact store can never
+# exceed the budget or fail outreach.
+_OUTREACH_FACT_TASK_KINDS = {"engagement.first_contact", "engagement.follow_up"}
+_OUTREACH_MAX_FACTS = 8
+_OUTREACH_FACT_TOKEN_CAP = 600
+_OUTREACH_PRIMARY_FACT_QUOTA = 6
+_OUTREACH_FACT_VALUE_CHARS = 400
+_OUTREACH_FACT_META_CHARS = 160
+
+
+def _fact_in_scope(fact: dict[str, Any], raw_work: dict[str, Any]) -> bool:
+    """True when a memory fact belongs to this prospect/contact/work/business."""
+    scope = str(fact.get("scope") or "")
+    scope_id = str(fact.get("scope_id") or "")
+    prospect_id = (raw_work.get("prospect") or {}).get("prospect_id")
+    contact_id = (raw_work.get("contact") or {}).get("contact_id")
+    work_item_id = (raw_work.get("work_item") or {}).get("work_item_id")
+    if scope == "prospect":
+        return bool(prospect_id) and scope_id == str(prospect_id)
+    if scope == "contact":
+        return bool(contact_id) and scope_id == str(contact_id)
+    if scope == "work":
+        return bool(work_item_id) and scope_id == str(work_item_id)
+    if scope == "business":
+        return scope_id == "stakeholder_answers"
+    return False
+
+
+def _truncate_fact_text(text: str, limit: int) -> str:
+    text = str(text or "")
+    if len(text) <= limit:
+        return text
+    if limit <= 0:
+        return ""
+    if limit < 20:
+        return text[:limit]
+    head = (limit * 2) // 3
+    tail = max(1, limit - head - 3)
+    return text[:head] + "..." + text[-tail:]
+
+
+def _compact_outreach_fact(fact: dict[str, Any]) -> dict[str, Any]:
+    value = _truncate_fact_text(str(fact.get("value") or ""), _OUTREACH_FACT_VALUE_CHARS)
+    record: dict[str, Any] = {
+        "entry_id": fact.get("entry_id"),
+        "scope": fact.get("scope"),
+        "scope_id": fact.get("scope_id"),
+        "key": fact.get("key"),
+        "value": value,
+        "source": fact.get("source"),
+        "source_type": fact.get("source_type"),
+        "observed_at": fact.get("observed_at"),
+    }
+    meta = fact.get("meta")
+    if isinstance(meta, dict) and meta:
+        if len(_dumps(meta)) <= _OUTREACH_FACT_META_CHARS:
+            record["meta"] = meta
+        else:
+            record["meta"] = {"truncated": True}
+    return record
+
+
+def _bounded_outreach_facts(facts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deterministically pick and cap a small set of facts for outreach."""
+
+    def ordered(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return sorted(
+            items,
+            key=lambda f: (
+                str(f.get("observed_at") or ""),
+                str(f.get("entry_id") or ""),
+                str(f.get("key") or ""),
+            ),
+            reverse=True,
+        )
+
+    primary = ordered([f for f in facts if f.get("scope") != "business"])
+    answers = ordered([f for f in facts if f.get("scope") == "business"])
+    picked: list[dict[str, Any]] = []
+    seen: set[int] = set()
+
+    def add_from(items: list[dict[str, Any]], absolute_limit: int) -> None:
+        for item in items:
+            if len(picked) >= absolute_limit:
+                break
+            if id(item) in seen:
+                continue
+            picked.append(item)
+            seen.add(id(item))
+
+    add_from(primary, _OUTREACH_PRIMARY_FACT_QUOTA)
+    add_from(answers, _OUTREACH_MAX_FACTS)
+    if len(picked) < _OUTREACH_MAX_FACTS:
+        add_from(primary, _OUTREACH_MAX_FACTS)
+    if len(picked) < _OUTREACH_MAX_FACTS:
+        add_from(answers, _OUTREACH_MAX_FACTS)
+
+    records: list[dict[str, Any]] = []
+    for fact in picked:
+        if len(records) >= _OUTREACH_MAX_FACTS:
+            break
+        record = _compact_outreach_fact(fact)
+        if estimate_tokens(_dumps(records + [record])) <= _OUTREACH_FACT_TOKEN_CAP:
+            records.append(record)
+            continue
+        if not records:
+            # Ensure at least one fact still fits by trimming its value.
+            base = dict(record)
+            base["value"] = ""
+            if estimate_tokens(_dumps([base])) > _OUTREACH_FACT_TOKEN_CAP:
+                base = {
+                    "entry_id": record.get("entry_id"),
+                    "key": record.get("key"),
+                    "source": record.get("source"),
+                    "value": "",
+                }
+            if estimate_tokens(_dumps([base])) <= _OUTREACH_FACT_TOKEN_CAP:
+                full_value = str(fact.get("value") or "")
+                lo, hi = 0, len(full_value)
+                while lo < hi:
+                    mid = (lo + hi + 1) // 2
+                    trial = dict(base)
+                    trial["value"] = _truncate_fact_text(full_value, mid)
+                    if estimate_tokens(_dumps([trial])) <= _OUTREACH_FACT_TOKEN_CAP:
+                        lo = mid
+                    else:
+                        hi = mid - 1
+                if lo > 0:
+                    trial = dict(base)
+                    trial["value"] = _truncate_fact_text(full_value, lo)
+                    records.append(trial)
+        break
+    return records
+
 
 def _load_playbooks(skills: list[str], agent_id: str) -> str:
     """Read each registered playbook; a missing file fails loudly."""
@@ -274,6 +410,12 @@ class ContextAssembler:
             for key in WORK_SOURCE_KEYS.get(source, []):
                 if key in raw_work and key not in work:
                     work[key] = raw_work[key]
+        if "memory_facts" in work and work["memory_facts"] and task_kind in _OUTREACH_FACT_TASK_KINDS:
+            work["memory_facts"] = [
+                fact
+                for fact in work["memory_facts"]
+                if isinstance(fact, dict) and _fact_in_scope(fact, raw_work)
+            ]
         work["now"] = raw_work.get("now", self.clock.now().isoformat())
         if isinstance(work.get("latest_event"), dict):
             work["latest_event"] = _label_untrusted_message(work["latest_event"])
@@ -432,9 +574,16 @@ class ContextAssembler:
         if "owner_feedback" in business:
             add("owner_feedback", business["owner_feedback"], 1)
 
-        # memory facts are lowest priority structured facts; they can be dropped under budget pressure
+        # Memory facts are lowest priority structured facts for most agents.
+        # For outreach, a bounded prospect-scoped set is protected so research
+        # findings and stakeholder answers always render in the prompt.
         if "memory_facts" in work and work["memory_facts"]:
-            add("memory_facts", work["memory_facts"], 8)
+            if task_kind in _OUTREACH_FACT_TASK_KINDS:
+                bounded_facts = _bounded_outreach_facts(work["memory_facts"])
+                if bounded_facts:
+                    add("memory_facts", bounded_facts, 8, protected=True)
+            else:
+                add("memory_facts", work["memory_facts"], 8)
 
         # ---- budget allocation for non-message sections
         budget_remaining = budget - instruction_tokens

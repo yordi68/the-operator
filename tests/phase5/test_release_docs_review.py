@@ -108,7 +108,7 @@ def test_architecture_and_context_are_generated_from_current_code_and_evidence(t
     assert "backoff" in architecture
     assert "/local/*" in architecture
     assert "owner approval" in architecture
-    for budget in ("8000", "4500", "6000", "5000", "4000"):
+    for budget in ("8000", "5200", "6000", "5000", "4000"):
         assert budget in architecture
 
     # Context: per-agent sources, sizes, write-back, exclusions, shared facts,
@@ -123,5 +123,5 @@ def test_architecture_and_context_are_generated_from_current_code_and_evidence(t
     assert "open_commitments" in context
     assert "P2-04" in context
     assert "context_assembled" in context
-    for budget in ("8000", "4500", "6000", "5000", "4000"):
+    for budget in ("8000", "5200", "6000", "5000", "4000"):
         assert budget in context

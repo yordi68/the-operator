@@ -1510,8 +1510,8 @@ def test_token_budgets_enforced_through_runtime_with_compaction_and_commitments(
     assert trace_by_key[("lead", "lead.plan")][0]["budget_tokens"] == 4000
     assert trace_by_key[("research", "research.assess")][0]["budget_tokens"] == 8000
     first_contact_trace = trace_by_key[("prospect_engagement", "engagement.first_contact")][0]
-    assert first_contact_trace["budget_tokens"] == 4500
-    assert first_contact_trace["measured_tokens"] <= 4500
+    assert first_contact_trace["budget_tokens"] == 5200
+    assert first_contact_trace["measured_tokens"] <= 5200
     assert first_contact_trace["compacted"] is True
     reply_traces = trace_by_key[("prospect_engagement", "engagement.reply")]
     assert len(reply_traces) == 2

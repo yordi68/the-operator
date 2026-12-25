@@ -180,7 +180,7 @@ def test_assembler_enforces_token_budget_and_compacts_without_dropping_commitmen
         raw=copy.deepcopy(raw),
     )
 
-    assert first_contact.budget_tokens == role.context_recipe.budget_for("first_contact") == 4500
+    assert first_contact.budget_tokens == role.context_recipe.budget_for("first_contact") == 5200
     assert first_contact.measured_tokens <= first_contact.budget_tokens
     assert first_contact.trace.compacted is True
     assert "preserve commitment marker" in first_contact.rendered_text
@@ -323,7 +323,7 @@ def test_service_context_does_not_leak_other_prospects_or_other_contact_threads(
     )
     assert traces
     by_task = {json.loads(row["data"])["task_kind"]: json.loads(row["data"]) for row in traces}
-    assert by_task["engagement.first_contact"]["budget_tokens"] == 4500
+    assert by_task["engagement.first_contact"]["budget_tokens"] == 5200
     assert by_task["engagement.reply"]["budget_tokens"] == 6000
     for data in by_task.values():
         assert "prospect:team-b" in data["excluded_scopes"]
