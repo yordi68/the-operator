@@ -16,7 +16,7 @@ uv run pytest -q
 uv run operator-agent serve --profile local --database artifacts/operator.sqlite --artifact-dir artifacts
 ```
 
-`serve` accepts `--profile local` (or an opt-in `simhours-*` profile with the required environment variables), `--host`, `--port`, `--database`, `--artifact-dir`, and `--no-auto-process`. On startup it creates the artifact directories, applies the SQLite migrations, and serves the FastAPI app at `http://127.0.0.1:8000` (interactive docs at `/docs`).
+`serve` accepts `--profile local` (or an opt-in `simhours-*` profile with the required environment variables), `--host`, `--port`, `--database`, `--artifact-dir`, and `--no-auto-process`. On startup it creates the artifact directories, applies the SQLite migrations, and serves the FastAPI app at `http://127.0.0.1:8000` (interactive docs at `/docs`). The local profile keeps the documented default tokens and accepts `/local/*` routes with them; every non-local profile refuses to start with any default or empty source, owner or stakeholder token, and disables `/local/*` routes (`/health`, `/ready` and `/mcp` stay available).
 
 The local profile uses the deterministic scripted model and synthetic service adapters. `OperatorService` uses the SQLite `Database` as the single transactional writer; async HTTP read and readiness endpoints use the `AsyncDatabase` (aiosqlite) facade.
 
@@ -63,7 +63,7 @@ export OPERATOR_MODEL_OUTPUT_USD_PER_1K="0.0060"      # default: scripted-model 
 export OPERATOR_SPEND_TOTAL_USD="5"                  # default: owner registry total limit
 export OPERATOR_SPEND_DAILY_USD="0.5"                # default: owner registry daily limit
 export OPERATOR_SPEND_AGENT_DAILY_USD="0.25"         # default: owner per-agent and agent daily limits
-# Optional ingress/owner/stakeholder tokens for the HTTP API and worker
+# Required random non-default tokens for non-local profiles (local keeps its defaults)
 export OPERATOR_SOURCE_TOKEN="..."
 export OPERATOR_OWNER_TOKEN="..."
 export OPERATOR_STAKEHOLDER_TOKEN="..."
@@ -101,6 +101,8 @@ docker compose --profile contract-smoke run --rm contract-smoke
 # Local container smoke: build, run, one synthetic effect, restart on same volume
 scripts/container_smoke.sh
 # Server-side local readiness/effect smoke helper (also copied into the image)
+# Uses the local default tokens unless --source-token/--owner-token (or
+# OPERATOR_SOURCE_TOKEN/OPERATOR_OWNER_TOKEN) are supplied.
 python3 scripts/contract_smoke.py --base-url http://127.0.0.1:8000
 ```
 
@@ -108,7 +110,7 @@ The container and local profiles default to the scripted model and synthetic ada
 
 ## Run against Sim Hours
 
-The Operator contract v1 front door is an MCP server over streamable HTTP mounted at `/mcp` by `operator-agent serve`. It exposes exactly five tools: `describe`, `start_session`, `deliver`, `status`, `stop`. Existing HTTP routes (`/health`, `/ready`, `/local/*`) remain available. The world is an MCP server at `world.mcp_url` (learned at `start_session`), not the legacy REST `adapters/simhours.py` paths.
+The Operator contract v1 front door is an MCP server over streamable HTTP mounted at `/mcp` by `operator-agent serve`. It exposes exactly five tools: `describe`, `start_session`, `deliver`, `status`, `stop`. The public HTTP routes `/health` and `/ready` (used by the Docker healthcheck without credentials) stay available; `/local/*` routes are disabled outside the local profile. The world is an MCP server at `world.mcp_url` (learned at `start_session`), not the legacy REST `adapters/simhours.py` paths.
 
 Environment variables for a `simhours-*` profile:
 
@@ -119,7 +121,10 @@ export SIMHOURS_API_KEY="..."
 export OPERATOR_MODEL_BASE_URL="https://model.example/v1"
 export OPERATOR_MODEL_API_KEY="..."
 export OPERATOR_MODEL_NAME="approved-model-v1"
+# Required random non-default tokens (the server refuses to start with defaults outside local)
+export OPERATOR_SOURCE_TOKEN="..."
 export OPERATOR_OWNER_TOKEN="..."                    # used by stop and owner commands
+export OPERATOR_STAKEHOLDER_TOKEN="..."
 # Required for the signed /mcp endpoint (Standard Webhooks, HS256 with whsec_...)
 export OPERATOR_WEBHOOK_SECRET="whsec_..."
 # Optional
@@ -144,7 +149,7 @@ Registration steps for the owner:
 2. Set `OPERATOR_WEBHOOK_SECRET` to the `whsec_...` secret issued for the endpoint. A non-local profile refuses to start without it unless `OPERATOR_ALLOW_UNSIGNED=1` is set for local testing.
 3. Register the URL and contract with Sim Hours (the guide does not publish the registration UI/API, so use the owner's Sim Hours console/process). Sim Hours must send Standard Webhooks headers on every MCP HTTP request: `webhook-id`, `webhook-timestamp`, and `webhook-signature` (HMAC-SHA256 over `<webhook-id>.<webhook-timestamp>.<body>`). Requests with an invalid signature or a timestamp more than 5 minutes off receive `401` before any processing; a completed `webhook-id` replays the cached response without acting again, and a concurrent duplicate gets `409` without acting.
 4. Run a practice session. `start_session` writes the world's real tool names and input schemas to `<artifact_dir>/simhours/world-tools-<run_id>.json` (the operator token is never written there). Use that file to correct the map via `SIMHOURS_WORLD_TOOLS_JSON`, then run the graded session.
-5. Ensure `OPERATOR_OWNER_TOKEN` matches the owner credential accepted by the existing owner-command path; `approval.decided` and `owner.changed` use that path.
+5. Ensure `OPERATOR_SOURCE_TOKEN`, `OPERATOR_OWNER_TOKEN` and `OPERATOR_STAKEHOLDER_TOKEN` are random non-default values (the same defaults as `local` are refused outside it); `OPERATOR_OWNER_TOKEN` must match the owner credential accepted by the existing owner-command path, and `approval.decided` and `owner.changed` use that path.
 
 Unverified assumptions (verify from the practice run; every default is labelled UNVERIFIED in `src/operator_agent/simhours_mcp/world_mapping.py`):
 
@@ -210,11 +215,12 @@ curl -s http://127.0.0.1:8000/ready
 # {"status":"ready","schema_version":3}
 ```
 
-Post a synthetic new-prospect event:
+Post a synthetic new-prospect event (local profile, source token):
 
 ```bash
 curl -s -X POST http://127.0.0.1:8000/local/events \
   -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer local-market-token' \
   -d '{
     "external_event_id": "synthetic-1",
     "type": "new_prospect",
@@ -231,10 +237,11 @@ curl -s -X POST http://127.0.0.1:8000/local/events \
   }'
 ```
 
-With `auto_process` enabled (the `local` default), the response includes `status`, `event_id`, `work_item_id`, `result` and `processing`; the synthetic runtime researches the prospect and sends one first-contact email through the synthetic mail adapter. Inspect the recorded action:
+With `auto_process` enabled (the `local` default), the response includes `status`, `event_id`, `work_item_id`, `result` and `processing`; the synthetic runtime researches the prospect and sends one first-contact email through the synthetic mail adapter. Inspect the recorded action (owner token):
 
 ```bash
-curl -s 'http://127.0.0.1:8000/local/actions?status=sent'
+curl -s 'http://127.0.0.1:8000/local/actions?status=sent' \
+  -H 'Authorization: Bearer owner-token-ada'
 ```
 
-Other local routes: `POST /local/owner/commands` (validated owner command plus `Authorization: Bearer owner-token-ada`), `GET /local/approvals?status=`, and `GET /local/actions?status=&prospect_id=`. Invalid events or commands are rejected with `422` before any model call or write; unauthorized owner commands return `401`; rejected commands return `409`.
+Every `/local/*` route requires a token and is local-profile only; tokens are compared in constant time, and the server never adds the source token on the caller's behalf. In `local`: `POST /local/events` requires `Authorization: Bearer local-market-token` (source token); `POST /local/owner/commands` requires the owner (or scoped stakeholder) token, e.g. `Authorization: Bearer owner-token-ada`; `GET /local/approvals?status=` and `GET /local/actions?status=&prospect_id=` require the owner token. Missing or wrong credentials return `401` (a valid non-owner credential on owner-only reads returns `403`). In non-local profiles `/local/*` returns `404`, and the service refuses to start with default or empty tokens. Invalid events or commands are rejected with `422` before any model call or write; rejected commands return `409`.

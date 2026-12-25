@@ -18,7 +18,7 @@ from operator_agent.adapters.external import ExternalServices, build_external_se
 from operator_agent.adapters.http_client import JsonHttpClient
 from operator_agent.api import create_app
 from operator_agent.config import ConfigError, Settings
-from operator_agent.contracts import parse_owner_command
+from operator_agent.contracts import InboundEvent, InboundEventType, parse_owner_command
 from operator_agent.contracts.adapters import (
     CalendarRequest,
     MailMessage,
@@ -601,6 +601,9 @@ def test_contract_smoke_command_and_build_external_validation(
     monkeypatch.setenv("SIMHOURS_API_KEY", TEST_KEY)
     monkeypatch.setenv("OPERATOR_MODEL_PROVIDER", "scripted")
     monkeypatch.setenv("OPERATOR_MODEL_API_KEY", "unused-model-key")
+    monkeypatch.setenv("OPERATOR_SOURCE_TOKEN", "phase4-cli-source-token")
+    monkeypatch.setenv("OPERATOR_OWNER_TOKEN", "phase4-cli-owner-token")
+    monkeypatch.setenv("OPERATOR_STAKEHOLDER_TOKEN", "phase4-cli-stakeholder-token")
     artifact_dir = tmp_path / "cli-artifacts"
     main(
         [
@@ -620,6 +623,9 @@ def test_contract_smoke_command_and_build_external_validation(
                 offline=False,
                 simhours_base_url=None,
                 simhours_api_key="x",
+                source_token="phase4-source-token",
+                owner_token="phase4-owner-token",
+                stakeholder_token="phase4-stakeholder-token",
             )
         )
 
@@ -723,6 +729,9 @@ def test_external_profile_env_contract_paths_and_secret_placeholders():
             {"mail_send": "/custom/mail", "clock": "/custom/clock"}
         ),
         "FORGE_PATHS_JSON": json.dumps({"submit_order": "/custom/orders"}),
+        "OPERATOR_SOURCE_TOKEN": "phase4-env-source-token",
+        "OPERATOR_OWNER_TOKEN": "phase4-env-owner-token",
+        "OPERATOR_STAKEHOLDER_TOKEN": "phase4-env-stakeholder-token",
         "OPERATOR_HTTP_TIMEOUT_SECONDS": "7.5",
     }
     settings = Settings.from_profile("simhours-sandbox", env=env)
@@ -772,22 +781,22 @@ def test_create_app_external_profile_wires_http_services_and_approved_model(
             "profile": "simhours-sandbox",
         }
         seed_prospect(app.state.service)
-        response = client.post(
-            "/local/events",
-            json={
-                "external_event_id": "phase4-external-reply",
-                "type": "reply",
-                "received_at": "2026-01-05T08:00:00+00:00",
-                "prospect_id": "synthetic-team",
-                "contact_id": "synthetic-contact",
-                "text": "Can you tell me more about scope?",
-                "metadata": {"product_id": "forge"},
-            },
+        accepted_event = app.state.service.ingest_event(
+            InboundEvent(
+                event_id="evt-phase4-external-reply",
+                source="local_market",
+                external_event_id="phase4-external-reply",
+                type=InboundEventType.REPLY,
+                received_at=datetime.fromisoformat("2026-01-05T08:00:00+00:00"),
+                prospect_id="synthetic-team",
+                contact_id="synthetic-contact",
+                text="Can you tell me more about scope?",
+                metadata={"product_id": "forge"},
+            ),
+            settings.source_token,
         )
-        assert response.status_code == 202
-        body = response.json()
-        assert body["status"] == "accepted"
-        assert body["processing"]["processed"] >= 1
+        assert accepted_event["status"] == "accepted"
+        assert app.state.service.run_until_idle()["processed"] >= 1
         action = app.state.db.fetch_one(
             "SELECT * FROM outbox_actions WHERE action_type='reply'"
         )

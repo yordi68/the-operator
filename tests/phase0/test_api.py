@@ -15,6 +15,10 @@ from operator_agent.core.clock import DeterministicClock
 from operator_agent.adapters.fakes import FakeServices
 
 
+def _source_headers(constants):
+    return {"Authorization": f"Bearer {constants.source_token}"}
+
+
 def _settings(tmp_path, constants):
     return Settings(
         db_path=tmp_path / "operator.sqlite",
@@ -36,6 +40,7 @@ def test_local_service_health_ready_and_scripted_reply_event(tmp_path, constants
         seed_prospect(app.state.service)
         response = client.post(
             "/local/events",
+            headers=_source_headers(constants),
             json=event_payload(
                 external_event_id="synthetic-1",
                 event_type="reply",
@@ -125,7 +130,11 @@ def test_invalid_event_is_rejected_before_model_invocation_or_write(
     app = create_app(settings, clock=clock, services=services)
 
     with TestClient(app) as client:
-        response = client.post("/local/events", json=event_payload() | changes)
+        response = client.post(
+            "/local/events",
+            headers=_source_headers(constants),
+            json=event_payload() | changes,
+        )
 
     assert response.status_code == 422
     assert app.state.model.calls == []
@@ -155,7 +164,11 @@ def test_missing_required_ingress_field_cannot_reach_model_or_database(
     del payload[missing]
 
     with TestClient(app) as client:
-        response = client.post("/local/events", json=payload)
+        response = client.post(
+            "/local/events",
+            headers=_source_headers(constants),
+            json=payload,
+        )
 
     assert response.status_code == 422
     assert app.state.model.calls == []

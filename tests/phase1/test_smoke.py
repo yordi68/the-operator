@@ -120,7 +120,11 @@ def test_cli_serve_startup_health_ready_event_and_one_mail_effect(tmp_path, seed
                 "text": "Can you tell me more about the scope?",
                 "metadata": {"product_id": "forge"},
             }
-            accepted = client.post("/local/events", json=event)
+            accepted = client.post(
+                "/local/events",
+                headers={"Authorization": "Bearer local-market-token"},
+                json=event,
+            )
             assert accepted.status_code == 202
             body = accepted.json()
             assert body["status"] == "accepted"
@@ -129,7 +133,11 @@ def test_cli_serve_startup_health_ready_event_and_one_mail_effect(tmp_path, seed
             assert body["result"]["status"] == "accepted"
             assert body["processing"] is not None
 
-            actions = client.get("/local/actions", params={"prospect_id": "smoke-team"})
+            actions = client.get(
+                "/local/actions",
+                params={"prospect_id": "smoke-team"},
+                headers={"Authorization": "Bearer owner-token-ada"},
+            )
             assert actions.status_code == 200
             rows = actions.json()
             assert len(rows) == 1

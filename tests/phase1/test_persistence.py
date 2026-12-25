@@ -241,11 +241,13 @@ def test_explicit_opt_out_commits_before_acceptance_skips_model_and_blocks_pendi
     clock = DeterministicClock(constants.start)
     services = FakeServices(clock)
     app = create_app(settings, clock=clock, services=services)
+    source_headers = {"Authorization": f"Bearer {constants.source_token}"}
 
     with TestClient(app) as client:
         seed_prospect(app.state.service)
         quote = client.post(
             "/local/events",
+            headers=source_headers,
             json=event_payload("quote-1", "reply", text="How much does the pilot cost?"),
         )
         assert quote.status_code == 202
@@ -259,6 +261,7 @@ def test_explicit_opt_out_commits_before_acceptance_skips_model_and_blocks_pendi
 
         opt_out = client.post(
             "/local/events",
+            headers=source_headers,
             json=event_payload("optout-1", "opt_out", text="Stop contacting me"),
         )
 
@@ -299,6 +302,7 @@ def test_explicit_opt_out_commits_before_acceptance_skips_model_and_blocks_pendi
 
         later = client.post(
             "/local/events",
+            headers=source_headers,
             json=event_payload("later-1", "reply", text="Actually can you tell me more?"),
         )
 

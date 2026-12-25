@@ -23,6 +23,9 @@ BASE_ENV = {
     "SIMHOURS_BASE_URL": "https://simhours.invalid",
     "SIMHOURS_API_KEY": "simhours-key",
     "OPERATOR_MODEL_API_KEY": "model-key",
+    "OPERATOR_SOURCE_TOKEN": "config-source-token",
+    "OPERATOR_OWNER_TOKEN": "config-owner-token",
+    "OPERATOR_STAKEHOLDER_TOKEN": "config-stakeholder-token",
 }
 
 PRICE_AND_LIMIT_ENV = {

@@ -28,9 +28,10 @@ def test_duplicate_delivery_after_restart_is_deduplicated_without_model_call_or_
     event = event_payload("prospect-001", "reply", text="Can you tell me more about scope?")
 
     first_app = create_app(settings, clock=clock, services=services, model=ScriptedModel())
+    source_headers = {"Authorization": f"Bearer {constants.source_token}"}
     with TestClient(first_app) as client:
         seed_prospect(first_app.state.service)
-        original = client.post("/local/events", json=event)
+        original = client.post("/local/events", headers=source_headers, json=event)
 
     assert original.status_code == 202
     first_body = original.json()
@@ -52,7 +53,7 @@ def test_duplicate_delivery_after_restart_is_deduplicated_without_model_call_or_
         settings, clock=restarted_clock, services=restarted_services, model=ScriptedModel()
     )
     with TestClient(restarted_app) as client:
-        duplicate = client.post("/local/events", json=event)
+        duplicate = client.post("/local/events", headers=source_headers, json=event)
 
     assert duplicate.status_code == 202
     duplicate_body = duplicate.json()
@@ -77,15 +78,18 @@ def test_explicit_opt_out_is_durable_before_acceptance_and_skips_model(
     clock = DeterministicClock(constants.start)
     services = FakeServices(clock)
     app = create_app(settings, clock=clock, services=services)
+    source_headers = {"Authorization": f"Bearer {constants.source_token}"}
 
     with TestClient(app) as client:
         seed_prospect(app.state.service)
         response = client.post(
             "/local/events",
+            headers=source_headers,
             json=event_payload("reply-opt-out", "opt_out", text="Stop contacting me"),
         )
         later = client.post(
             "/local/events",
+            headers=source_headers,
             json=event_payload("later-unclassified", "reply", text="Actually tell me more?"),
         )
 

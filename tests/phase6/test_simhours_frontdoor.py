@@ -860,7 +860,8 @@ def test_non_local_profile_requires_webhook_secret_unless_allowed(
         "auto_process": False,
         "model_provider": "scripted",
         "owner_token": constants.owner_token,
-        "source_token": constants.source_token,
+        "source_token": "synthetic-practice-source-token",
+        "stakeholder_token": constants.stakeholder_token,
     }
     clock = DeterministicClock(constants.start)
     with pytest.raises(ConfigError, match="OPERATOR_WEBHOOK_SECRET"):
@@ -898,6 +899,9 @@ def test_from_profile_parses_simhours_env_settings(tmp_path, monkeypatch):
         "OPERATOR_MODEL_API_KEY": "model-key",
         "OPERATOR_WEBHOOK_SECRET": WEBHOOK_SECRET,
         "OPERATOR_ALLOW_UNSIGNED": "1",
+        "OPERATOR_SOURCE_TOKEN": "practice-source-token",
+        "OPERATOR_OWNER_TOKEN": "practice-owner-token",
+        "OPERATOR_STAKEHOLDER_TOKEN": "practice-stakeholder-token",
         "OPERATOR_WORLD_MCP": "1",
         "OPERATOR_DELIVER_TIMEOUT_SECONDS": "30",
         "SIMHOURS_WORLD_TOOLS_JSON": json.dumps({"mail_send": "real_send_mail"}),

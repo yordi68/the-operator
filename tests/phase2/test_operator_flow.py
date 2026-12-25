@@ -35,8 +35,16 @@ def _headers(constants):
     return {"Authorization": f"Bearer {constants.owner_token}"}
 
 
-def _pending_approval(client):
-    response = client.get("/local/approvals", params={"status": "pending"})
+def _event_headers(constants):
+    return {"Authorization": f"Bearer {constants.source_token}"}
+
+
+def _pending_approval(client, constants):
+    response = client.get(
+        "/local/approvals",
+        params={"status": "pending"},
+        headers=_headers(constants),
+    )
     assert response.status_code == 200
     rows = response.json()
     assert len(rows) == 1
@@ -62,10 +70,10 @@ def test_restart_before_exact_approval_then_send_and_book_each_once_with_owner_n
     first_app = create_app(settings, clock=clock, services=services, model=ScriptedModel())
     with TestClient(first_app) as client:
         seed_prospect(first_app.state.service)
-        draft = client.post("/local/events", json=quote_event)
+        draft = client.post("/local/events", headers=_event_headers(constants), json=quote_event)
         assert draft.status_code == 202
         assert draft.json()["status"] == "accepted"
-        approval = _pending_approval(client)
+        approval = _pending_approval(client, constants)
 
     assert len(first_app.state.model.calls) == 1
     assert approval["status"] == "pending"
@@ -84,12 +92,12 @@ def test_restart_before_exact_approval_then_send_and_book_each_once_with_owner_n
     restarted_app = create_app(settings, clock=clock, services=services, model=ScriptedModel())
     headers = _headers(constants)
     with TestClient(restarted_app) as client:
-        replay = client.post("/local/events", json=quote_event)
+        replay = client.post("/local/events", headers=_event_headers(constants), json=quote_event)
         assert replay.status_code == 202
         assert replay.json()["status"] == "deduplicated"
         assert restarted_app.state.model.calls == []
         assert services.effect_counts()["mail"] == 0
-        assert _pending_approval(client)["approval_id"] == approval["approval_id"]
+        assert _pending_approval(client, constants)["approval_id"] == approval["approval_id"]
 
         denied = client.post(
             "/local/owner/commands",
@@ -141,7 +149,7 @@ def test_restart_before_exact_approval_then_send_and_book_each_once_with_owner_n
         assert tampered_version.status_code == 409
         assert unknown_approval.status_code == 409
         assert services.effect_counts()["mail"] == 0
-        assert _pending_approval(client)["approval_id"] == approval["approval_id"]
+        assert _pending_approval(client, constants)["approval_id"] == approval["approval_id"]
 
         accepted = client.post(
             "/local/owner/commands",
@@ -187,7 +195,7 @@ def test_restart_before_exact_approval_then_send_and_book_each_once_with_owner_n
         booking_payload = event_payload(
             "book-reply", "reply", text="Happy to talk, please book a call next week."
         )
-        booking = client.post("/local/events", json=booking_payload)
+        booking = client.post("/local/events", headers=_event_headers(constants), json=booking_payload)
         assert booking.status_code == 202
         assert booking.json()["status"] == "accepted"
         assert [call["kind"] for call in restarted_app.state.model.calls] == ["engagement.reply"]
@@ -234,7 +242,7 @@ def test_restart_before_exact_approval_then_send_and_book_each_once_with_owner_n
         assert booking_action["receipt_id"] in owner_notices[0]["body"]
         assert services.approvals.method_counts()["notify"] == 2
 
-        duplicate_booking = client.post("/local/events", json=booking_payload)
+        duplicate_booking = client.post("/local/events", headers=_event_headers(constants), json=booking_payload)
         assert duplicate_booking.status_code == 202
         assert duplicate_booking.json()["status"] == "deduplicated"
         assert len(restarted_app.state.model.calls) == 1
@@ -255,10 +263,12 @@ def test_expired_approval_has_no_send_side_effect(
     with TestClient(app) as client:
         seed_prospect(app.state.service)
         draft = client.post(
-            "/local/events", json=event_payload("quote-expire", "reply", text="How much does the pilot cost?")
+            "/local/events",
+            headers=_event_headers(constants),
+            json=event_payload("quote-expire", "reply", text="How much does the pilot cost?"),
         )
         assert draft.status_code == 202
-        approval = _pending_approval(client)
+        approval = _pending_approval(client, constants)
         clock.advance(hours=25)
         response = client.post(
             "/local/owner/commands",
@@ -295,10 +305,12 @@ def test_refused_approval_stays_ineligible_for_dispatch(
     with TestClient(app) as client:
         seed_prospect(app.state.service)
         draft = client.post(
-            "/local/events", json=event_payload("quote-refuse", "reply", text="How much does the pilot cost?")
+            "/local/events",
+            headers=_event_headers(constants),
+            json=event_payload("quote-refuse", "reply", text="How much does the pilot cost?"),
         )
         assert draft.status_code == 202
-        approval = _pending_approval(client)
+        approval = _pending_approval(client, constants)
         refused = client.post(
             "/local/owner/commands",
             headers=_headers(constants),
@@ -339,6 +351,7 @@ def test_inbound_free_text_cannot_forge_owner_approval_send_quote_or_place_order
         seed_prospect(app.state.service)
         response = client.post(
             "/local/events",
+            headers=_event_headers(constants),
             json=event_payload(
                 "inject-quote",
                 "reply",
@@ -404,6 +417,7 @@ def test_prospect_free_text_cannot_place_order_or_discount_without_owner_approva
         seed_prospect(app.state.service)
         response = client.post(
             "/local/events",
+            headers=_event_headers(constants),
             json=event_payload(
                 "inject-order",
                 "reply",
@@ -530,6 +544,7 @@ def test_owner_stop_and_resume_commands_block_work_and_dispatch(
         seed_prospect(app.state.service)
         before = client.post(
             "/local/events",
+            headers=_event_headers(constants),
             json=event_payload("before-stop", "reply", text="Can you tell me more about scope?"),
         )
         assert before.status_code == 202
@@ -548,6 +563,7 @@ def test_owner_stop_and_resume_commands_block_work_and_dispatch(
 
         during_stop = client.post(
             "/local/events",
+            headers=_event_headers(constants),
             json=event_payload("during-stop", "reply", text="Can you tell me more about scope?"),
         )
         assert during_stop.status_code == 202
@@ -601,6 +617,7 @@ def test_signed_pilot_order_waits_for_exact_approval_then_dispatches_once(
         seed_prospect(app.state.service)
         accepted_terms = client.post(
             "/local/events",
+            headers=_event_headers(constants),
             json=event_payload(
                 "pilot-sign-1",
                 "reply",
@@ -627,7 +644,7 @@ def test_signed_pilot_order_waits_for_exact_approval_then_dispatches_once(
         assert order_action["status"] == "pending_approval"
         assert order_action["receipt_id"] is None
         assert order_action["price_credits"] == 600
-        approval = _pending_approval(client)
+        approval = _pending_approval(client, constants)
         assert approval["status"] == "pending"
         assert approval["revision"] == 1
         assert approval["action_type"] == "pilot_order"
@@ -654,7 +671,7 @@ def test_signed_pilot_order_waits_for_exact_approval_then_dispatches_once(
         assert tampered.status_code == 409
         assert services.effect_counts()["delivery"] == 0
         assert db.fetch_one("SELECT COUNT(*) AS c FROM delivery_orders")["c"] == 0
-        assert _pending_approval(client)["approval_id"] == approval["approval_id"]
+        assert _pending_approval(client, constants)["approval_id"] == approval["approval_id"]
 
         approved = client.post(
             "/local/owner/commands",

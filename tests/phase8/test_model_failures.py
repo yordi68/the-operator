@@ -670,6 +670,9 @@ def test_model_timeout_and_fallback_configuration(tmp_path):
             "SIMHOURS_BASE_URL": "https://simhours.invalid",
             "SIMHOURS_API_KEY": "simhours-key",
             "OPERATOR_MODEL_API_KEY": "primary-key",
+            "OPERATOR_SOURCE_TOKEN": "phase8-source-token",
+            "OPERATOR_OWNER_TOKEN": "phase8-owner-token",
+            "OPERATOR_STAKEHOLDER_TOKEN": "phase8-stakeholder-token",
             "OPERATOR_MODEL_NAME": "primary-model",
             "OPERATOR_MODEL_TIMEOUT_SECONDS": "12",
             "OPERATOR_MODEL_FALLBACK_NAME": "backup-model",
@@ -689,6 +692,9 @@ def test_model_timeout_and_fallback_configuration(tmp_path):
             "SIMHOURS_BASE_URL": "https://simhours.invalid",
             "SIMHOURS_API_KEY": "simhours-key",
             "OPERATOR_MODEL_API_KEY": "primary-key",
+            "OPERATOR_SOURCE_TOKEN": "phase8-source-token",
+            "OPERATOR_OWNER_TOKEN": "phase8-owner-token",
+            "OPERATOR_STAKEHOLDER_TOKEN": "phase8-stakeholder-token",
         },
     )
     assert defaults.model_timeout_seconds == 45.0

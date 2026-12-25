@@ -27,6 +27,8 @@ from typing import Any
 
 MIN_SCHEMA_VERSION = 2
 RECEIVED_AT = "2026-01-05T08:00:00Z"
+DEFAULT_SOURCE_TOKEN = "local-market-token"
+DEFAULT_OWNER_TOKEN = "owner-token-ada"
 
 
 def _request(
@@ -34,14 +36,17 @@ def _request(
     url: str,
     *,
     payload: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
     timeout: float = 10.0,
 ) -> tuple[int, Any]:
     data = None
-    headers = {"Accept": "application/json"}
+    request_headers = {"Accept": "application/json"}
+    if headers:
+        request_headers.update(headers)
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
-        headers["Content-Type"] = "application/json"
-    request = urllib.request.Request(url, data=data, headers=headers, method=method)
+        request_headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(url, data=data, headers=request_headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             status = response.status
@@ -69,9 +74,20 @@ def _get_json(base_url: str, path: str, *, timeout: float) -> dict[str, Any]:
     return _require_object(body, f"GET {path}")
 
 
-def _sent_actions(base_url: str, prospect_id: str, *, timeout: float) -> list[dict[str, Any]]:
+def _sent_actions(
+    base_url: str,
+    prospect_id: str,
+    *,
+    owner_token: str,
+    timeout: float,
+) -> list[dict[str, Any]]:
     query = urllib.parse.urlencode({"status": "sent", "prospect_id": prospect_id})
-    status, body = _request("GET", f"{base_url}/local/actions?{query}", timeout=timeout)
+    status, body = _request(
+        "GET",
+        f"{base_url}/local/actions?{query}",
+        headers={"Authorization": f"Bearer {owner_token}"},
+        timeout=timeout,
+    )
     if status != 200:
         raise RuntimeError(f"GET /local/actions failed: HTTP {status}: {body!r}")
     if not isinstance(body, list):
@@ -83,11 +99,17 @@ def _wait_for_sent_actions(
     base_url: str,
     prospect_id: str,
     *,
+    owner_token: str,
     timeout: float,
 ) -> list[dict[str, Any]]:
     deadline = time.monotonic() + timeout
     while True:
-        actions = _sent_actions(base_url, prospect_id, timeout=min(timeout, 10.0))
+        actions = _sent_actions(
+            base_url,
+            prospect_id,
+            owner_token=owner_token,
+            timeout=min(timeout, 10.0),
+        )
         if actions:
             return actions
         if time.monotonic() >= deadline:
@@ -123,8 +145,12 @@ def run(
     event_id: str,
     timeout: float,
     verify_only: bool,
+    source_token: str = DEFAULT_SOURCE_TOKEN,
+    owner_token: str = DEFAULT_OWNER_TOKEN,
 ) -> int:
     base_url = base_url.rstrip("/")
+    source_headers = {"Authorization": f"Bearer {source_token}"}
+    owner_headers = {"Authorization": f"Bearer {owner_token}"}
 
     health = _get_json(base_url, "/health", timeout=timeout)
     if health.get("status") != "ok":
@@ -143,7 +169,9 @@ def run(
     print(f"ready: ready (schema_version={schema_version})")
 
     if verify_only:
-        actions = _sent_actions(base_url, prospect_id, timeout=timeout)
+        actions = _sent_actions(
+            base_url, prospect_id, owner_token=owner_token, timeout=timeout
+        )
         if not actions:
             raise RuntimeError(
                 f"expected persisted sent action for prospect {prospect_id!r}, found none"
@@ -156,7 +184,11 @@ def run(
     forged = _event_payload(prospect_id, f"{event_id}-forged")
     forged["source"] = "forged_source"
     status, body = _request(
-        "POST", f"{base_url}/local/events", payload=forged, timeout=timeout
+        "POST",
+        f"{base_url}/local/events",
+        payload=forged,
+        headers=source_headers,
+        timeout=timeout,
     )
     if status != 422:
         raise RuntimeError(
@@ -166,7 +198,23 @@ def run(
 
     payload = _event_payload(prospect_id, event_id)
     status, body = _request(
-        "POST", f"{base_url}/local/events", payload=payload, timeout=timeout
+        "POST",
+        f"{base_url}/local/events",
+        payload=payload,
+        timeout=timeout,
+    )
+    if status != 401:
+        raise RuntimeError(
+            f"unauthenticated local event should be rejected with 401, got HTTP {status}: {body!r}"
+        )
+    print("auth: unauthenticated local event rejected (HTTP 401)")
+
+    status, body = _request(
+        "POST",
+        f"{base_url}/local/events",
+        payload=payload,
+        headers=source_headers,
+        timeout=timeout,
     )
     if status != 202:
         raise RuntimeError(f"synthetic event rejected: HTTP {status}: {body!r}")
@@ -187,17 +235,25 @@ def run(
             f"event_id={response.get('event_id')}"
         )
 
-    actions = _wait_for_sent_actions(base_url, prospect_id, timeout=timeout)
+    actions = _wait_for_sent_actions(
+        base_url, prospect_id, owner_token=owner_token, timeout=timeout
+    )
     first_count = len(actions)
     print(f"effect: {first_count} sent action(s) for prospect {prospect_id}")
 
     # Replaying the same event after acceptance must be idempotent: one effect.
     status, body = _request(
-        "POST", f"{base_url}/local/events", payload=payload, timeout=timeout
+        "POST",
+        f"{base_url}/local/events",
+        payload=payload,
+        headers=source_headers,
+        timeout=timeout,
     )
     if status != 202:
         raise RuntimeError(f"duplicate event should be accepted idempotently: HTTP {status}: {body!r}")
-    replay_actions = _sent_actions(base_url, prospect_id, timeout=timeout)
+    replay_actions = _sent_actions(
+        base_url, prospect_id, owner_token=owner_token, timeout=timeout
+    )
     if len(replay_actions) != first_count:
         raise RuntimeError(
             "duplicate event created an extra sent action: "
@@ -235,6 +291,16 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Only verify /health, /ready and an existing persisted sent action",
     )
+    parser.add_argument(
+        "--source-token",
+        default=os.environ.get("OPERATOR_SOURCE_TOKEN", DEFAULT_SOURCE_TOKEN),
+        help="Local ingress token for /local/events (default: OPERATOR_SOURCE_TOKEN or the local default)",
+    )
+    parser.add_argument(
+        "--owner-token",
+        default=os.environ.get("OPERATOR_OWNER_TOKEN", DEFAULT_OWNER_TOKEN),
+        help="Owner token for /local/actions (default: OPERATOR_OWNER_TOKEN or the local default)",
+    )
     args = parser.parse_args(argv)
     event_id = args.event_id or f"{args.prospect_id}-evt"
     try:
@@ -244,6 +310,8 @@ def main(argv: list[str] | None = None) -> int:
             event_id=event_id,
             timeout=args.timeout,
             verify_only=args.verify_only,
+            source_token=args.source_token,
+            owner_token=args.owner_token,
         )
     except Exception as exc:  # noqa: BLE001 - CLI reports failure clearly
         print(f"contract smoke failed: {exc}", file=sys.stderr)

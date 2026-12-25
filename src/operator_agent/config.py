@@ -60,6 +60,21 @@ class ConfigError(ValueError):
     """Raised for an invalid or incomplete runtime configuration."""
 
 
+DEFAULT_SOURCE_TOKEN = "local-market-token"
+DEFAULT_OWNER_TOKEN = "owner-token-ada"
+DEFAULT_STAKEHOLDER_TOKEN = "stakeholder-token-theo"
+TOKEN_ENV_NAMES = {
+    "source_token": "OPERATOR_SOURCE_TOKEN",
+    "owner_token": "OPERATOR_OWNER_TOKEN",
+    "stakeholder_token": "OPERATOR_STAKEHOLDER_TOKEN",
+}
+DEFAULT_TOKENS = {
+    "source_token": DEFAULT_SOURCE_TOKEN,
+    "owner_token": DEFAULT_OWNER_TOKEN,
+    "stakeholder_token": DEFAULT_STAKEHOLDER_TOKEN,
+}
+
+
 @dataclass(frozen=True)
 class Settings:
     profile: str = "local"
@@ -86,9 +101,9 @@ class Settings:
     simhours_api_key: str | None = None
     forge_base_url: str | None = None
     forge_api_key: str | None = None
-    source_token: str = "local-market-token"
-    owner_token: str = "owner-token-ada"
-    stakeholder_token: str = "stakeholder-token-theo"
+    source_token: str = DEFAULT_SOURCE_TOKEN
+    owner_token: str = DEFAULT_OWNER_TOKEN
+    stakeholder_token: str = DEFAULT_STAKEHOLDER_TOKEN
     lease_ttl_seconds: int = 300
     approval_ttl_seconds: int = 24 * 3600
     max_follow_ups: int = 3
@@ -114,6 +129,20 @@ class Settings:
             raise ConfigError(
                 f"Unknown profile {self.profile!r}; expected one of {sorted(PROFILES)}"
             )
+        if self.profile != "local":
+            offending = [
+                TOKEN_ENV_NAMES[field_name]
+                for field_name, default in DEFAULT_TOKENS.items()
+                if not isinstance(getattr(self, field_name), str)
+                or not getattr(self, field_name).strip()
+                or getattr(self, field_name) == default
+            ]
+            if offending:
+                raise ConfigError(
+                    f"Profile {self.profile!r} refuses to start with default or empty "
+                    f"tokens ({', '.join(offending)}); set random non-default values "
+                    "outside the local profile"
+                )
         for name, env_name in (
             ("model_input_usd_per_1k", "OPERATOR_MODEL_INPUT_USD_PER_1K"),
             ("model_output_usd_per_1k", "OPERATOR_MODEL_OUTPUT_USD_PER_1K"),

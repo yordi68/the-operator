@@ -1,11 +1,17 @@
 """Principal authentication for owner commands and inbound event sources."""
 from __future__ import annotations
 
+import hmac
 from dataclasses import dataclass, field
 
 
 class UnauthorizedError(PermissionError):
     """Raised when a credential is missing, unknown or lacks scope."""
+
+
+def tokens_equal(left: str, right: str) -> bool:
+    """Compare two credentials in constant time."""
+    return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
 
 
 @dataclass(frozen=True)
@@ -63,11 +69,17 @@ class FakeAuthProvider:
 
     def authenticate_command(self, credential: str | None) -> Principal:
         token = self._normalize(credential)
-        if token == self.owner_token:
+        if tokens_equal(token, self.owner_token):
             return self._owner
-        if token == self.stakeholder_token:
+        if tokens_equal(token, self.stakeholder_token):
             return self._stakeholder
         raise UnauthorizedError("unknown or invalid credential")
 
     def verify_event_source(self, credential: str | None) -> bool:
-        return bool(credential) and self._normalize(credential) == self.source_token
+        if not credential:
+            return False
+        try:
+            token = self._normalize(credential)
+        except UnauthorizedError:
+            return False
+        return tokens_equal(token, self.source_token)

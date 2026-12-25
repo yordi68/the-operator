@@ -37,7 +37,7 @@ services:
       OPERATOR_MODEL_BASE_URL: ${OPERATOR_MODEL_BASE_URL:-}
       OPERATOR_MODEL_API_KEY: ${OPERATOR_MODEL_API_KEY:-}
       OPERATOR_MODEL_NAME: ${OPERATOR_MODEL_NAME:-}
-      # Optional API/worker tokens and contract path overrides.
+      # API/worker tokens: non-local profiles refuse empty or default values.
       OPERATOR_SOURCE_TOKEN: ${OPERATOR_SOURCE_TOKEN:-}
       OPERATOR_OWNER_TOKEN: ${OPERATOR_OWNER_TOKEN:-}
       OPERATOR_STAKEHOLDER_TOKEN: ${OPERATOR_STAKEHOLDER_TOKEN:-}

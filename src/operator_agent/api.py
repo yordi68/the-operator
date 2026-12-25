@@ -201,6 +201,53 @@ def create_app(
     app.state.frontdoor = frontdoor
     app.state.mcp_server = mcp_server
 
+    def _require_local_profile() -> None:
+        if settings.profile != "local":
+            raise HTTPException(
+                status_code=404,
+                detail="local routes are disabled outside the local profile",
+            )
+
+    def _require_credential(authorization: str | None) -> str:
+        if not authorization or not authorization.strip():
+            raise HTTPException(status_code=401, detail="missing credential")
+        return authorization
+
+    def _require_owner(authorization: str | None) -> Any:
+        credential = _require_credential(authorization)
+        try:
+            principal = app.state.service.auth.authenticate_command(credential)
+        except UnauthorizedError as exc:
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
+        if principal.role != "owner":
+            raise HTTPException(status_code=403, detail="owner credential required")
+        return principal
+
+    @app.middleware("http")
+    async def _guard_local_routes(request, call_next):
+        path = request.url.path
+        if path.startswith("/local/"):
+            try:
+                _require_local_profile()
+                authorization = request.headers.get("authorization")
+                if path == "/local/events":
+                    credential = _require_credential(authorization)
+                    if not app.state.service.auth.verify_event_source(credential):
+                        raise HTTPException(status_code=401, detail="invalid source token")
+                elif path in {"/local/approvals", "/local/actions"}:
+                    _require_owner(authorization)
+                elif path == "/local/owner/commands":
+                    credential = _require_credential(authorization)
+                    try:
+                        app.state.service.auth.authenticate_command(credential)
+                    except UnauthorizedError as exc:
+                        raise HTTPException(status_code=401, detail=str(exc)) from exc
+            except HTTPException as exc:
+                return JSONResponse(
+                    status_code=exc.status_code, content={"detail": exc.detail}
+                )
+        return await call_next(request)
+
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok", "profile": settings.profile}
@@ -231,7 +278,12 @@ def create_app(
         return {"status": "ready", "schema_version": version}
 
     @app.post("/local/events", status_code=202)
-    async def accept_local_event(payload: LocalEventInput) -> dict[str, Any]:
+    async def accept_local_event(
+        payload: LocalEventInput,
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _require_local_profile()
+        credential = _require_credential(authorization)
         event = InboundEvent(
             event_id=payload.event_id or f"evt-{uuid4()}",
             source="local_market",
@@ -248,7 +300,7 @@ def create_app(
         )
         try:
             result = await asyncio.to_thread(
-                app.state.service.ingest_event, event, settings.source_token
+                app.state.service.ingest_event, event, credential
             )
         except UnauthorizedError as exc:
             raise HTTPException(status_code=401, detail=str(exc)) from exc
@@ -269,6 +321,7 @@ def create_app(
         payload: dict[str, Any] = Body(...),
         authorization: str | None = Header(default=None),
     ) -> dict[str, Any]:
+        _require_local_profile()
         try:
             command = parse_owner_command(payload)
         except ValidationError as exc:
@@ -301,7 +354,12 @@ def create_app(
         }
 
     @app.get("/local/approvals")
-    async def list_approvals(status: str | None = Query(default=None)) -> list[dict[str, Any]]:
+    async def list_approvals(
+        status: str | None = Query(default=None),
+        authorization: str | None = Header(default=None),
+    ) -> list[dict[str, Any]]:
+        _require_local_profile()
+        _require_owner(authorization)
         sql = (
             "SELECT ap.approval_id AS approval_id, ap.action_id AS action_id, ap.status AS status, "
             "ap.revision AS revision, ap.payload_hash AS payload_hash, "
@@ -328,7 +386,10 @@ def create_app(
     async def list_actions(
         status: str | None = Query(default=None),
         prospect_id: str | None = Query(default=None),
+        authorization: str | None = Header(default=None),
     ) -> list[dict[str, Any]]:
+        _require_local_profile()
+        _require_owner(authorization)
         sql = (
             "SELECT action_id, action_type, status, operation_id, outbox_key, prospect_id, "
             "contact_id, approval_id, receipt_id, attempt_id, held_reason, policy_tier, "
