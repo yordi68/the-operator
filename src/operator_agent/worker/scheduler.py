@@ -19,7 +19,7 @@ class InternalScheduler:
         self.frontdoor = frontdoor
         self.settings = settings
         self.interval = max(0.01, float(getattr(settings, "heartbeat_interval_seconds", 30.0)))
-        self.max_steps = max(1, int(getattr(settings, "scheduler_max_steps", 50)))
+        self.max_steps = max(1, int(getattr(settings, "scheduler_max_steps", 5)))
         profile = str(getattr(settings, "profile", "local") or "local")
         self.requires_session = profile.startswith("simhours")
         configured = getattr(settings, "scheduler_enabled", None)

@@ -123,7 +123,7 @@ class Settings:
     deliver_timeout_seconds: float = 60.0
     scheduler_enabled: bool | None = None
     heartbeat_interval_seconds: float = 30.0
-    scheduler_max_steps: int = 50
+    scheduler_max_steps: int = 5
     world_tools: Mapping[str, str] = field(default_factory=dict)
     extra: Mapping[str, Any] = field(default_factory=dict)
 
