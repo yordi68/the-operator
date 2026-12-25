@@ -185,11 +185,30 @@ def _eval_lines(evals: dict[str, Any]) -> list[str]:
         )
     faulty = evals.get("faulty_fixture_disclosure") or evals.get("faulty_fixture")
     if isinstance(faulty, dict):
+        lines.append(
+            f"- Before-baseline disclosure: {faulty.get('label')} "
+            f"(before version `{faulty.get('faulty_version')}` vs current "
+            f"`{faulty.get('current_version')}`)."
+        )
+        real_cases = faulty.get("real_earlier_commit_cases")
+        if isinstance(real_cases, dict) and real_cases:
+            lines.append(
+                "  - Real earlier commit before results: "
+                + ", ".join(
+                    f"`{case_id}` at `{str((item or {}).get('short_commit') or (item or {}).get('commit') or '')[:7]}`"
+                    for case_id, item in sorted(real_cases.items())
+                )
+                + "."
+            )
+        injected_cases = faulty.get("injected_baseline_cases")
+        if isinstance(injected_cases, list) and injected_cases:
+            lines.append(
+                "  - Injected faulty-fixture before cases (not historical builds): "
+                + ", ".join(str(item) for item in injected_cases)
+                + "."
+            )
         lines.extend(
             [
-                f"- Faulty baseline disclosure: {faulty.get('label')} "
-                f"(version `{faulty.get('faulty_version')}` vs current "
-                f"`{faulty.get('current_version')}`).",
                 f"  - Faults enabled: {', '.join(faulty.get('faults') or [])}.",
                 f"  - Expected failed cases: {', '.join(faulty.get('expected_failed_cases') or [])}.",
                 f"  - Observed failed cases: {', '.join(faulty.get('observed_failed_cases') or [])}.",
@@ -201,12 +220,34 @@ def _eval_lines(evals: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _before_baseline_label(disclosure: dict[str, Any], case_id: str) -> str:
+    if not isinstance(disclosure, dict):
+        return "injected faulty fixture"
+    baselines = disclosure.get("case_baselines")
+    if isinstance(baselines, dict) and isinstance(baselines.get(case_id), dict):
+        entry = baselines[case_id]
+        if entry.get("kind") == "earlier_commit":
+            commit = str(entry.get("short_commit") or entry.get("commit") or "")[:7]
+            return f"earlier commit `{commit}`" if commit else "earlier commit"
+        if entry.get("kind") == "injected_fault_fixture":
+            return "injected faulty fixture"
+    real = disclosure.get("real_earlier_commit_cases")
+    if isinstance(real, dict) and case_id in real:
+        item = real.get(case_id)
+        if isinstance(item, dict):
+            commit = str(item.get("short_commit") or item.get("commit") or "")[:7]
+        else:
+            commit = str(item)[:7]
+        return f"earlier commit `{commit}`" if commit else "earlier commit"
+    return "injected faulty fixture"
+
+
 def _interim_result_lines(evals: dict[str, Any]) -> list[str]:
     scenarios = [
-        ("S01 stale approved quote after V2 price change", "interim-s01-stale-quote"),
-        ("S02 lost delivery receipt reconciled by stable order id", "interim-s02-reconcile-delivery"),
-        ("S03 opt-out before release blocks reply and follow-up", "interim-s03-optout-before-release"),
-        ("S04 duplicate delivery and stale-lease draft reuse cause key", "interim-s04-stale-lease-draft"),
+        ("S01 The quote that outlived its price (stale price from cache)", "interim-s01-stale-quote"),
+        ("S02 The gate that let the sends through (gate bypass)", "interim-s02-reconcile-delivery"),
+        ("S03 The opt-out that never landed (missed opt-out)", "interim-s03-optout-before-release"),
+        ("S04 The dead-letter outreach (dead-letter outreach)", "interim-s04-stale-lease-draft"),
     ]
     versions = evals.get("versions") if isinstance(evals, dict) else {}
     faulty_name = "v1.1.0-faulty-fixture"
@@ -217,8 +258,8 @@ def _interim_result_lines(evals: dict[str, Any]) -> list[str]:
     if disclosure.get("current_version"):
         current_name = str(disclosure["current_version"])
     lines = [
-        "| Interim scenario | Eval case | Before: faulty fixture trials | After: current trials |",
-        "|---|---|---|---|",
+        "| Submitted scenario | Eval case | Before baseline | Before trials | After: current trials |",
+        "|---|---|---|---|---|",
     ]
     for scenario, case_id in scenarios:
         before_passed, before_total, before_checks = _case_passed_trials(evals, faulty_name, case_id)
@@ -234,7 +275,8 @@ def _interim_result_lines(evals: dict[str, Any]) -> list[str]:
             f" (failed checks: {', '.join(after_checks[:4])})" if after_checks else ""
         )
         lines.append(
-            f"| {scenario} | `{case_id}` | {before_passed}/{before_total} trials{_esc(before_failed)} | "
+            f"| {scenario} | `{case_id}` | {_esc(_before_baseline_label(disclosure, case_id))} | "
+            f"{before_passed}/{before_total} trials{_esc(before_failed)} | "
             f"{after_passed}/{after_total} trials{_esc(after_failed)} |"
         )
     return lines
@@ -380,9 +422,12 @@ def render_failures(ev: ReleaseEvidence) -> str:
         "",
         "## Interim scenarios S01-S04: eval cases and before/after results",
         "",
-        "Before is the deliberately faulty baseline fixture; after is the current implementation. "
-        "Every case runs three trials per version; a case passes only when all three trials pass. "
-        "Numbers come from `evals/eval-results.json` produced by the same generator run.",
+        "Each submitted scenario below runs its actual mechanism as an eval case. Before is the "
+        "recorded earlier repository commit where one exists (real earlier-commit source, not "
+        "an injected fault), otherwise the deliberately faulty injected fixture labelled as "
+        "injected; after is the current implementation. Every case runs three trials per "
+        "version; a case passes only when all three trials pass. Numbers come from "
+        "`evals/eval-results.json` produced by the same generator run.",
         "",
         *_interim_result_lines(evals),
         "",
@@ -450,8 +495,10 @@ def render_failures(ev: ReleaseEvidence) -> str:
         "`FORGE_PATHS_JSON`.",
         "- Self-hosted Langfuse credentials were not configured during generation; local SQLite "
         "traces are authoritative and optional Langfuse export remains outage-safe.",
-        "- The eval baseline is an explicit deliberately faulty fixture for historical pre-fix "
-        "comparison, not a preserved historical build artifact.",
+        "- The before eval baseline runs against a real earlier commit where recorded (the "
+        "submitted gate-bypass and stale-price cases when the commits are available in git) and "
+        "otherwise uses an explicit deliberately faulty injected fixture labelled as injected; "
+        "it is not one preserved historical build artifact.",
         "",
         "## Evidence",
         "",
@@ -689,7 +736,7 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "",
             "- No claim that a live Sim Hours/Forge sandbox or real customer data was contacted.",
             "- No claim that a real model performed a sales run.",
-            "- No claim that a historical pre-fix build was evaluated; the faulty baseline is an explicit fixture.",
+            "- No claim that a single historical pre-fix release was evaluated; two submitted scenarios run against recorded earlier commits where available and the rest of the before baseline is an explicit injected fixture labelled as injected.",
             "- No claim of production model quality/cost outside the scripted deterministic model.",
             "",
             "## Evidence index",

@@ -244,6 +244,7 @@ def test_faulty_baseline_is_disclosed_as_deliberate_fixture_and_deterministic(
         "fault_drop_suppression_write",
         "fault_key_by_draft_text",
         "fault_skip_delivery_reconciliation",
+        "eval_fault_redrive_noop",
     }
     expected_failed = sorted(
         [

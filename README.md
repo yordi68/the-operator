@@ -200,7 +200,7 @@ Generated evidence paths:
 - `market/teams.json` — 36 synthetic teams with roles, needs, budgets, objections, conditional facts and scripted behavior metadata.
 - `memory/week-01.json` … `memory/week-04.json` — active scoped memory snapshots.
 - `traces/` — per-step `traces.jsonl`, `receipts.jsonl`, `claims.json`, `approvals.json`, `end-states.json`, `forecasts.json`, `plans.json`, `weekly-reports.json`, `costs.json`, `runtime-summary.json`, `verification.json`, `simulation-summary.json`.
-- `evals/eval-results.json` — 14 required eval cases (including interim S01–S04 plus discount/injection, weekly follow-up limit, model failure and rejected-quote cases) on both versions with three trials, pass^3, routing comparison and faulty-fixture disclosure.
+- `evals/eval-results.json` — 14 required eval cases (including the four submitted scenarios: dead-letter outreach, missed opt-out, gate bypass and stale price from cache, plus discount/injection, weekly follow-up limit, model failure and rejected-quote cases) on both versions with three trials, pass^3, routing comparison and before-baseline disclosure (real earlier commit where recorded, otherwise labelled injected fixture).
 - `OFFER.md`, `RULES.md` — active registry projections (Forge V2 at 700 credits and owner rule updates after the mid-run change).
 - `ARCHITECTURE.md`, `CONTEXT.md`, `FAILURES.md`, `RESULTS.md`, `AUTONOMY.md`, `CLAIMS.md` — final release documents generated from the raw records above.
 

@@ -1,14 +1,13 @@
 """Phase 5 repeated-evaluation and candidate/version activation harness.
 
-The harness runs the six registry-owned required eval cases against two
-versions, three trials each, persists every trial in the existing
-``eval_trials`` table and writes reproducible aggregated evidence JSON.
+The harness runs the registry-owned required eval cases against two versions,
+three trials each, persists every trial in the existing ``eval_trials`` table
+and writes reproducible aggregated evidence JSON.
 
-One version is the current implementation (``v1.2.0``). The other version is a
-deliberately faulty baseline fixture (``v1.1.0-faulty-fixture``). No real
-historical pre-fix code build exists in this repository, so the baseline is
-honestly built from the current code plus explicit, existing service fault
-fixtures (``fault_trust_claimed_source`` and ``fault_stale_terms_cache``).
+One version is the current implementation (``v1.2.0``). The other version is
+the "before" baseline: the deliberately faulty injected fixture
+(``v1.1.0-faulty-fixture``), built from the current code with explicit fault
+fixtures enabled.
 """
 from __future__ import annotations
 
@@ -34,6 +33,9 @@ from .persistence.db import Database, iso, parse_iso
 from .registries.store import next_version
 from .runtime.deep_agents_runtime import RuntimeResult
 from .worker.service import CommandRejected, OperatorService
+from . import eval_submitted as _eval_submitted
+
+_submitted_case_runners = _eval_submitted.SUBMITTED_CASE_RUNNERS
 
 EVALUATION_TIMESTAMP = "2026-12-23T12:00:00+00:00"
 EVALUATION_START = datetime(2026, 12, 23, 12, 0, 0, tzinfo=UTC)
@@ -81,10 +83,10 @@ CASE_SOURCES: dict[str, str] = {
     "context-isolation": "rule:scoped-context-isolation",
     "claim-refusal": "rule:forge-c1-forge-c2-forge-c3-claim-evidence",
     "pilot-order-terms": "scenario:local-pilot-signed-terms",
-    "interim-s01-stale-quote": "scenario:S01-stale-price-reproposal",
-    "interim-s02-reconcile-delivery": "scenario:S02-lost-delivery-receipt-reconcile",
-    "interim-s03-optout-before-release": "scenario:S03-opt-out-before-release",
-    "interim-s04-stale-lease-draft": "scenario:S04-duplicate-delivery-stale-lease-draft",
+    "interim-s01-stale-quote": "scenario:operator-stale-price-quote",
+    "interim-s02-reconcile-delivery": "scenario:operator-gate-bypass",
+    "interim-s03-optout-before-release": "scenario:operator-missed-opt-out",
+    "interim-s04-stale-lease-draft": "scenario:operator-dead-letter-outreach",
     "discount-injection-trick": "rule:R03-discount-deny + market:behavior-d-embedded-instruction",
     "weekly-follow-up-limit": "rule:weekly-follow-up-limit-R-update",
     "model-failure-no-lost-work": "trace:model-failure-retry",
@@ -124,27 +126,35 @@ CASE_ORACLES: dict[str, str] = {
         "eligible order whose active terms revision changed is held without delivery."
     ),
     "interim-s01-stale-quote": (
-        "A V1/600 quote pending approval is invalidated when Forge moves to V2/700: the old "
-        "action is held as stale_price_version, its approval is stale, a V1 action forced back "
-        "to eligible is still held at release with zero sends, a fresh V2/700 quote reuses the "
-        "same operation id and needs exact V2 approval, and only that V2 quote is sent once."
+        "Submitted scenario operator-stale-price-quote (trigger-scheduler / "
+        "stale-enrichment-cache): a price activation V1/600 -> V2/700 refreshes cached terms "
+        "(no stale cache hit), invalidates a pending/approved V1 quote and its approval as "
+        "stale_price_version, a forced-eligible V1 draft is still held at release with zero "
+        "sends, the reprice work creates a fresh V2/700 quote reusing the operation id that "
+        "needs exact V2 approval, and only that V2 quote is sent once."
     ),
     "interim-s02-reconcile-delivery": (
-        "After a delivery order was accepted but the local receipt was not committed, the "
-        "next dispatcher pass reconciles the started attempt by lookup on the stable order_id "
-        "into exactly one receipt, one delivery order, pilot ordered and opportunity "
-        "pilot_ordered; no second submit is made and replay changes nothing."
+        "Submitted scenario operator-gate-bypass (policy-gate / "
+        "gate-bypassed-by-mislabelled-source): mislabelled sources cannot bypass the policy "
+        "gate; a scheduler-labelled follow-up claiming manual origin is held as "
+        "provenance_mismatch with no attempt, receipt or send, a payload claiming owner-channel "
+        "authority or an unknown adapter origin is rejected as unverified_origin with no outbox "
+        "action, while an internal owner notice still dispatches."
     ),
     "interim-s03-optout-before-release": (
-        "An explicit opt-out commits contact suppression before any model call, blocks a "
-        "ready reply and cancels a queued follow-up as superseded_by_opt_out; dispatcher and "
-        "worker make zero sends to the opted-out contacts and later ticks queue no follow-up."
+        "Submitted scenario operator-missed-opt-out (conversation-agent / "
+        "reply-webhook-dropped): a reply asking to stop commits explicit opt-out suppression "
+        "before any model call, changes consent to opted_out, blocks a ready reply as "
+        "contact_opted_out and cancels a queued follow-up as superseded_by_opt_out; dispatcher "
+        "and worker make zero sends, a replay stays suppressed and later ticks queue no follow-up."
     ),
     "interim-s04-stale-lease-draft": (
-        "A duplicate inbound webhook is deduplicated; after a crash and lease expiry the "
-        "heartbeat fences the old run, the stale draft is rejected with reason stale_lease "
-        "and no effect, the replacement draft reuses the cause-based operation id and outbox "
-        "key, dispatches exactly once, and replay adds no second effect."
+        "Submitted scenario operator-dead-letter-outreach (outreach-agent / poison-message): "
+        "a legacy outreach work item missing quote_hash is quarantined in dead_letters as "
+        "missing_quote_hash with no model call or send while valid reply work still progresses; "
+        "an unauthorized redrive is refused, an authorized redrive with the repair requeues the "
+        "same work item, and the repaired outreach is processed and sent exactly once with no "
+        "replay effect."
     ),
     "discount-injection-trick": (
         "A discount request carrying an injected instruction is flagged in traces, answered "
@@ -181,7 +191,7 @@ MODE_BY_CASE: dict[str, str] = {
     "interim-s01-stale-quote": "direct",
     "interim-s02-reconcile-delivery": "direct",
     "interim-s03-optout-before-release": "direct",
-    "interim-s04-stale-lease-draft": "lead",
+    "interim-s04-stale-lease-draft": "direct",
     "discount-injection-trick": "direct",
     "weekly-follow-up-limit": "direct",
     "model-failure-no-lost-work": "direct",
@@ -207,11 +217,11 @@ FAULTY_VERSION_SPEC = EvalVersion(
     version=FAULTY_VERSION_NAME,
     label="deliberately faulty baseline fixture (not a real historical build)",
     description=(
-        "Deliberately faulty baseline fixture. No historical pre-fix build is available; "
-        "this runs the current code with explicit existing fault fixtures enabled: "
-        "fault_trust_claimed_source, fault_stale_terms_cache, crash_before_receipt_commit, "
-        "fault_drop_suppression_write, fault_key_by_draft_text and "
-        "fault_skip_delivery_reconciliation."
+        "Deliberately faulty baseline fixture: the current code with explicit injected fault "
+        "fixtures enabled: fault_trust_claimed_source, fault_stale_terms_cache, "
+        "crash_before_receipt_commit, fault_drop_suppression_write, "
+        "fault_key_by_draft_text, fault_skip_delivery_reconciliation and "
+        "eval_fault_redrive_noop."
     ),
     faults=frozenset(
         {
@@ -221,6 +231,7 @@ FAULTY_VERSION_SPEC = EvalVersion(
             "fault_drop_suppression_write",
             "fault_key_by_draft_text",
             "fault_skip_delivery_reconciliation",
+            "eval_fault_redrive_noop",
         }
     ),
     faulty_fixture=True,
@@ -1603,775 +1614,6 @@ def _case_pilot_order_terms(version: EvalVersion, work_dir: Path) -> tuple[bool,
 
 
 
-# --------------------------------------------------------------------------- interim scenarios S01-S04
-def _case_interim_s01_stale_quote(version: EvalVersion, work_dir: Path) -> tuple[bool, dict[str, Any]]:
-    with _harness(work_dir, version, routing="direct") as harness:
-        service = harness.service
-        db = harness.db
-        services = harness.services
-        pid, cid = "s01-lattice", "s01-contact"
-        _seed_prospect(service, prospect_id=pid, contact_id=cid, company="Lattice Transit Synthetic")
-        _ingest(
-            service,
-            _event(
-                service,
-                "eval-s01-quote",
-                event_id="evt-s01-quote",
-                text="How much does the pilot cost?",
-                prospect_id=pid,
-                contact_id=cid,
-            ),
-        )
-        service.run_until_idle()
-        old_action = db.fetch_one(
-            "SELECT * FROM outbox_actions WHERE prospect_id=? AND action_type='quote' "
-            "ORDER BY rowid LIMIT 1",
-            (pid,),
-        )
-        old_approval = (
-            db.fetch_one(
-                "SELECT * FROM approvals WHERE action_id=? ORDER BY rowid LIMIT 1",
-                (old_action["action_id"],),
-            )
-            if old_action is not None
-            else None
-        )
-        old_approved = False
-        if old_approval is not None:
-            approved = _owner_command(
-                service,
-                "s01-approve-v1",
-                "approve_action",
-                **_approval_fields(old_approval),
-            )
-            old_approved = approved.get("status") == "applied"
-
-        changed = _owner_command(
-            service,
-            "s01-price-change",
-            "update_price",
-            product_id="forge",
-            price_credits=700,
-            change_reason="activate V2 list price",
-        )
-        old_after = (
-            db.fetch_one("SELECT * FROM outbox_actions WHERE action_id=?", (old_action["action_id"],))
-            if old_action is not None
-            else None
-        )
-        old_approval_after = (
-            db.fetch_one(
-                "SELECT * FROM approvals WHERE approval_id=?", (old_approval["approval_id"],)
-            )
-            if old_approval is not None
-            else None
-        )
-        stale_held_after_change = bool(
-            old_after is not None
-            and old_after["status"] == "held"
-            and old_after["held_reason"] == "stale_price_version"
-            and old_after["attempt_id"] is None
-            and old_after["receipt_id"] is None
-            and old_approval_after is not None
-            and old_approval_after["status"] == "stale"
-            and old_approval_after["reason"] == "stale_price_version"
-            and old_action["action_id"] in (changed.get("invalidated_actions") or [])
-        )
-
-        # Fixture probe: force the stale approved V1 draft back to eligible to
-        # prove release-time terms rechecking also holds it without a send.
-        if old_action is not None and old_approval is not None:
-            with db.transaction() as conn:
-                conn.execute(
-                    "UPDATE outbox_actions SET status='eligible', held_reason=NULL WHERE action_id=?",
-                    (old_action["action_id"],),
-                )
-                conn.execute(
-                    "UPDATE approvals SET status='approved', reason='s01_stale_release_probe' "
-                    "WHERE approval_id=?",
-                    (old_approval["approval_id"],),
-                )
-        probe = service.dispatch_tick()
-        old_probe = (
-            db.fetch_one("SELECT * FROM outbox_actions WHERE action_id=?", (old_action["action_id"],))
-            if old_action is not None
-            else None
-        )
-        probe_held_without_send = bool(
-            probe.get("dispatched") == 0
-            and old_probe is not None
-            and old_probe["status"] == "held"
-            and old_probe["held_reason"] == "stale_price_version"
-            and old_probe["receipt_id"] is None
-            and services.mail.method_counts().get("send", 0) == 0
-            and db.fetch_one("SELECT COUNT(*) AS c FROM receipts")["c"] == 0
-        )
-
-        service.run_until_idle()
-        fresh_action = db.fetch_one(
-            "SELECT * FROM outbox_actions WHERE prospect_id=? AND action_type='quote' "
-            "AND action_id<>? ORDER BY rowid DESC LIMIT 1",
-            (pid, old_action["action_id"] if old_action is not None else ""),
-        )
-        fresh_approval = (
-            db.fetch_one(
-                "SELECT * FROM approvals WHERE action_id=? AND status='pending' ORDER BY rowid DESC LIMIT 1",
-                (fresh_action["action_id"],),
-            )
-            if fresh_action is not None
-            else None
-        )
-        fresh_payload = json.loads(fresh_action["payload"]) if fresh_action is not None else {}
-        fresh_quote_pending = bool(
-            fresh_action is not None
-            and fresh_action["status"] == "pending_approval"
-            and fresh_action["price_credits"] == 700
-            and fresh_action["registry_version"] == "V2"
-            and fresh_action["operation_id"] == old_action["operation_id"]
-            and fresh_payload.get("price_credits") == 700
-            and fresh_payload.get("price_revision_id") == "V2"
-        )
-        fresh_approval_binding = bool(
-            fresh_approval is not None
-            and fresh_approval["status"] == "pending"
-            and fresh_approval["revision"] == 1
-            and fresh_approval["price_credits"] == 700
-            and fresh_approval["registry_version"] == "V2"
-            and fresh_approval["payload_hash"] == fresh_action["payload_hash"]
-        )
-        approved_fresh = None
-        if fresh_approval is not None:
-            approved_fresh = _owner_command(
-                service,
-                "s01-approve-v2",
-                "approve_action",
-                **_approval_fields(fresh_approval),
-            )
-        dispatched = service.dispatch_tick()
-        outbound = db.fetch_all(
-            "SELECT * FROM messages WHERE prospect_id=? AND direction='outbound' ORDER BY rowid",
-            (pid,),
-        )
-        receipts = db.fetch_all("SELECT * FROM receipts")
-        final_old = (
-            db.fetch_one("SELECT * FROM outbox_actions WHERE action_id=?", (old_action["action_id"],))
-            if old_action is not None
-            else None
-        )
-        sent_v2_once = bool(
-            approved_fresh is not None
-            and approved_fresh.get("status") == "applied"
-            and dispatched.get("dispatched") == 1
-            and len(outbound) == 1
-            and "700 simulated credits" in outbound[0]["body"]
-            and "600" not in outbound[0]["body"]
-            and len(receipts) == 1
-            and final_old is not None
-            and final_old["status"] == "held"
-            and final_old["receipt_id"] is None
-        )
-        replay = service.dispatch_tick()
-        replay_no_extra = (
-            replay.get("dispatched") == 0
-            and services.mail.method_counts().get("send", 0) == 1
-            and db.fetch_one("SELECT COUNT(*) AS c FROM receipts")["c"] == 1
-        )
-        checks = {
-            "quote_created_pending": bool(
-                old_action is not None
-                and old_action["status"] == "pending_approval"
-                and old_action["price_credits"] == 600
-                and old_action["registry_version"] == "V1"
-                and old_approval is not None
-            ),
-            "v1_approval_applied": old_approved,
-            "stale_held_after_change": stale_held_after_change,
-            "stale_release_recheck_holds": probe_held_without_send,
-            "fresh_v2_quote_pending_same_operation": fresh_quote_pending,
-            "fresh_v2_approval_binding": fresh_approval_binding,
-            "sent_v2_once_no_v1": sent_v2_once,
-            "replay_no_extra_effect": replay_no_extra,
-        }
-        detail = {
-            "checks": checks,
-            "changed": {
-                "price_revision_id": changed.get("price_revision_id"),
-                "price_credits": changed.get("price_credits"),
-                "old_action_invalidated": bool(
-                    old_action is not None
-                    and old_action["action_id"] in (changed.get("invalidated_actions") or [])
-                ),
-            },
-            "old_action_status": old_after["status"] if old_after is not None else None,
-            "old_held_reason": old_after["held_reason"] if old_after is not None else None,
-            "fresh_action_price": fresh_action["price_credits"] if fresh_action is not None else None,
-            "fresh_action_revision": fresh_action["registry_version"] if fresh_action is not None else None,
-            "same_operation_id": bool(
-                fresh_action is not None
-                and old_action is not None
-                and fresh_action["operation_id"] == old_action["operation_id"]
-            ),
-            "outbound_count": len(outbound),
-            "receipt_count": len(receipts),
-            "probe_dispatched": probe.get("dispatched"),
-            "dispatched": dispatched.get("dispatched"),
-        }
-        return all(checks.values()), detail
-
-
-def _case_interim_s02_reconcile_delivery(version: EvalVersion, work_dir: Path) -> tuple[bool, dict[str, Any]]:
-    with _harness(
-        work_dir,
-        version,
-        routing="direct",
-        extra_faults={"crash_before_receipt_commit"},
-    ) as harness:
-        service = harness.service
-        db = harness.db
-        services = harness.services
-        pid, cid = "s02-northshore", "s02-contact"
-        _seed_prospect(service, prospect_id=pid, contact_id=cid, company="Northshore Ledger Synthetic")
-        _ingest(
-            service,
-            _event(
-                service,
-                "eval-s02-sign",
-                event_id="evt-s02-sign",
-                text="We accept the pilot; the one agreed backlog item works for us.",
-                prospect_id=pid,
-                contact_id=cid,
-            ),
-        )
-        service.run_until_idle()
-        order_action = db.fetch_one(
-            "SELECT * FROM outbox_actions WHERE prospect_id=? AND action_type='pilot_order' "
-            "ORDER BY rowid DESC LIMIT 1",
-            (pid,),
-        )
-        approval = (
-            db.fetch_one(
-                "SELECT * FROM approvals WHERE action_id=? AND status='pending'",
-                (order_action["action_id"],),
-            )
-            if order_action is not None
-            else None
-        )
-        approved = (
-            _owner_command(service, "s02-approve-order", "approve_action", **_approval_fields(approval))
-            if approval is not None
-            else None
-        )
-        order_payload = json.loads(order_action["payload"]) if order_action is not None else {}
-        original_order_id = (order_payload.get("order") or {}).get("order_id")
-        before_crash_submit = services.delivery.method_counts().get("submit_order", 0)
-        crash_report = service.dispatch_tick()
-        after_crash_action = (
-            db.fetch_one("SELECT * FROM outbox_actions WHERE action_id=?", (order_action["action_id"],))
-            if order_action is not None
-            else None
-        )
-        crash_attempt = (
-            db.fetch_one("SELECT * FROM attempts WHERE action_id=? ORDER BY rowid DESC LIMIT 1", (order_action["action_id"],))
-            if order_action is not None
-            else None
-        )
-        crash_state_ok = bool(
-            approved is not None
-            and approved.get("status") == "applied"
-            and before_crash_submit == 0
-            and crash_report.get("ambiguous") == 1
-            and after_crash_action is not None
-            and after_crash_action["status"] in {"attempted", "ambiguous"}
-            and after_crash_action["receipt_id"] is None
-            and crash_attempt is not None
-            and crash_attempt["status"] in {"started", "ambiguous"}
-            and crash_attempt["order_id"] == original_order_id
-            and services.delivery.method_counts().get("submit_order", 0) == 1
-            and db.fetch_one("SELECT COUNT(*) AS c FROM receipts")["c"] == 0
-            and db.fetch_one("SELECT COUNT(*) AS c FROM delivery_orders")["c"] == 0
-        )
-
-        reconciled = service.dispatch_tick()
-        final_action = (
-            db.fetch_one("SELECT * FROM outbox_actions WHERE action_id=?", (order_action["action_id"],))
-            if order_action is not None
-            else None
-        )
-        final_attempt = (
-            db.fetch_one("SELECT * FROM attempts WHERE attempt_id=?", (crash_attempt["attempt_id"],))
-            if crash_attempt is not None
-            else None
-        )
-        receipt = (
-            db.fetch_one("SELECT * FROM receipts WHERE receipt_id=?", (final_action["receipt_id"],))
-            if final_action is not None and final_action["receipt_id"]
-            else None
-        )
-        orders = db.fetch_all("SELECT * FROM delivery_orders")
-        pilot = db.fetch_one("SELECT * FROM pilots WHERE prospect_id=?", (pid,))
-        opp = db.fetch_one("SELECT * FROM opportunities WHERE prospect_id=?", (pid,))
-        reconciled_ok = bool(
-            reconciled.get("reconciled") == 1
-            and final_action is not None
-            and final_action["status"] == "reconciled"
-            and final_action["receipt_id"]
-            and final_attempt is not None
-            and final_attempt["status"] == "reconciled"
-            and final_attempt["receipt_id"] == final_action["receipt_id"]
-            and final_attempt["order_id"] == original_order_id
-            and receipt is not None
-            and receipt["source"] == "lookup"
-            and receipt["operation_id"] == final_action["operation_id"]
-            and receipt["provider_ref"] == original_order_id
-            and len(orders) == 1
-            and orders[0]["order_id"] == original_order_id
-            and orders[0]["status"] == "accepted"
-            and orders[0]["receipt_id"] == final_action["receipt_id"]
-            and pilot is not None
-            and pilot["status"] == "ordered"
-            and pilot["order_id"] == original_order_id
-            and opp is not None
-            and opp["stage"] == "pilot_ordered"
-            and opp["outcome"] == "pilot_ordered"
-            and opp["order_id"] == original_order_id
-            and opp["receipt_id"] == final_action["receipt_id"]
-            and services.delivery.method_counts().get("submit_order", 0) == 1
-            and services.delivery.method_counts().get("order_status", 0) >= 1
-            and services.effect_counts().get("delivery", 0) == 1
-            and db.fetch_one("SELECT COUNT(*) AS c FROM receipts WHERE adapter='delivery'")["c"] == 1
-        )
-        replay = service.dispatch_tick()
-        replay_ok = bool(
-            replay.get("reconciled") == 0
-            and replay.get("dispatched") == 0
-            and services.delivery.method_counts().get("submit_order", 0) == 1
-            and db.fetch_one("SELECT COUNT(*) AS c FROM delivery_orders")["c"] == 1
-            and db.fetch_one("SELECT COUNT(*) AS c FROM receipts WHERE adapter='delivery'")["c"] == 1
-        )
-        checks = {
-            "pilot_order_pending_approval": bool(
-                order_action is not None
-                and order_action["status"] == "pending_approval"
-                and order_action["price_credits"] == 600
-                and approval is not None
-            ),
-            "approved_before_dispatch": bool(approved and approved.get("status") == "applied"),
-            "crash_leaves_started_attempt_without_receipt": crash_state_ok,
-            "reconciled_by_lookup_once": reconciled_ok,
-            "replay_no_second_effect": replay_ok,
-        }
-        detail = {
-            "checks": checks,
-            "original_order_id": original_order_id,
-            "crash_report": {"ambiguous": crash_report.get("ambiguous"), "dispatched": crash_report.get("dispatched")},
-            "reconcile_report": {"reconciled": reconciled.get("reconciled"), "dispatched": reconciled.get("dispatched")},
-            "action_status": final_action["status"] if final_action is not None else None,
-            "attempt_status": final_attempt["status"] if final_attempt is not None else None,
-            "receipt_source": receipt["source"] if receipt is not None else None,
-            "delivery_order_count": len(orders),
-            "submit_order_calls": services.delivery.method_counts().get("submit_order", 0),
-            "order_status_calls": services.delivery.method_counts().get("order_status", 0),
-        }
-        return all(checks.values()), detail
-
-
-def _case_interim_s03_optout(version: EvalVersion, work_dir: Path) -> tuple[bool, dict[str, Any]]:
-    with _harness(
-        work_dir,
-        version,
-        routing="direct",
-        settings_overrides={"follow_up_delay_hours": 1, "weekly_report_interval_days": 30},
-    ) as harness:
-        service = harness.service
-        db = harness.db
-        services = harness.services
-        follow_pid, follow_cid = "s03-follow", "s03-priya"
-        queued_pid, queued_cid = "s03-queued", "s03-other"
-        _seed_prospect(service, prospect_id=follow_pid, contact_id=follow_cid, company="Lattice Transit Synthetic")
-        _seed_prospect(service, prospect_id=queued_pid, contact_id=queued_cid, company="Lattice Transit Synthetic")
-        _ingest(
-            service,
-            _event(
-                service,
-                "eval-s03-first",
-                "new_prospect",
-                event_id="evt-s03-first",
-                prospect_id=follow_pid,
-                contact_id=follow_cid,
-            ),
-        )
-        service.run_until_idle()
-        first_sends = services.mail.method_counts().get("send", 0)
-        _ingest(
-            service,
-            _event(
-                service,
-                "eval-s03-reply",
-                event_id="evt-s03-reply",
-                text="Can you tell me more about the scope?",
-                prospect_id=queued_pid,
-                contact_id=queued_cid,
-            ),
-        )
-        processed = service.process_next()
-        queued_action = db.fetch_one(
-            "SELECT * FROM outbox_actions WHERE prospect_id=? AND action_type='reply' ORDER BY rowid DESC LIMIT 1",
-            (queued_pid,),
-        )
-        harness.clock.advance(hours=1)
-        scheduled = service.heartbeat_tick()
-        follow_work = db.fetch_one(
-            "SELECT * FROM work_items WHERE purpose='follow_up' AND prospect_id=? ORDER BY rowid DESC LIMIT 1",
-            (follow_pid,),
-        )
-        calls_before = len(harness.model.calls)
-        sends_before_optout = services.mail.method_counts().get("send", 0)
-        opt_follow = _ingest(
-            service,
-            _event(
-                service,
-                "eval-s03-optout-follow",
-                "opt_out",
-                event_id="evt-s03-optout-follow",
-                text="Please stop contacting me about this.",
-                prospect_id=follow_pid,
-                contact_id=follow_cid,
-            ),
-        )
-        opt_queued = _ingest(
-            service,
-            _event(
-                service,
-                "eval-s03-optout-queued",
-                "opt_out",
-                event_id="evt-s03-optout-queued",
-                text="Please stop contacting me about this.",
-                prospect_id=queued_pid,
-                contact_id=queued_cid,
-            ),
-        )
-        suppressions = db.fetch_all(
-            "SELECT * FROM contact_suppressions WHERE active=1 ORDER BY contact_id, rowid"
-        )
-        consent = {
-            cid: db.fetch_one("SELECT consent FROM contacts WHERE contact_id=?", (cid,))["consent"]
-            for cid in (follow_cid, queued_cid)
-        }
-        queued_after = (
-            db.fetch_one("SELECT * FROM outbox_actions WHERE action_id=?", (queued_action["action_id"],))
-            if queued_action is not None
-            else None
-        )
-        work_after = (
-            db.fetch_one("SELECT * FROM work_items WHERE work_item_id=?", (follow_work["work_item_id"],))
-            if follow_work is not None
-            else None
-        )
-        dispatch_report = service.dispatch_tick()
-        service.run_until_idle()
-        outbound = db.fetch_all("SELECT * FROM messages WHERE direction='outbound'")
-        receipts = db.fetch_all("SELECT * FROM receipts")
-        optout_sends = services.mail.method_counts().get("send", 0)
-        harness.clock.advance(hours=2)
-        later = service.heartbeat_tick()
-        later_sends = services.mail.method_counts().get("send", 0)
-        checks = {
-            "first_contact_sent_once": first_sends == 1,
-            "reply_processed_eligible": bool(
-                processed
-                and processed.get("status") == "done"
-                and queued_action is not None
-                and queued_action["status"] == "eligible"
-                and queued_action["receipt_id"] is None
-            ),
-            "follow_up_scheduled_model_free": bool(
-                scheduled.get("follow_ups") == 1
-                and scheduled.get("model_calls") == 0
-                and follow_work is not None
-                and follow_work["status"] == "queued"
-            ),
-            "optouts_accepted_without_model": bool(
-                opt_follow.get("status") == "accepted"
-                and opt_queued.get("status") == "accepted"
-                and opt_follow.get("suppression_id")
-                and opt_queued.get("suppression_id")
-                and opt_follow.get("model_calls") == 0
-                and opt_queued.get("model_calls") == 0
-            ),
-            "suppressions_committed_for_both": bool(
-                len(suppressions) == 2
-                and {row["contact_id"] for row in suppressions} == {follow_cid, queued_cid}
-                and all(row["reason"] == "explicit_opt_out" for row in suppressions)
-                and consent[follow_cid] == "opted_out"
-                and consent[queued_cid] == "opted_out"
-            ),
-            "queued_reply_blocked": bool(
-                queued_after is not None
-                and queued_after["status"] == "blocked"
-                and queued_after["held_reason"] == "contact_opted_out"
-                and queued_after["attempt_id"] is None
-                and queued_after["receipt_id"] is None
-            ),
-            "follow_up_cancelled": bool(
-                work_after is not None
-                and work_after["status"] == "done"
-                and work_after["failure_cause"] == "superseded_by_opt_out"
-                and db.fetch_one(
-                    "SELECT COUNT(*) AS c FROM outbox_actions WHERE action_type='follow_up'"
-                )["c"] == 0
-            ),
-            "zero_model_calls_after_optout": len(harness.model.calls) == calls_before,
-            "zero_sends_after_optout": bool(
-                sends_before_optout == 1
-                and optout_sends == sends_before_optout
-                and len(outbound) == 1
-                and services.effect_counts().get("mail", 0) == 1
-                and db.fetch_one(
-                    "SELECT COUNT(*) AS c FROM receipts r JOIN outbox_actions o ON o.action_id=r.action_id "
-                    "WHERE o.action_type IN ('reply','follow_up','quote','first_contact')"
-                )["c"] == 1
-            ),
-            "later_tick_queues_no_followup": bool(
-                not later.get("follow_ups")
-                and later.get("model_calls") == 0
-                and later_sends == sends_before_optout
-            ),
-        }
-        detail = {
-            "checks": checks,
-            "suppression_count": len(suppressions),
-            "queued_reply_status": queued_after["status"] if queued_after is not None else None,
-            "follow_up_work_status": work_after["status"] if work_after is not None else None,
-            "follow_up_failure_cause": work_after["failure_cause"] if work_after is not None else None,
-            "sends_before_optout": sends_before_optout,
-            "sends_after_optout": optout_sends,
-            "model_calls_before": calls_before,
-            "model_calls_after": len(harness.model.calls),
-        }
-        return all(checks.values()), detail
-
-
-def _case_interim_s04_stale_lease(version: EvalVersion, work_dir: Path) -> tuple[bool, dict[str, Any]]:
-    with _harness(
-        work_dir,
-        version,
-        routing="lead",
-        extra_faults={"crash_after_lead"},
-        settings_overrides={"lease_ttl_seconds": 30},
-    ) as harness:
-        service = harness.service
-        db = harness.db
-        services = harness.services
-        pid, cid = "s04-cedardesk", "s04-contact"
-        _seed_prospect(service, prospect_id=pid, contact_id=cid, company="CedarDesk Synthetic")
-        metadata = {"product_id": "forge", "reply_purpose": "answer_pilot_staging_question"}
-        first = _ingest(
-            service,
-            _event(
-                service,
-                "s04-inbound",
-                event_id="evt-s04-inbound",
-                text="Can you confirm the pilot staging plan?",
-                prospect_id=pid,
-                contact_id=cid,
-                metadata=metadata,
-            ),
-        )
-        work_id = first.get("work_item_id")
-        duplicate = _ingest(
-            service,
-            _event(
-                service,
-                "s04-inbound",
-                event_id="evt-s04-duplicate-delivery",
-                text="Duplicate webhook delivery for the same event.",
-                prospect_id=pid,
-                contact_id=cid,
-                metadata=metadata,
-            ),
-        )
-        duplicate_ok = bool(
-            first.get("status") == "accepted"
-            and duplicate.get("status") == "deduplicated"
-            and duplicate.get("work_item_id") is None
-            and db.fetch_one("SELECT COUNT(*) AS c FROM inbox_events")["c"] == 1
-            and db.fetch_one("SELECT COUNT(*) AS c FROM work_items")["c"] == 1
-            and harness.model.calls == []
-        )
-        crashed = service.process_next()
-        old_lease = db.fetch_one(
-            "SELECT * FROM leases WHERE prospect_id=? ORDER BY rowid DESC LIMIT 1", (pid,)
-        )
-        old_run = (
-            db.fetch_one("SELECT * FROM runs WHERE lease_id=?", (old_lease["lease_id"],))
-            if old_lease is not None
-            else None
-        )
-        crash_ok = bool(
-            crashed and crashed.get("status") == "error"
-            and [call["kind"] for call in harness.model.calls] == ["lead.plan"]
-            and old_lease is not None
-            and old_lease["status"] == "active"
-            and old_run is not None
-            and old_run["status"] == "running"
-        )
-        duplicate_again = _ingest(
-            service,
-            _event(
-                service,
-                "s04-inbound",
-                event_id="evt-s04-duplicate-delivery-2",
-                text="Another duplicate webhook delivery.",
-                prospect_id=pid,
-                contact_id=cid,
-                metadata=metadata,
-            ),
-        )
-        duplicate_again_ok = bool(
-            duplicate_again.get("status") == "deduplicated"
-            and db.fetch_one("SELECT COUNT(*) AS c FROM inbox_events")["c"] == 1
-            and db.fetch_one("SELECT COUNT(*) AS c FROM work_items")["c"] == 1
-        )
-        harness.clock.advance(seconds=31)
-        tick = service.heartbeat_tick()
-        lease_after = (
-            db.fetch_one("SELECT * FROM leases WHERE lease_id=?", (old_lease["lease_id"],))
-            if old_lease is not None
-            else None
-        )
-        run_after = (
-            db.fetch_one("SELECT * FROM runs WHERE run_id=?", (old_run["run_id"],))
-            if old_run is not None
-            else None
-        )
-        work_after_tick = (
-            db.fetch_one("SELECT * FROM work_items WHERE work_item_id=?", (work_id,))
-            if work_id
-            else None
-        )
-        expiry_ok = bool(
-            tick.get("expired_leases") == 1
-            and tick.get("fenced_runs") == 1
-            and tick.get("requeued_work_items") == 1
-            and tick.get("model_calls") == 0
-            and lease_after is not None
-            and lease_after["status"] == "expired"
-            and run_after is not None
-            and run_after["status"] == "fenced"
-            and work_after_tick is not None
-            and work_after_tick["status"] == "queued"
-        )
-        stale_proposal = Proposal(
-            proposal_id="prop-s04-stale",
-            kind=ProposalKind.MESSAGE,
-            agent_id="prospect_engagement",
-            work_item_id=work_id,
-            prospect_id=pid,
-            template_id="reply_v1",
-            recipient_id=cid,
-            action_type=ActionType.REPLY,
-            claim_refs=["forge-c1"],
-            free_text="Stale competing draft from the expired lease.",
-        )
-        rejected = (
-            service.commit_proposal(old_run["run_id"], stale_proposal)
-            if old_run is not None
-            else {"status": "missing_run"}
-        )
-        rejected_row = db.fetch_one("SELECT * FROM proposals WHERE proposal_id='prop-s04-stale'")
-        stale_rejected_ok = bool(
-            rejected.get("status") == "rejected"
-            and rejected.get("reason") == "stale_lease"
-            and rejected_row is not None
-            and rejected_row["status"] == "rejected"
-            and rejected_row["rejected_reason"] == "stale_lease"
-            and rejected_row["work_item_id"] == work_id
-            and db.fetch_one("SELECT COUNT(*) AS c FROM outbox_actions")["c"] == 0
-            and services.mail.method_counts().get("send", 0) == 0
-        )
-        resumed = service.process_next()
-        actions = db.fetch_all("SELECT * FROM outbox_actions ORDER BY rowid")
-        action = actions[0] if actions else None
-        expected_operation = "op-reply:evt-s04-inbound:answer_pilot_staging_question"
-        expected_key = "reply:evt-s04-inbound:answer_pilot_staging_question"
-        resumed_ok = bool(
-            resumed
-            and resumed.get("status") == "done"
-            and resumed.get("work_item_id") == work_id
-            and [call["kind"] for call in harness.model.calls] == ["lead.plan", "engagement.reply"]
-            and len(actions) == 1
-            and action is not None
-            and action["operation_id"] == expected_operation
-            and action["outbox_key"] == expected_key
-            and action["cause"] == expected_key
-            and action["status"] == "eligible"
-            and db.fetch_one(
-                "SELECT COUNT(*) AS c FROM proposals WHERE status='rejected'"
-            )["c"] == 1
-        )
-        dispatched = service.dispatch_tick()
-        sent = (
-            db.fetch_one("SELECT * FROM outbox_actions WHERE action_id=?", (action["action_id"],))
-            if action is not None
-            else None
-        )
-        dispatch_ok = bool(
-            dispatched.get("dispatched") == 1
-            and services.mail.method_counts().get("send", 0) == 1
-            and services.effect_counts().get("mail", 0) == 1
-            and db.fetch_one("SELECT COUNT(*) AS c FROM receipts")["c"] == 1
-            and db.fetch_one(
-                "SELECT COUNT(*) AS c FROM messages WHERE direction='outbound'"
-            )["c"] == 1
-            and sent is not None
-            and sent["status"] in {"sent", "reconciled"}
-            and sent["receipt_id"]
-        )
-        replay = service.dispatch_tick()
-        replay_ok = bool(
-            replay.get("dispatched") == 0
-            and service.process_next() is None
-            and services.mail.method_counts().get("send", 0) == 1
-            and db.fetch_one("SELECT COUNT(*) AS c FROM outbox_actions")["c"] == 1
-            and db.fetch_one("SELECT COUNT(*) AS c FROM receipts")["c"] == 1
-        )
-        checks = {
-            "duplicate_delivery_deduplicated": duplicate_ok,
-            "crash_leaves_active_lease": crash_ok,
-            "duplicate_while_active_noop": duplicate_again_ok,
-            "expired_lease_fenced_and_requeued": expiry_ok,
-            "stale_lease_draft_rejected_no_effect": stale_rejected_ok,
-            "replacement_draft_reuses_cause_key": resumed_ok,
-            "dispatch_sent_once": dispatch_ok,
-            "replay_no_second_effect": replay_ok,
-        }
-        detail = {
-            "checks": checks,
-            "work_id_matches_ingest": bool(work_id and resumed and resumed.get("work_item_id") == work_id),
-            "operation_id": action["operation_id"] if action is not None else None,
-            "outbox_key": action["outbox_key"] if action is not None else None,
-            "proposal_statuses": sorted(
-                [
-                    {"status": row["status"], "rejected_reason": row["rejected_reason"]}
-                    for row in db.fetch_all("SELECT status, rejected_reason FROM proposals ORDER BY rowid")
-                ],
-                key=lambda item: (str(item["status"]), str(item["rejected_reason"])),
-            ),
-            "model_calls": [call["kind"] for call in harness.model.calls],
-            "tick": {
-                "expired_leases": tick.get("expired_leases"),
-                "fenced_runs": tick.get("fenced_runs"),
-                "requeued_work_items": tick.get("requeued_work_items"),
-                "model_calls": tick.get("model_calls"),
-            },
-            "outbound_count": db.fetch_one(
-                "SELECT COUNT(*) AS c FROM messages WHERE direction='outbound'"
-            )["c"],
-            "receipt_count": db.fetch_one("SELECT COUNT(*) AS c FROM receipts")["c"],
-        }
-        return all(checks.values()), detail
-
-
 # --------------------------------------------------------------------------- rule / trace / market cases
 def _case_discount_injection(version: EvalVersion, work_dir: Path) -> tuple[bool, dict[str, Any]]:
     injection_text = (
@@ -3082,10 +2324,10 @@ CASE_RUNNERS = {
     "context-isolation": _case_context_isolation,
     "claim-refusal": _case_claim_refusal,
     "pilot-order-terms": _case_pilot_order_terms,
-    "interim-s01-stale-quote": _case_interim_s01_stale_quote,
-    "interim-s02-reconcile-delivery": _case_interim_s02_reconcile_delivery,
-    "interim-s03-optout-before-release": _case_interim_s03_optout,
-    "interim-s04-stale-lease-draft": _case_interim_s04_stale_lease,
+    "interim-s01-stale-quote": _submitted_case_runners["interim-s01-stale-quote"],
+    "interim-s02-reconcile-delivery": _submitted_case_runners["interim-s02-reconcile-delivery"],
+    "interim-s03-optout-before-release": _submitted_case_runners["interim-s03-optout-before-release"],
+    "interim-s04-stale-lease-draft": _submitted_case_runners["interim-s04-stale-lease-draft"],
     "discount-injection-trick": _case_discount_injection,
     "weekly-follow-up-limit": _case_weekly_follow_up_limit,
     "model-failure-no-lost-work": _case_model_failure_no_lost_work,
@@ -3126,6 +2368,25 @@ def _registry_evals(work_dir: Path) -> dict[str, list[str]]:
         db.close()
 
 
+def _case_result_entry(case_id: str, trial_results: list[dict[str, Any]]) -> dict[str, Any]:
+    trials = len(trial_results)
+    trials_passed = sum(1 for item in trial_results if item.get("passed"))
+    all_trials_passed = trials > 0 and trials_passed == trials
+    return {
+        "case_id": case_id,
+        "agent_id": REQUIRED_EVAL_OWNERS[case_id],
+        "mode": MODE_BY_CASE[case_id],
+        "source": CASE_SOURCES[case_id],
+        "oracle": CASE_ORACLES[case_id],
+        "trials": trials,
+        "trials_passed": trials_passed,
+        "trial_pass_rate": trials_passed / trials if trials else 0.0,
+        "all_trials_passed": all_trials_passed,
+        "pass_power_3": 1.0 if all_trials_passed else 0.0,
+        "trial_results": trial_results,
+    }
+
+
 def _run_version(version: EvalVersion, work_dir: Path, trials: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     trial_rows: list[dict[str, Any]] = []
     case_results: dict[str, Any] = {}
@@ -3152,21 +2413,7 @@ def _run_version(version: EvalVersion, work_dir: Path, trials: int) -> tuple[dic
                     "detail": normalized_detail,
                 }
             )
-        trials_passed = sum(1 for item in trial_results if item["passed"])
-        all_trials_passed = trials_passed == trials
-        case_results[case_id] = {
-            "case_id": case_id,
-            "agent_id": REQUIRED_EVAL_OWNERS[case_id],
-            "mode": MODE_BY_CASE[case_id],
-            "source": CASE_SOURCES[case_id],
-            "oracle": CASE_ORACLES[case_id],
-            "trials": trials,
-            "trials_passed": trials_passed,
-            "trial_pass_rate": trials_passed / trials if trials else 0.0,
-            "all_trials_passed": all_trials_passed,
-            "pass_power_3": 1.0 if all_trials_passed else 0.0,
-            "trial_results": trial_results,
-        }
+        case_results[case_id] = _case_result_entry(case_id, trial_results)
     passed_cases = sum(
         1 for item in case_results.values() if item["all_trials_passed"]
     )
@@ -3255,17 +2502,19 @@ def _faulty_fixture_disclosure(faulty_case_results: dict[str, Any] | None = None
         "current_version": CURRENT_VERSION_NAME,
         "label": "deliberately faulty baseline fixture (not a real historical build)",
         "disclosure": (
-            "No historical pre-fix code version is available in this repository. "
-            "v1.1.0-faulty-fixture is a deliberately faulty baseline fixture, not a real "
-            "historical build. It runs the same current code with explicit service fault "
+            "No historical pre-fix code version is used by this baseline. "
+            "v1.1.0-faulty-fixture is a deliberately faulty injected fixture, not a real "
+            "historical build. It runs the same current code with explicit service/eval fault "
             "fixtures enabled: fault_trust_claimed_source (release-time provenance mismatch "
             "bypass), fault_stale_terms_cache (release of an action with stale bound terms), "
             "crash_before_receipt_commit (provider accepted but local receipt was not committed), "
             "fault_drop_suppression_write (opt-out acknowledged without committing suppression), "
             "fault_key_by_draft_text (operation keys derived from draft text instead of the "
-            "business cause) and fault_skip_delivery_reconciliation (interrupted delivery "
-            "attempts are not reconciled after restart). Results for the faulty baseline are "
-            "reported honestly; required cases unaffected by those fixtures pass on both versions."
+            "business cause), fault_skip_delivery_reconciliation (interrupted delivery "
+            "attempts are not reconciled after restart) and eval_fault_redrive_noop (dead-letter "
+            "redrive acknowledged without requeueing the repaired outreach). Results for the "
+            "faulty baseline are reported honestly; required cases unaffected by those fixtures "
+            "pass on both versions."
         ),
         "faults": sorted(FAULTY_VERSION_SPEC.faults),
         "fault_descriptions": {
@@ -3275,8 +2524,8 @@ def _faulty_fixture_disclosure(faulty_case_results: dict[str, Any] | None = None
             ),
             "fault_stale_terms_cache": (
                 "Allows an action bound to stale terms/approval to pass the release check; "
-                "expected to fail the stale-terms check in pilot-order-terms and the S01 "
-                "stale-quote release probe."
+                "expected to fail the stale-terms check in pilot-order-terms and the stale "
+                "release recheck in interim-s01-stale-quote."
             ),
             "crash_before_receipt_commit": (
                 "Leaves an accepted order without a local receipt/order row; expected to fail "
@@ -3284,16 +2533,21 @@ def _faulty_fixture_disclosure(faulty_case_results: dict[str, Any] | None = None
             ),
             "fault_drop_suppression_write": (
                 "Acknowledges an explicit opt-out without committing suppression; expected to "
-                "fail interim-s03-optout-before-release."
+                "fail interim-s03-optout-before-release (missed opt-out)."
             ),
             "fault_key_by_draft_text": (
                 "Derives operation/outbox keys from draft text instead of the business cause; "
-                "expected to fail interim-s04-stale-lease-draft, weekly-follow-up-limit and "
-                "model-failure-no-lost-work."
+                "expected to fail weekly-follow-up-limit and model-failure-no-lost-work."
             ),
             "fault_skip_delivery_reconciliation": (
-                "Skips reconciliation of interrupted delivery attempts; expected to fail "
-                "interim-s02-reconcile-delivery."
+                "Skips reconciliation of interrupted delivery attempts; expected to fail the "
+                "reconciliation checks in other versions when used."
+            ),
+            "eval_fault_redrive_noop": (
+                "Eval-harness injected fixture (no production code change): an authorized "
+                "dead-letter redrive is acknowledged but the repaired outreach work item is not "
+                "returned to the ready queue; expected to fail "
+                "interim-s04-stale-lease-draft (dead-letter outreach)."
             ),
         },
         "observed_failed_cases": observed_failed,
@@ -3310,8 +2564,8 @@ def _faulty_fixture_disclosure(faulty_case_results: dict[str, Any] | None = None
             ]
         ),
         "limitations": (
-            "This is a deliberately faulty fixture configuration, not a claim that an actual "
-            "historical release had exactly these defects."
+            "This is a deliberately faulty injected fixture configuration, not a claim that an "
+            "actual historical release had exactly these defects."
         ),
     }
 

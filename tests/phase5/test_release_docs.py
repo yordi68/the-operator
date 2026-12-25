@@ -92,6 +92,11 @@ def test_generated_docs_keep_known_gaps_interim_results_and_no_raw_dumps(tmp_pat
         "interim-s04-stale-lease-draft",
     ):
         assert case_id in failures
+    assert "The quote that outlived its price (stale price from cache)" in failures
+    assert "The gate that let the sends through (gate bypass)" in failures
+    assert "The opt-out that never landed (missed opt-out)" in failures
+    assert "The dead-letter outreach (dead-letter outreach)" in failures
+    assert "injected faulty fixture" in failures
     assert "## Model failures (Phase 8)" in failures
     assert "## Safety limits (Phase 9)" in failures
     assert "Routing comparison: `{" not in failures
@@ -110,3 +115,17 @@ def test_generated_docs_keep_known_gaps_interim_results_and_no_raw_dumps(tmp_pat
     for name, path in docs.items():
         assert "artifacts/phase4" not in path.read_text(encoding="utf-8"), name
         assert "plan/implementation-plan.md" not in path.read_text(encoding="utf-8"), name
+
+
+def test_before_baseline_label_uses_recorded_commit_or_injected_label():
+    from operator_agent.release_docs import _before_baseline_label
+
+    disclosure = {
+        "case_baselines": {
+            "real-case": {"kind": "earlier_commit", "commit": "abcdef1234567890"},
+            "injected-case": {"kind": "injected_fault_fixture"},
+        }
+    }
+    assert _before_baseline_label(disclosure, "real-case") == "earlier commit `abcdef1`"
+    assert _before_baseline_label(disclosure, "injected-case") == "injected faulty fixture"
+    assert _before_baseline_label({}, "anything") == "injected faulty fixture"
