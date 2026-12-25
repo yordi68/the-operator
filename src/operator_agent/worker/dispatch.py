@@ -268,21 +268,17 @@ class DispatchMixin:
             max_follow_ups_per_week=max_follow_ups_per_week,
             follow_up_window_days=follow_up_window_days,
         )
-        outcome = recheck_release(inp)
-        if outcome.allowed:
-            return outcome
-        # Explicitly labeled fault fixtures reproduce pre-fix revisions for evals.
-        if "fault_ignore_suppression_at_release" in self.faults and outcome.reason in {
-            "contact_opted_out", "contact_on_hold",
-        }:
-            return ReleaseOutcome(True, "release_allowed_fault_fixture")
-        if "fault_trust_claimed_source" in self.faults and outcome.reason == "provenance_mismatch":
-            return ReleaseOutcome(True, "release_allowed_fault_fixture")
-        if "fault_stale_terms_cache" in self.faults and outcome.reason in {
-            "stale_price_version", "approval_stale", "approval_version_mismatch", "approval_price_mismatch",
-        }:
-            return ReleaseOutcome(True, "release_allowed_fault_fixture")
-        return outcome
+        return recheck_release(inp)
+
+    def _before_receipt_commit(
+        self, action_id: str, attempt_id: str, action: dict[str, Any], now_iso: str
+    ) -> str | None:
+        """Test/eval seam after provider acceptance and before receipt commit."""
+        return None
+
+    def _skip_attempt_reconciliation(self, attempt: dict[str, Any]) -> bool:
+        """Test/eval seam; production reconciles every interrupted attempt."""
+        return False
 
     # ------------------------------------------------------------------ dispatch
     def dispatch_tick(self) -> dict[str, Any]:
@@ -936,20 +932,9 @@ class DispatchMixin:
                 )
             return "ambiguous"
 
-        # Explicitly labeled crash fault: provider accepted but local receipt was not committed.
-        if "crash_before_receipt_commit" in self.faults:
-            self.faults.discard("crash_before_receipt_commit")
-            with self._write_tx() as conn:
-                conn.execute(
-                    "UPDATE attempts SET owner_id=NULL, lease_expires_at=NULL, updated_at=? WHERE attempt_id=?",
-                    (now_iso, attempt_id),
-                )
-            self._trace_now(
-                TraceKind.ERROR, action_id=action_id, work_item_id=action["work_item_id"],
-                prospect_id=action["prospect_id"],
-                data={"event": "crash_before_receipt_commit", "attempt_id": attempt_id, "external_call": True},
-            )
-            return "ambiguous"
+        hook_result = self._before_receipt_commit(action_id, attempt_id, action, now_iso)
+        if hook_result is not None:
+            return hook_result
         try:
             self._commit_receipt(action_id, attempt_id, result_data, source="response", reconciled=False)
         except Exception as exc:  # noqa: BLE001 - commit failure leaves attempt started for reconciliation
@@ -1129,12 +1114,7 @@ class DispatchMixin:
         now = self._now()
         for attempt_row in attempts:
             attempt = dict(attempt_row)
-            # Explicitly labeled fault fixture: a pre-fix revision did not
-            # reconcile interrupted delivery attempts after restart.
-            if (
-                "fault_skip_delivery_reconciliation" in self.faults
-                and attempt.get("adapter") == "delivery"
-            ):
+            if self._skip_attempt_reconciliation(attempt):
                 continue
             action_row = self.db.fetch_one(
                 "SELECT * FROM outbox_actions WHERE action_id=?", (attempt["action_id"],)

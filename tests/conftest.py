@@ -28,6 +28,7 @@ from operator_agent.contracts import InboundEvent
 from operator_agent.core.clock import DeterministicClock
 from operator_agent.model.scripted import ScriptedModel
 from operator_agent.persistence.db import Database
+from operator_agent.worker.fault_doubles import FaultyOperatorService
 from operator_agent.worker.service import OperatorService
 
 START = datetime(2026, 12, 23, 12, tzinfo=UTC)
@@ -281,7 +282,7 @@ def make_harness(tmp_path):
             settings = Settings(**overrides)
         settings.ensure_dirs()
         db = Database(settings.db_path)
-        service = OperatorService(
+        service = FaultyOperatorService(
             db=db,
             services=services,
             model=model,

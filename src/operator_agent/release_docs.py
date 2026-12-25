@@ -1729,8 +1729,10 @@ def render_architecture(ev: ReleaseEvidence) -> str:
         "the `local` profile; non-local profiles refuse default tokens (`api.py:204-243`, "
         "`config.py:132-144`).",
         "- **Dispatch and recovery:** Each dispatch attempt is claimed with an owner id and a "
-        "120 s lease (`worker/dispatch.py:32-35, 1154-1160`); temporary dispatch/lookup "
-        "failures retry with exponential backoff from 5 s to 3600 s (`dispatch.py:52-61`), "
+        "120 s lease (`worker/dispatch.py:DISPATCH_ATTEMPT_LEASE_SECONDS`, `_dispatch_owner_id`); "
+        "temporary dispatch/lookup failures retry with exponential backoff from 5 s to 3600 s "
+        "(`worker/dispatch.py:DISPATCH_RETRY_BASE_SECONDS`, `DISPATCH_RETRY_MAX_SECONDS`, "
+        "`_dispatch_retry_delay`), "
         "and held retryable actions are re-driven when backoff elapses. Attempts are recorded "
         "before adapter calls; ambiguous responses reconcile by lookup or Forge `order_status` "
         "on the stable `order_id`; duplicate deliveries are deduped by "

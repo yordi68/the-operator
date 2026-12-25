@@ -28,12 +28,41 @@ SPLIT_MODULES = [
     "outbox.py",
     "service.py",
 ]
+SCAN_MODULES = SPLIT_MODULES + ["dispatch.py", "fault_doubles.py"]
 
 # Differences that are deliberate and required to keep existing tests/wiring.
 INTENTIONAL_DIFFERENCES = {
-    "_run_forget_scrub": (
+    "method:_run_forget_scrub": (
         "uses worker.service.scrub_files at call time so tests monkeypatching "
         "operator_agent.worker.service.scrub_files still affect the moved method"
+    ),
+    "method:__init__": (
+        "removed the faults parameter/attribute from OperatorService; fault state "
+        "moved to worker/fault_doubles.py FaultyOperatorService"
+    ),
+    "method:ingest_event": (
+        "fault_drop_suppression_write branch replaced by the "
+        "_should_commit_opt_out_suppression seam overridden in FaultyOperatorService"
+    ),
+    "method:_run_lead_plan": (
+        "crash_after_lead branch moved to FaultyOperatorService._run_lead_plan override"
+    ),
+    "method:_run_structured_model": (
+        "crash_after_graph branch moved to FaultyOperatorService._run_structured_model override"
+    ),
+    "method:_derive_operation_keys": (
+        "fault_key_by_draft_text branch moved to FaultyOperatorService._derive_operation_keys override"
+    ),
+    "dispatch:method:DispatchMixin._release_check": (
+        "fault release-check branches moved to FaultyOperatorService._release_check override"
+    ),
+    "dispatch:method:DispatchMixin._dispatch_action": (
+        "crash_before_receipt_commit branch moved to the _before_receipt_commit seam "
+        "overridden in FaultyOperatorService"
+    ),
+    "dispatch:method:DispatchMixin.reconcile_attempts": (
+        "fault_skip_delivery_reconciliation branch moved to the _skip_attempt_reconciliation "
+        "seam overridden in FaultyOperatorService"
     ),
 }
 
@@ -156,10 +185,35 @@ def _all_new_defs():
     return defs
 
 
+def _new_defs_for_module(filename: str, *, qualified: bool = False):
+    source = (WORKER_DIR / filename).read_text()
+    tree = ast.parse(source)
+    defs = {}
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            defs[f"func:{node.name}"] = [(filename, _dump(node))]
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = []
+            if isinstance(node, ast.Assign):
+                targets = [t.id for t in node.targets if isinstance(t, ast.Name)]
+            elif isinstance(node.target, ast.Name):
+                targets = [node.target.id]
+            for name in targets:
+                defs[f"const:{name}"] = [(filename, _dump(node))]
+        elif isinstance(node, ast.ClassDef):
+            prefix = f"{node.name}." if qualified else ""
+            for member in node.body:
+                if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    defs.setdefault(f"method:{prefix}{member.name}", []).append(
+                        (filename, _dump(member))
+                    )
+    return defs
+
+
 def _check_undefined_names() -> list[str]:
     problems: list[str] = []
     builtin = set(dir(builtins))
-    for filename in SPLIT_MODULES:
+    for filename in SCAN_MODULES:
         path = WORKER_DIR / filename
         source = path.read_text()
         table = symtable.symtable(source, str(path), "exec")
@@ -212,15 +266,18 @@ def main() -> int:
     original = _git_source(before, "src/operator_agent/worker/service.py")
     old_defs = _module_defs(original)
     old_defs.update(_class_methods(original))
-    new_defs = _all_new_defs()
-
-    # Also include the original exception classes' methods under qualified keys.
-    old_exception_methods = {
-        f"method:{cls}.{meth}": dump
-        for key, dump in old_defs.items()
-        if key.startswith("method:") and "." in key
-        for cls, meth in [key[len("method:"):].split(".", 1)]
+    dispatch_original = _git_source(before, "src/operator_agent/worker/dispatch.py")
+    old_dispatch_defs = {
+        key: value
+        for key, value in _module_defs(dispatch_original).items()
+        if not key.startswith("class:")
     }
+    old_dispatch_defs.update(_class_methods(dispatch_original, service_class="__none__"))
+    new_defs = _all_new_defs()
+    new_dispatch_defs = _new_defs_for_module("dispatch.py", qualified=True)
+    new_defs.update({f"dispatch:{k}": v for k, v in new_dispatch_defs.items()})
+    old_dispatch_defs = {k: v for k, v in old_dispatch_defs.items()}
+    old_defs.update({f"dispatch:{k}": v for k, v in old_dispatch_defs.items()})
 
     problems: list[str] = []
     missing: list[str] = []
@@ -242,7 +299,7 @@ def main() -> int:
             identical += 1
         else:
             changed.append((key, f"{filename}"))
-            name = key.split(":", 1)[1]
+            name = key if key in INTENTIONAL_DIFFERENCES else key.split(":", 1)[1]
             if name in INTENTIONAL_DIFFERENCES:
                 intentional.append(f"{key} ({filename}): {INTENTIONAL_DIFFERENCES[name]}")
             else:
@@ -252,8 +309,11 @@ def main() -> int:
     missing.extend(_check_public_names(before))
 
     print(f"before ref: {before}")
-    print(f"module-level functions/constants/classes compared: {sum(1 for k in old_defs if not k.startswith('method:'))}")
-    print(f"class methods compared: {sum(1 for k in old_defs if k.startswith('method:'))}")
+    def _is_method(key: str) -> bool:
+        return key.startswith("method:") or ":method:" in key
+
+    print(f"module-level functions/constants/classes compared: {sum(1 for k in old_defs if not _is_method(k))}")
+    print(f"class methods compared: {sum(1 for k in old_defs if _is_method(k))}")
     print(f"identical AST bodies: {identical}")
     print(f"intentional differences ({len(intentional)}):")
     for line in intentional:

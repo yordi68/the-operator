@@ -942,9 +942,6 @@ class ExecutionMixin:
                     "graph_run_id": result.graph_run_id,
                 },
             )
-        if "crash_after_lead" in self.faults:
-            self.faults.discard("crash_after_lead")
-            raise RuntimeError("simulated crash after lead checkpoint")
         return delegation
 
     def _allowed_proposal_kinds(self, agent) -> set[str]:
@@ -1184,9 +1181,6 @@ class ExecutionMixin:
         ctrl_after = self._control()
         if ctrl_after["stopped"] or int(ctrl_after["control_version"]) != int(run["control_version"]):
             raise FencedRun("control_version_changed")
-        if "crash_after_graph" in self.faults:
-            self.faults.discard("crash_after_graph")
-            raise RuntimeError("simulated crash after graph checkpoint")
         return result
 
     def _record_agent_run_trace(self, run, work, agent_id: str, task_kind: str, variant: str | None, result: RuntimeResult) -> None:

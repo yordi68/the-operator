@@ -38,6 +38,11 @@ from .model.scripted import ScriptedModel
 from .persistence.db import Database
 from .worker.service import CommandRejected, OperatorService
 
+try:  # earlier commits (used for real before results) have no fault_doubles module
+    from .worker.fault_doubles import FaultyOperatorService
+except Exception:  # pragma: no cover - availability depends on the source tree
+    FaultyOperatorService = None
+
 EVALUATION_START = datetime(2026, 12, 23, 12, 0, 0, tzinfo=UTC)
 
 
@@ -213,15 +218,20 @@ def _harness(
     db = Database(":memory:")
     db.migrate()
     faults_for_service = _faults_for(version) | set(extra_faults or set())
-    service = OperatorService(
-        db=db,
-        services=services,
-        model=model,
-        settings=settings,
-        faults=faults_for_service,
-        routing=routing,
-        auto_migrate=False,
-    )
+    service_kwargs = {
+        "db": db,
+        "services": services,
+        "model": model,
+        "settings": settings,
+        "routing": routing,
+        "auto_migrate": False,
+    }
+    if faults_for_service and FaultyOperatorService is not None:
+        service = FaultyOperatorService(faults=faults_for_service, **service_kwargs)
+    else:
+        if faults_for_service:
+            service_kwargs["faults"] = faults_for_service
+        service = OperatorService(**service_kwargs)
     if hasattr(service, "agent_runtime"):
         fast_runtime = FastEvalRuntime(model)
         service.agent_runtime = fast_runtime

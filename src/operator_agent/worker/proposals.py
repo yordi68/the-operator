@@ -1,7 +1,6 @@
 """Proposal commit mixin: typed proposal commit and policy decisions."""
 from __future__ import annotations
 
-import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -612,9 +611,6 @@ class ProposalCommitMixin:
     def _derive_operation_keys(
         self, proposal: Proposal, work: dict[str, Any], work_payload: dict[str, Any], *, product_id: str | None
     ) -> tuple[str, str]:
-        if "fault_key_by_draft_text" in self.faults:
-            digest = hashlib.sha256((proposal.free_text or "").encode("utf-8")).hexdigest()[:12]
-            return f"op-draft-{digest}", f"draft_text_sha256:{digest}"
         if work_payload.get("original_operation_id") and work_payload.get("original_outbox_key"):
             return work_payload["original_operation_id"], work_payload["original_outbox_key"]
         if work_payload.get("operation_id") and work_payload.get("outbox_key"):

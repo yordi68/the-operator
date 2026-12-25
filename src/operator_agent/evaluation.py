@@ -39,6 +39,7 @@ from .persistence.db import Database, iso, parse_iso
 from .registries.defaults import AGENTS_DEFAULT
 from .registries.store import next_version
 from .runtime.deep_agents_runtime import RuntimeResult
+from .worker.fault_doubles import FaultyOperatorService
 from .worker.service import CommandRejected, OperatorService
 from . import eval_submitted as _eval_submitted
 
@@ -475,7 +476,7 @@ def _single_agent_entry() -> dict[str, Any]:
     }
 
 
-class _SingleAgentOperatorService(OperatorService):
+class _SingleAgentOperatorService(FaultyOperatorService):
     """Eval-only service that runs every work item through one generalist agent."""
 
     def __init__(self, **kwargs: Any) -> None:
@@ -566,16 +567,21 @@ def _harness(
     model = model or ScriptedModel()
     db = Database(":memory:")
     db.migrate()
-    service_cls = _SingleAgentOperatorService if single_agent else OperatorService
-    service = service_cls(
-        db=db,
-        services=services,
-        model=model,
-        settings=settings,
-        faults=set(version.faults) | set(extra_faults or set()),
-        routing=routing,
-        auto_migrate=False,
-    )
+    faults = set(version.faults) | set(extra_faults or set())
+    service_kwargs = {
+        "db": db,
+        "services": services,
+        "model": model,
+        "settings": settings,
+        "routing": routing,
+        "auto_migrate": False,
+    }
+    if single_agent:
+        service = _SingleAgentOperatorService(faults=faults, **service_kwargs)
+    elif faults:
+        service = FaultyOperatorService(faults=faults, **service_kwargs)
+    else:
+        service = OperatorService(**service_kwargs)
     fast_runtime = EvaluationRuntime(model)
     service.agent_runtime = fast_runtime
     service.runtime = fast_runtime

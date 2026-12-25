@@ -125,7 +125,6 @@ class OperatorService(
         settings: Settings | None = None,
         registry: RegistryStore | None = None,
         auth: FakeAuthProvider | None = None,
-        faults: set[str] | None = None,
         routing: str = "direct",
         auto_migrate: bool = True,
         wall_clock=None,
@@ -138,7 +137,6 @@ class OperatorService(
         self.wall_clock = wall_clock
         self.model = model
         self.settings = settings or Settings()
-        self.faults: set[str] = set(faults or [])
         self.routing = routing  # "direct" (routine replies to Engagement) or "lead"
         if auto_migrate:
             self.db.migrate()

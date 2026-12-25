@@ -258,6 +258,10 @@ class IntakeMixin:
                 observed_at=self._now_iso(),
             )
 
+    def _should_commit_opt_out_suppression(self) -> bool:
+        """Test/eval seam; production always commits explicit opt-out suppression."""
+        return True
+
     def ingest_event(self, event: InboundEvent, source_token: str | None = None) -> dict[str, Any]:
         if source_token is not None and not self.auth.verify_event_source(source_token):
             # Unauthenticated deliveries must not write any state or trace rows.
@@ -383,8 +387,7 @@ class IntakeMixin:
 
             if explicit_opt_out:
                 suppression_id = self._id("sup")
-                # A deliberate fault fixture: the pre-fix revision acknowledged without committing suppression.
-                if "fault_drop_suppression_write" not in self.faults:
+                if self._should_commit_opt_out_suppression():
                     conn.execute(
                         "INSERT INTO contact_suppressions(suppression_id, contact_id, scope, reason, source_event_id, "
                         "committed_at, active, evidence) VALUES(?,?,?,?,?,?,1,?)",
@@ -485,7 +488,7 @@ class IntakeMixin:
                             conn, opp_row["opportunity_id"],
                             fields=fields,
                         )
-                if "fault_drop_suppression_write" in self.faults:
+                if not self._should_commit_opt_out_suppression():
                     suppression_id = None
                 self._trace(
                     conn,
