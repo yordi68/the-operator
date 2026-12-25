@@ -912,12 +912,112 @@ def render_failures(ev: ReleaseEvidence) -> str:
     ]
     return "\n".join(lines)
 
+def _registry_entries(ev: ReleaseEvidence) -> tuple[dict[str, Any], bool]:
+    registry = ev.registry or {}
+    if registry.get("agents") and registry.get("products"):
+        return registry, False
+    from .registries.defaults import (
+        AGENTS_DEFAULT,
+        INSTRUCTIONS_DEFAULT,
+        OWNER_DEFAULT,
+        PRODUCTS_DEFAULT,
+    )
+
+    return (
+        {
+            "owner": OWNER_DEFAULT,
+            "owner_version": OWNER_DEFAULT.get("version"),
+            "products": PRODUCTS_DEFAULT,
+            "agents": AGENTS_DEFAULT,
+            "instructions": INSTRUCTIONS_DEFAULT,
+        },
+        True,
+    )
+
+
+def _context_measurements(root: Path) -> dict[tuple[str, str, str], dict[str, Any]]:
+    groups: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for row in _load_traces(root):
+        if row.get("kind") != "context_assembled":
+            continue
+        data = row.get("data") if isinstance(row.get("data"), dict) else {}
+        key = (
+            str(row.get("agent_id") or data.get("agent_id") or "unknown"),
+            str(data.get("task_kind") or "unknown"),
+            str(data.get("variant") or ""),
+        )
+        bucket = groups.setdefault(
+            key, {"runs": 0, "max": 0, "sum": 0, "budget": None, "compacted": 0}
+        )
+        tokens = int(data.get("measured_tokens") or 0)
+        bucket["runs"] += 1
+        bucket["max"] = max(bucket["max"], tokens)
+        bucket["sum"] += tokens
+        if data.get("budget_tokens"):
+            bucket["budget"] = int(data["budget_tokens"])
+        if data.get("compacted"):
+            bucket["compacted"] += 1
+    return groups
+
+
+def _agent_measurement(
+    measurements: dict[tuple[str, str, str], dict[str, Any]], agent_id: str
+) -> dict[str, Any] | None:
+    rows = [value for (agent, _, _), value in measurements.items() if agent == agent_id]
+    if not rows:
+        return None
+    runs = sum(row["runs"] for row in rows)
+    return {
+        "runs": runs,
+        "max": max(row["max"] for row in rows),
+        "avg": round(sum(row["sum"] for row in rows) / runs, 1) if runs else 0.0,
+        "compacted": sum(row["compacted"] for row in rows),
+        "budgets": sorted({row["budget"] for row in rows if row["budget"]}),
+    }
+
+
+def _current_version(ev: ReleaseEvidence) -> str:
+    disclosure = (ev.evals or {}).get("faulty_fixture_disclosure") or {}
+    return str(disclosure.get("current_version") or "v1.2.0")
+
+
+def _routing_metrics(ev: ReleaseEvidence) -> dict[str, Any]:
+    evals = ev.evals or {}
+    comparison = evals.get("comparison_metrics") or {}
+    current = _current_version(ev)
+    metrics = (comparison.get("by_version") or {}).get(current) or {}
+    if not metrics:
+        metrics = (
+            ((evals.get("versions") or {}).get(current) or {}).get("comparison_metrics") or {}
+        )
+    if not metrics and (comparison.get("direct") or comparison.get("lead")):
+        metrics = comparison
+    return metrics if isinstance(metrics, dict) else {}
+
+
+def _case_phrase(ev: ReleaseEvidence, case_id: str) -> str:
+    passed, total, _ = _case_passed_trials(ev.evals, _current_version(ev), case_id)
+    if total == 0:
+        return f"`{case_id}` not recorded"
+    return f"`{case_id}` {passed}/{total} trials"
+
+
+def _budget_text(agent: dict[str, Any]) -> str:
+    recipe = agent.get("context_recipe") or {}
+    base = recipe.get("budget_tokens")
+    variants = recipe.get("variants") or {}
+    if variants:
+        return f"{base} ({', '.join(f'{k} {v}' for k, v in sorted(variants.items()))})"
+    return str(base)
+
+
 def render_context(ev: ReleaseEvidence) -> str:
-    registry = ev.registry
+    registry, using_defaults = _registry_entries(ev)
     owner = registry.get("owner") or {}
     agents = registry.get("agents") or []
     products = registry.get("products") or []
     instructions = registry.get("instructions") or []
+    measurements = _context_measurements(ev.root)
     snapshots = [
         (item.get("week"), item.get("entry_count"), item.get("at")) for item in ev.memory
     ]
@@ -934,30 +1034,147 @@ def render_context(ev: ReleaseEvidence) -> str:
         "invocation assembles a fresh scoped context from SQLite; no agent sees another "
         "prospect's thread, and prospect text is data rather than instructions.",
         "",
-        "## Active registry revision",
-        "",
-        f"- Owner: {owner.get('display_name')} (`{owner.get('owner_id')}`) version "
-        f"`{registry.get('owner_version')}`.",
-        f"- Registered products: {product_labels}.",
-        f"- Registered agents: {agent_labels}.",
-        f"- Registered templates: {len(instructions)}; owner rules: {len(owner.get('rules') or [])}.",
-        "",
-        "## Role recipes, tools and boundaries",
-        "",
-        "| Agent | Version | Context sources | Budget | Memory reads/writes | Tools |",
-        "|---|---|---|---|---|---|",
     ]
+    if using_defaults:
+        lines.extend(
+            [
+                "Registry database was not supplied for this generation; the registry "
+                "sections below show the repository defaults in `registries/defaults.py`.",
+                "",
+            ]
+        )
+    lines.extend(
+        [
+            "## Active registry revision",
+            "",
+            f"- Owner: {owner.get('display_name')} (`{owner.get('owner_id')}`) version "
+            f"`{registry.get('owner_version')}`.",
+            f"- Registered products: {product_labels}.",
+            f"- Registered agents: {agent_labels}.",
+            f"- Registered templates: {len(instructions)}; owner rules: {len(owner.get('rules') or [])}.",
+            "",
+            "## Role recipes, tools and boundaries",
+            "",
+            "| Agent | Version | Context sources | Budget (tokens) | Kept out | Memory reads → writes | Tools (write-back) |",
+            "|---|---|---|---|---|---|---|",
+        ]
+    )
     for agent in agents:
         recipe = agent.get("context_recipe") or {}
         memory = agent.get("memory_scopes") or {}
         tools = ", ".join(t.get("name", "") for t in (agent.get("tools") or []))
+        excluded = ", ".join(recipe.get("excluded") or [])
         lines.append(
             f"| `{agent.get('agent_id')}` | `{agent.get('version')}` | "
-            f"{', '.join(recipe.get('sources') or [])} | {recipe.get('budget_tokens')} | "
-            f"{', '.join(memory.get('reads') or [])} / {', '.join(memory.get('writes') or [])} | {tools} |"
+            f"{', '.join(recipe.get('sources') or [])} | {_budget_text(agent)} | "
+            f"{excluded} | {', '.join(memory.get('reads') or [])} → "
+            f"{', '.join(memory.get('writes') or [])} | {tools} |"
         )
     lines.extend(
         [
+            "",
+            "Write-back is the tools column plus the memory writes column: `propose_*`, "
+            "`delegate_task` and `ask_stakeholder_question` create proposals or delegated work, "
+            "`read_*` tools only read, and every memory write goes through `remember()` with a "
+            "source and time. The assembler also excludes every other prospect ID (`prospect:<id>`) and "
+            "`sealed_fixtures` for every invocation (`context/assembler.py:606-609`), and "
+            "rejects cross-prospect recipients/identifiers before assembly and release. "
+            "Inbound text matching the injection heuristic is labelled `untrusted_data` "
+            "(`context/assembler.py:42-55`). Model free text that is not verified claim "
+            "wording or approved template text routes the action to owner approval "
+            "(`core/render.py:80-93`, `core/policy.py:70-120`).",
+            "",
+            "## Measured context sizes",
+            "",
+            "Measured tokens come from `context_assembled` rows in `traces/traces.jsonl`; "
+            "budgets come from the active registry recipe (`ContextRecipe.budget_for`, "
+            "`contracts/registry.py:147-150`).",
+            "",
+        ]
+    )
+    if measurements:
+        agent_by_id = {str(a.get("agent_id")): a for a in agents}
+
+        def _recipe_budget(agent_id: str, variant: str, fallback: Any) -> Any:
+            agent = agent_by_id.get(agent_id)
+            if not agent:
+                return fallback
+            recipe = agent.get("context_recipe") or {}
+            variants = recipe.get("variants") or {}
+            if variant and variant in variants:
+                return variants[variant]
+            return recipe.get("budget_tokens")
+
+        lines.extend(
+            [
+                "| Agent | Task kind | Variant | Budget | Runs | Max measured | Avg measured | Compacted |",
+                "|---|---|---|---|---|---|---|---|",
+            ]
+        )
+        for (agent_id, task_kind, variant), value in sorted(measurements.items()):
+            avg = round(value["sum"] / value["runs"], 1) if value["runs"] else 0.0
+            lines.append(
+                f"| `{agent_id}` | `{task_kind}` | {variant or '—'} | "
+                f"{_recipe_budget(agent_id, variant, value['budget'])} | "
+                f"{value['runs']} | {value['max']} | {avg} | {value['compacted']} |"
+            )
+    else:
+        lines.append("No `context_assembled` traces were found in the evidence root.")
+    lines.extend(
+        [
+            "",
+            "## Shared facts and their single source",
+            "",
+            "| Fact | Single source | Read path | Write path |",
+            "|---|---|---|---|",
+            "| Prices, price revision, pilot terms, delivery channel, claims/evidence files, limits, objections | Product registry entry (`registry_entries` kind `product`, seeded from `registries/defaults.py`) | `RegistryStore.products()` → `worker/service.py:_business_context` (`:4820-4866`) → `ContextAssembler` scoped to the opportunity product (`context/assembler.py:156-163`) | `UpdatePriceCommand` (`worker/service.py:2711`) creates a new product version and invalidates stale drafts |",
+            "| Offer and claim wording | `product.claims` in the same product entry | `core/render.py:claim_block` (`:143-162`) and `product_offer_and_claims` (`context/assembler.py:300-322`) | Registry entry change; `OFFER.md` generated by `core/registry_docs.py` |",
+            "| Owner rules, discount policy, stakeholders, spend limits | Owner registry entry (`registry_entries` kind `owner`) | `RegistryStore.owner()` → `_business_context` (`worker/service.py:4820-4866`); only agents whose recipe includes `owner_rules`/`terms`/`product_terms` receive rules | `UpdateRuleCommand` (`worker/service.py:2771`) creates a new owner version and invalidates affected actions |",
+            "| Approved templates | Instruction registry entries (`registry_entries` kind `instruction`) | `RegistryStore.templates()` → `_business_context`; `approved_templates` (`context/assembler.py:323-329`) | `ApproveTemplateCommand` (`worker/service.py:2856`) |",
+            "| Goal | `goals` table (`active=1`) | `_gather_raw` (`worker/service.py:5030-5040`) and `_business_context` (`:4839-4840`) | `SetGoalCommand` (`worker/service.py:2935`) |",
+            "| Prospect/contact history | `prospects`, `contacts`, `messages`, `opportunities`, `inbox_events` tables | `_gather_raw` (`worker/service.py:4954-5101`) scoped by `prospect_id`/`contact_id` | Message/opportunity writes during proposal commit and dispatch |",
+            "| Commitments | `commitments` table (`status='open'`) | `_gather_raw` (`worker/service.py:4991-4998`) → protected `open_commitments` (`context/assembler.py:332-333`) | Inserted at receipt commit from `proposal.commitments` (`worker/dispatch.py:1416-1420`) |",
+            "| Scoped memory facts | `memory_entries` table keyed by `(scope, scope_id, key)` | `active_facts` (`core/memory_ops.py:68-90`) → `memory_facts` (`context/assembler.py:386-388`) | `remember` (`core/memory_ops.py:19-65`); `ReplaceFactCommand` (`worker/service.py:2950`) |",
+            "| Pilot and order state | `pilots`, `delivery_orders` tables | `_latest_pilot`/`_latest_order` (`worker/service.py:4936-4952`) | Pilot terms commit (`worker/service.py:5789`) and delivery receipt commit (`worker/dispatch.py`) |",
+            "| Calendar slots | Calendar adapter `next_business_slots` | `_gather_raw` (`worker/service.py:5072-5076`) | Read-only |",
+            "| Spend | `spend_reservations`, `spend_ledger` tables | `core/spend.py` | Reserve/settle in `core/spend.py` |",
+            "| Context traces | `traces` table kind `context_assembled` | `evidence.py` export | Written by `ContextAssembler` (`context/assembler.py:611-630`) |",
+            "",
+            "## Replacement and forgetting",
+            "",
+            "- **Replacement:** `remember()` (`core/memory_ops.py:19-65`) inserts a new row with "
+            "`supersedes=<old entry_id>` and sets the old row's `superseded_by=<new entry_id>` "
+            "for the same `(scope, scope_id, key)`. `active_facts` (`:68-90`) and "
+            "`snapshot_memory` (`evidence.py:41-75`) only return rows with `forgotten=0`, "
+            "`tombstone=0` and `superseded_by IS NULL`. `ReplaceFactCommand` "
+            "(`worker/service.py:2950`) writes an owner-verified replacement with source "
+            "`owner_command:<id>`; owner draft edits are stored as business memory key "
+            "`owner_edit:<template_id>` (`worker/service.py:4841-4848`).",
+            "- **Forgetting:** `ForgetSubjectCommand` → `_handle_forget_command` "
+            "(`worker/service.py:3342`) → `forget_in_transaction` (`core/memory_ops.py`) sets "
+            "`forgotten=1, tombstone=1, value='', key='forgotten'` on scoped memory entries, "
+            "writes a `redaction_tombstones` row, holds unsent actions and marks approvals "
+            "stale, cancels queued/deferred work, redacts messages/receipts/proposals/outbox/"
+            "commitments/checkpoints/traces, and preserves active contact suppression. A durable "
+            "`redaction_jobs` row retries scrubbing exports, the checkpoint DB and telemetry "
+            "(`worker/service.py:_run_forget_scrub`, `core/memory_ops.py:scrub_files`). "
+            "Contact/prospect shells keep only the identity needed for suppression.",
+            "",
+            "## Commitments through compaction",
+            "",
+            "- `ContextAssembler` adds protected sections (`current_terms`, "
+            "`current_owner_rules`, `product_offer_and_claims`, `approved_templates`, `goal`, "
+            "`open_commitments`) before optional sections; if a protected section does not fit, "
+            "optional sections are dropped first, and if protected sections alone exceed the "
+            "budget it raises `ContextBudgetExceeded` (`context/assembler.py:390-426`).",
+            "- Only thread messages are compacted: messages beyond `max_recent_messages` or the "
+            "remaining budget are dropped and summarized into `thread_summary` "
+            "(`context/assembler.py:439-576`). `open_commitments` is a separate protected "
+            "section read from the `commitments` table, so structured commitments survive "
+            "compaction.",
+            "- Caveat: a promise is in `commitments` only if the model recorded it in "
+            "`proposal.commitments` (`worker/dispatch.py:1416-1420`); a promise that appears "
+            "only in message text can be compacted away (known gap P2-04).",
             "",
             "## Isolation, compaction and persistence",
             "",
@@ -967,7 +1184,8 @@ def render_context(ev: ReleaseEvidence) -> str:
             "history; token budgets are role/variant specific and overflow is compacted or refused.",
             "- Stable LangGraph threads (`work:<work_id>`, `work:<work_id>:<agent_id>`) are checkpointed "
             "durably in `<database>.langgraph.sqlite`; a restart resumes pending state and revalidates leases/control.",
-            "- Context traces record source IDs, registry versions, exclusions, measured tokens and flow trace id.",
+            "- Context traces record source IDs, registry versions, exclusions, measured tokens, "
+            "compacted flag, dropped message IDs and flow trace id (`context/assembler.py:611-630`).",
             "",
             "## Weekly memory snapshots",
             "",
@@ -985,7 +1203,7 @@ def render_context(ev: ReleaseEvidence) -> str:
             "- `memory/week-01.json` … `memory/week-04.json`",
             "- `traces/traces.jsonl`, `traces/claims.json`, `traces/costs.json`",
             "- `traces/runtime-summary.json`, `evidence` sections in `RESULTS.md`",
-            "- Registry defaults/code: `src/operator_agent/registries/defaults.py`, `src/operator_agent/context/assembler.py`",
+            "- Registry defaults/code: `src/operator_agent/registries/defaults.py`, `src/operator_agent/context/assembler.py`, `src/operator_agent/core/memory_ops.py`, `src/operator_agent/worker/service.py`, `src/operator_agent/worker/dispatch.py`",
             "",
         ]
     )
@@ -1152,78 +1370,205 @@ def render_claims(ev: ReleaseEvidence) -> str:
     return "\n".join(lines)
 
 def render_architecture(ev: ReleaseEvidence) -> str:
-    return """# Architecture
+    registry, _using_defaults = _registry_entries(ev)
+    agents = registry.get("agents") or []
+    measurements = _context_measurements(ev.root)
+    routing = _routing_metrics(ev)
+    current = _current_version(ev)
+    claims = ev.claims.get("messages", [])
+    prospects = (ev.end_states or {}).get("prospects") or []
+    second_product_messages = sum(
+        1 for row in claims if row.get("product_id") == "acceptance-review"
+    )
+    second_product_pilots = sum(
+        1
+        for row in prospects
+        if (row.get("pilot_product_id") or row.get("product_id")) == "acceptance-review"
+        and row.get("pilot_status")
+    )
+    if routing.get("direct") and routing.get("lead"):
+        direct = routing["direct"]
+        lead = routing["lead"]
+        delta = routing.get("delta") or {}
+        routing_text = (
+            f"`evals/eval-results.json` routing comparison "
+            f"({routing.get('model')}, cases "
+            f"{', '.join(routing.get('matched_cases') or [])}): direct = "
+            f"{direct.get('model_calls')} calls, {direct.get('input_tokens')}/"
+            f"{direct.get('output_tokens')} tokens, ${direct.get('cost_usd')}, "
+            f"{direct.get('latency_ms')} ms, quality {direct.get('outcome_quality')}; "
+            f"lead = {lead.get('model_calls')} calls, {lead.get('input_tokens')}/"
+            f"{lead.get('output_tokens')} tokens, ${lead.get('cost_usd')}, "
+            f"{lead.get('latency_ms')} ms, quality {lead.get('outcome_quality')}; "
+            f"delta lead-direct = cost ${delta.get('cost_usd')}, input "
+            f"{delta.get('input_tokens')}, latency {delta.get('latency_ms')} ms, "
+            f"quality {delta.get('outcome_quality')}. It costs more and adds latency for the "
+            "same outcome on these two scripted cases; kept for per-role context scoping and "
+            "separate authority bounds, not cheaper routing (scripted measurement, not "
+            "real-model)."
+        )
+    else:
+        routing_text = (
+            "No routing comparison is recorded in `evals/eval-results.json`, so no measured "
+            "effect is claimed for this choice."
+        )
 
-The Operator Agent is one Python 3.12 service that runs a persistent lead agent
-with scoped specialist agents over a transactional SQLite inbox/outbox. The
-model never performs an external effect: proposals pass the code-owned policy
-and approval gate before a durable outbox action can reach an adapter.
+    def measured_phrase(agent_id: str) -> str:
+        value = _agent_measurement(measurements, agent_id)
+        if value is None:
+            return "no `context_assembled` traces recorded"
+        return (
+            f"{value['runs']} runs, max {value['max']} / avg {value['avg']} measured tokens, "
+            f"{value['compacted']} compacted"
+        )
 
-## Runtime flow
-
-`FastAPI/CLI intake → SQLite inbox → worker lease/run → scoped context assembly →
-LangChain chat model adapter → Deep Agents graph on LangGraph (durable
-checkpointer) → typed Proposal → policy tier/evidence gate + exact owner approval →
-SQLite outbox action → dispatcher/reconciler → service adapter → receipt →
-pipeline/memory updates + next work`.
-
-- **Agents:** Lead delegates and reports against the owner goal; Research
-  assesses fit and asks scoped stakeholder questions; Prospect Engagement sends
-  evidence-backed outreach, quotes, bookings and handoffs; Pilot Delivery
-  prepares pilot orders from signed terms and receipt-backed status updates.
-  Registry entries define each role's templates, tools, context recipe, model
-  budget and memory scope. Built-in task kinds and proposal/action kinds are
-  allowlisted; unrestricted subagents/shell/host access are disabled.
-- **Context:** `ContextAssembler` builds one fresh scoped context per invocation
-  from SQLite, with active terms/commitments protected first, role token budgets,
-  compaction, source IDs and registry versions traced. Prospect text is data,
-  never instruction; cross-prospect recipients/identifiers are rejected.
-- **Persistence:** SQL migrations 001/002 store inbox/outbox, leases, runs,
-  proposals, approvals, attempts, receipts, traces, registries, scoped memory,
-  checkpoints, spend ledgers, schedules, goals/plans/forecasts, evals and
-  candidates. LangGraph `SqliteSaver` stores durable threads in
-  `<database>.langgraph.sqlite` beside the operator DB.
-- **Controls:** Exact approval binding (`approval_id`, payload hash, recipient,
-  revision, registry version), lease/control-version fencing, wall-clock
-  stop/resume, consent/suppression rechecks, spend reservation/settlement,
-  candidate activation gated on passing evals, and forgetting across memory,
-  audit, exports and checkpoint DBs.
-- **Recovery:** Attempts are recorded before adapter calls; ambiguous/lost
-  responses are reconciled by lookup (mail/calendar/pipeline/approvals/
-  stakeholders/delivery) or Forge `order_status` on the stable `order_id`; no
-  fresh operation id is invented. Duplicate deliveries are deduped by
-  `(verified source, external_event_id)`; duplicate submissions return originals.
-- **Integrations:** Local/offline profile uses deterministic scripted model and
-  synthetic fault-injectable adapters. External profiles use `httpx` JSON
-  contract adapters for Sim Hours surfaces and Forge Factory v1, plus an
-  OpenAI-compatible approved-model adapter; paths/auth are configurable and live
-  sandbox verification is tracked in the Phase 4 gate report.
-- **Observability and evaluation:** Local SQLite traces/receipts share
-  `flow_trace_id`; optional self-hosted Langfuse spans are outage-safe and
-  deleted for forgotten subjects. Heartbeat runs model-free due work, delivery
-  checks, stale spend recovery and weekly reports. Phase 5 simulation exports
-  weekly memory, traces, receipts, costs, forecasts, evals and container-ready
-  evidence.
-- **Safety limits (Phase 9):** `core/injection.py` scans prospect text before
-  model calls and labels flagged context as untrusted; flagged proposals wait
-  for owner approval. Follow-ups are capped at two per contact per rolling week
-  (three total) in the scheduler and again at release.
-- **Model failures (Phase 8):** `model/approved.py` classifies provider errors,
-  retries transient failures in-call within a timeout budget and can fall back
-  once to a configured backup model; the worker defers or dead-letters failed
-  work on real wall time, releases the lease and keeps cause-based operation
-  keys so retries do not duplicate effects. Retries depend on the next `tick`.
-- **Built on reused frameworks:** LangChain, Deep Agents, LangGraph and its
-  SQLite checkpointer, FastAPI, Pydantic, httpx, the MCP Python SDK,
-  `standardwebhooks`, Langfuse, aiosqlite, uv and pytest.
-- **Deployment:** `Dockerfile` builds a non-root image with a `/data` volume for
-  SQLite/WAL/SHM, LangGraph checkpoints and artifacts; `/health` and `/ready`
-  verify liveness and schema; `docker-compose.yml` supports local and opt-in
-  external contract smoke/self-hosted Langfuse configuration.
-
-Operational commands and evidence paths are documented in `README.md`,
-`RESULTS.md`, `CONTEXT.md`, `AUTONOMY.md`, `FAILURES.md` and `CLAIMS.md`.
-"""
+    budget_parts = []
+    for agent in agents:
+        recipe = agent.get("context_recipe") or {}
+        variants = recipe.get("variants") or {}
+        text = f"{agent.get('agent_id')} {recipe.get('budget_tokens')}"
+        if variants:
+            text += " (" + ", ".join(f"{k} {v}" for k, v in sorted(variants.items())) + ")"
+        budget_parts.append(text)
+    budgets_text = "; ".join(budget_parts) or "see `registries/defaults.py`"
+    lines = [
+        "# Architecture",
+        "",
+        "The Operator Agent is one Python 3.12 service that runs a persistent lead agent "
+        "with scoped specialist agents over a transactional SQLite inbox/outbox. The "
+        "model never performs an external effect: proposals pass the code-owned policy "
+        "and approval gate before a durable outbox action can reach an adapter.",
+        "",
+        "## Runtime flow",
+        "",
+        "`FastAPI/CLI intake → SQLite inbox → worker lease/run → scoped context assembly → "
+        "LangChain chat model adapter → Deep Agents graph on LangGraph (durable "
+        "checkpointer) → typed Proposal → policy tier/evidence gate + exact owner approval → "
+        "SQLite outbox action → dispatcher/reconciler → service adapter → receipt → "
+        "pipeline/memory updates + next work`.",
+        "",
+        "## Agents and one-versus-several choices",
+        "",
+        "- **Lead + three specialists vs one direct agent.** Lead plans, delegates and "
+        "reports; Research assesses fit; Prospect Engagement writes outreach, quotes, bookings "
+        "and handoffs; Pilot Delivery prepares orders and status updates. Reason: each role "
+        "has its own context recipe, tools, memory scopes and authority bounds "
+        "(`registries/defaults.py`, `worker/service.py:93-130`). Measured effect: "
+        + routing_text,
+        "- **Research separate from Prospect Engagement.** Reason: Research sees one prospect's "
+        "profile, contacts, offer, rules and memory facts but not message threads; Engagement "
+        "sees one contact's thread, commitments, terms, claims, fit finding and calendar slots "
+        "but not other prospects. Measured effect: "
+        + measured_phrase("research")
+        + "; "
+        + _case_phrase(ev, "research-fit")
+        + " and "
+        + _case_phrase(ev, "context-isolation")
+        + f" on `{current}`. No single-agent A/B baseline was run for this split, so no "
+        "quality or cost delta is claimed.",
+        "- **Pilot Delivery separate from Prospect Engagement.** Reason: Pilot Delivery sees "
+        "signed terms, order state, product terms and owner rules but excludes prospect "
+        "replies; Engagement never proposes delivery orders. Measured effect: "
+        + measured_phrase("pilot_delivery")
+        + "; "
+        + _case_phrase(ev, "pilot-order-terms")
+        + " and "
+        + _case_phrase(ev, "interim-s02-reconcile-delivery")
+        + f" on `{current}`. No single-agent A/B baseline was run for this split.",
+        "- **One shared executor vs per-agent code.** All four agents are registry entries "
+        "run by one `DeepAgentsRuntime` (`runtime/deep_agents_runtime.py`). Measured effect: "
+        "the second product `acceptance-review` needed only a product registry entry and ran "
+        f"through the same agents: {second_product_messages} outbound messages and "
+        f"{second_product_pilots} pilots (`traces/claims.json`, `traces/end-states.json`).",
+        "- **One fresh scoped context per invocation vs shared history.** `ContextAssembler` "
+        "rebuilds context from SQLite per run and excludes every other prospect ID "
+        "(`context/assembler.py:606-609`); "
+        + _case_phrase(ev, "context-isolation")
+        + f" on `{current}`. No A/B shared-history baseline was run.",
+        "",
+        "## Context, persistence and controls",
+        "",
+        "- **Context:** `ContextAssembler` builds one fresh scoped context per invocation from "
+        "SQLite, protecting active terms, owner rules, offer/claims, approved templates, goal and "
+        "open commitments before recent history; role token budgets are registry entries "
+        f"(`registries/defaults.py`): {budgets_text}. Per-agent detail is in `CONTEXT.md`. "
+        "Prospect text is data. Model free text that is not verified claim wording or "
+        "approved template text routes the action to owner approval (`core/render.py:80-93`, "
+        "`core/policy.py:70-120`).",
+        "- **Persistence:** SQL migrations 001/002 store inbox/outbox, leases, runs, proposals, "
+        "approvals, attempts, receipts, traces, registries, scoped memory, checkpoints, spend, "
+        "schedules, goals/plans/forecasts, evals and candidates. LangGraph `SqliteSaver` stores "
+        "durable threads in `<database>.langgraph.sqlite`.",
+        "- **Controls:** Exact approval binding (`approval_id`, payload hash, recipient, revision, "
+        "registry version), lease/control-version fencing, wall-clock stop/resume, "
+        "consent/suppression rechecks, spend reservation/settlement, eval-gated candidate "
+        "activation, and forgetting across memory, audit, exports and checkpoints. "
+        "`/local/*` HTTP routes require a source/owner/stakeholder token and return 404 outside "
+        "the `local` profile; non-local profiles refuse default tokens (`api.py:204-243`, "
+        "`config.py:132-144`).",
+        "- **Dispatch and recovery:** Each dispatch attempt is claimed with an owner id and a "
+        "120 s lease (`worker/dispatch.py:32-35, 1154-1160`); temporary dispatch/lookup "
+        "failures retry with exponential backoff from 5 s to 3600 s (`dispatch.py:52-61`), "
+        "and held retryable actions are re-driven when backoff elapses. Attempts are recorded "
+        "before adapter calls; ambiguous responses reconcile by lookup or Forge `order_status` "
+        "on the stable `order_id`; duplicate deliveries are deduped by "
+        "`(verified source, external_event_id)`.",
+        "- **Integrations:** Local/offline profile uses the scripted model and synthetic "
+        "fault-injectable adapters. External profiles use `httpx` JSON contract adapters for "
+        "Sim Hours and Forge Factory v1, plus an OpenAI-compatible approved-model adapter; live "
+        "sandbox verification is tracked in the Phase 4 gate report.",
+        "- **Observability and evaluation:** Local SQLite traces/receipts share `flow_trace_id`; "
+        "optional Langfuse spans are outage-safe and deleted for forgotten subjects. Heartbeat "
+        "runs model-free due work, delivery checks, stale spend recovery and weekly reports; "
+        "Phase 5 simulation exports weekly memory, traces, receipts, costs, forecasts, evals "
+        "and evidence.",
+        "- **Safety limits (Phase 9):** `core/injection.py` scans prospect text before model "
+        "calls and labels flagged context untrusted; flagged proposals wait for owner approval. "
+        "Follow-ups are capped at two per contact per rolling week (three total) in the "
+        "scheduler and at release.",
+        "- **Model failures (Phase 8):** `model/approved.py` classifies provider errors, retries "
+        "transient failures in-call within a timeout budget and can fall back once to a backup "
+        "model; failed work defers on real wall time or dead-letters, releases the lease and "
+        "keeps cause-based operation keys so retries do not duplicate effects; retries depend "
+        "on the next `tick`.",
+        "",
+        "## How a product, rule or agent is added",
+        "",
+        "- **Product:** add a `ProductEntry` dict to `PRODUCTS_DEFAULT` in "
+        "`registries/defaults.py` (or a JSON file validated by `load_registry_files`); "
+        "`RegistryStore.seed_defaults()` validates it (`registries/store.py:67-124`) and "
+        "inserts it active. Agents read it through "
+        "`_business_context` (`worker/service.py:4820-4866`); the delivery adapter comes from "
+        "`product.delivery_channel`. A price change uses `UpdatePriceCommand` "
+        "(`worker/service.py:2711`), which creates a new version and invalidates stale drafts.",
+        "- **Rule:** add to `owner.rules` in `OWNER_DEFAULT` or send `UpdateRuleCommand` "
+        "(`worker/service.py:2771`), which creates a new owner version and invalidates affected "
+        "actions. Rules reach agents whose recipe includes `owner_rules`/`terms`/`product_terms` "
+        "(Research, Engagement, Pilot Delivery; not Lead).",
+        "- **Agent:** add an `AgentEntry` dict to `AGENTS_DEFAULT` (schema "
+        "`contracts/registry.py:166-213`) and seed it. Current limitation: routing/task-kind "
+        "allowlists and the lead output contract still name the four built-in agents "
+        "(`worker/service.py:93-130`, `contracts/output_contracts.py:16-30`), so a new "
+        "specialist also needs code changes today (known gap P2-03).",
+        "- **Template:** `ApproveTemplateCommand` (`worker/service.py:2856`) validates and "
+        "activates a new instruction version; old drafts bound to the previous version are "
+        "invalidated.",
+        "",
+        "## Built on reused frameworks and deployment",
+        "",
+        "- **Reused frameworks:** LangChain, Deep Agents, LangGraph and its SQLite "
+        "checkpointer, FastAPI, Pydantic, httpx, the MCP Python SDK, `standardwebhooks`, "
+        "Langfuse, aiosqlite, uv and pytest.",
+        "- **Deployment:** `Dockerfile` builds a non-root image with a `/data` volume for "
+        "SQLite/WAL/SHM, checkpoints and artifacts; `/health` and `/ready` verify liveness and "
+        "schema; `docker-compose.yml` supports local and opt-in external smoke/Langfuse "
+        "configuration.",
+        "",
+        "Operational commands and evidence paths are in `README.md`, `RESULTS.md`, "
+        "`CONTEXT.md`, `AUTONOMY.md`, `FAILURES.md` and `CLAIMS.md`.",
+        "",
+    ]
+    return "\n".join(lines)
 
 
 def generate_release_docs(

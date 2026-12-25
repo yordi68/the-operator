@@ -82,3 +82,46 @@ def test_results_reports_messages_claims_optouts_pilots_restarts_and_scripted_pr
     assert "Model prices are invented for the scripted model" in results
     assert "INPUT_USD_PER_1K" in results
     assert "OUTPUT_USD_PER_1K" in results
+
+
+def test_architecture_and_context_are_generated_from_current_code_and_evidence(tmp_path):
+    docs = _generate(tmp_path)
+    architecture = docs["ARCHITECTURE.md"].read_text(encoding="utf-8")
+    context = docs["CONTEXT.md"].read_text(encoding="utf-8")
+
+    # Architecture: two pages at most, one-versus-several reasons and measured effects.
+    assert len(architecture.split()) <= 1100
+    assert "## Agents and one-versus-several choices" in architecture
+    assert "Measured effect:" in architecture
+    assert "Measured effect: Measured" not in architecture
+    evals = json.loads((REPO_ROOT / "evals" / "eval-results.json").read_text())
+    current = evals["faulty_fixture_disclosure"]["current_version"]
+    comparison = evals["comparison_metrics"]["by_version"][current]
+    assert f"${comparison['direct']['cost_usd']}" in architecture
+    assert f"${comparison['lead']['cost_usd']}" in architecture
+    assert "No single-agent A/B baseline was run" in architecture
+    assert "## How a product, rule or agent is added" in architecture
+    assert "PRODUCTS_DEFAULT" in architecture
+    assert "UpdateRuleCommand" in architecture
+    assert "AGENTS_DEFAULT" in architecture
+    assert "leases" in architecture
+    assert "backoff" in architecture
+    assert "/local/*" in architecture
+    assert "owner approval" in architecture
+    for budget in ("8000", "4500", "6000", "5000", "4000"):
+        assert budget in architecture
+
+    # Context: per-agent sources, sizes, write-back, exclusions, shared facts,
+    # replacement/forgetting and commitments through compaction.
+    assert "Kept out" in context
+    assert "Measured context sizes" in context
+    assert "Shared facts and their single source" in context
+    assert "Replacement and forgetting" in context
+    assert "Commitments through compaction" in context
+    assert "superseded_by" in context
+    assert "forgotten=1" in context
+    assert "open_commitments" in context
+    assert "P2-04" in context
+    assert "context_assembled" in context
+    for budget in ("8000", "4500", "6000", "5000", "4000"):
+        assert budget in context
