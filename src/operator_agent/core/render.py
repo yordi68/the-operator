@@ -29,6 +29,68 @@ _FORBIDDEN_FREE_CLAIM_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 ]
 
 
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+_PLACEHOLDER_RE = re.compile(r"\{[a-zA-Z_][a-zA-Z0-9_]*\}")
+
+
+def _sentence_key(text: str) -> str:
+    return " ".join(str(text or "").split()).strip().casefold()
+
+
+def split_sentences(text: str | None) -> list[str]:
+    """Split free text into non-empty sentences, preserving their wording."""
+    return [part.strip() for part in _SENTENCE_SPLIT_RE.split(str(text or "").strip()) if part.strip()]
+
+
+def _template_literal_sentences(template: InstructionTemplate | None) -> list[str]:
+    if template is None or template.status != "approved":
+        return []
+    raw = f"{template.subject_template or ''}\n{template.body_template or ''}"
+    raw = _PLACEHOLDER_RE.sub("\n", raw)
+    return split_sentences(raw)
+
+
+def approved_free_text_sentences(
+    product: ProductEntry | None,
+    template: InstructionTemplate | None = None,
+    extra_template_sentences: list[str] | None = None,
+) -> set[str]:
+    """Sentences that may be sent without per-action approval.
+
+    Only verified registered claim wording and approved template text count.
+    """
+    allowed: set[str] = set()
+    if product is not None:
+        for claim in product.claims:
+            if claim.verified:
+                for sentence in split_sentences(claim.wording):
+                    allowed.add(_sentence_key(sentence))
+    if template is not None and template.status == "approved":
+        for sentence in template.free_text_sentences:
+            for part in split_sentences(sentence):
+                allowed.add(_sentence_key(part))
+        for sentence in _template_literal_sentences(template):
+            allowed.add(_sentence_key(sentence))
+    for sentence in extra_template_sentences or []:
+        for part in split_sentences(sentence):
+            allowed.add(_sentence_key(part))
+    return allowed
+
+
+def unapproved_free_text_sentences(
+    free_text: str | None,
+    product: ProductEntry | None,
+    template: InstructionTemplate | None = None,
+    extra_template_sentences: list[str] | None = None,
+) -> list[str]:
+    allowed = approved_free_text_sentences(product, template, extra_template_sentences)
+    return [
+        sentence
+        for sentence in split_sentences(free_text)
+        if _sentence_key(sentence) not in allowed
+    ]
+
+
 def canonical_json(data: Any) -> str:
     return json.dumps(data, sort_keys=True, separators=(",", ":"), default=str)
 

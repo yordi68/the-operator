@@ -1316,7 +1316,7 @@ def test_local_s04_duplicate_inbound_and_expired_lease_reject_stale_draft_and_re
             "template_id": "reply_v1",
             "recipient_id": "synthetic-contact",
             "claim_refs": ["forge-c1"],
-            "free_text": "Fresh replacement draft for the original inbound business cause.",
+            "free_text": "Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.",
             "reason": "replacement reply for one inbound event",
         },
         count=1,

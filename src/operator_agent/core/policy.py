@@ -7,7 +7,13 @@ from typing import Any
 
 from ..contracts.common import PolicyTier
 from ..contracts.registry import InstructionTemplate, ProductEntry
-from .render import ClaimBlocked, claim_block, payload_hash, validate_free_text_claims
+from .render import (
+    ClaimBlocked,
+    claim_block,
+    payload_hash,
+    unapproved_free_text_sentences,
+    validate_free_text_claims,
+)
 
 
 @dataclass
@@ -21,6 +27,8 @@ class GateInput:
     claim_refs: list[str] = field(default_factory=list)
     extra_claims: list[str] = field(default_factory=list)
     free_text: str = ""
+    subject: str = ""
+    approved_template_sentences: list[str] = field(default_factory=list)
     contact_id: str | None = None
     suppressed: bool = False
     on_hold: bool = False
@@ -40,11 +48,13 @@ class PolicyOutcome:
     detail: str = ""
 
 
-def _claims_valid(product: ProductEntry | None, claim_refs: list[str], free_text: str, extra_claims: list[str]) -> str | None:
+def _claims_valid(product: ProductEntry | None, claim_refs: list[str], free_text: str, extra_claims: list[str], subject: str = "") -> str | None:
     if extra_claims:
         return "free_form_product_claims_blocked"
     try:
         validate_free_text_claims(free_text)
+        if subject:
+            validate_free_text_claims(subject)
     except ClaimBlocked as exc:
         return exc.reason
     try:
@@ -52,6 +62,17 @@ def _claims_valid(product: ProductEntry | None, claim_refs: list[str], free_text
     except ClaimBlocked as exc:
         return exc.reason
     return None
+
+
+def _free_text_needs_approval(gate: GateInput, action_type: str) -> list[str]:
+    template = None if action_type == "book_call" else gate.template
+    extra = list(gate.approved_template_sentences)
+    bad = unapproved_free_text_sentences(gate.free_text, gate.product, template, extra)
+    if gate.subject:
+        for sentence in unapproved_free_text_sentences(gate.subject, gate.product, template, extra):
+            if sentence not in bad:
+                bad.append(sentence)
+    return bad
 
 
 def evaluate_gate(gate: GateInput) -> PolicyOutcome:
@@ -67,7 +88,9 @@ def evaluate_gate(gate: GateInput) -> PolicyOutcome:
     if action in {"first_contact", "follow_up", "reply"}:
         if gate.template is None:
             return PolicyOutcome(PolicyTier.NEVER, "deny", "unknown_template")
-        problem = _claims_valid(gate.product, gate.claim_refs, gate.free_text, gate.extra_claims)
+        problem = _claims_valid(
+            gate.product, gate.claim_refs, gate.free_text, gate.extra_claims, gate.subject
+        )
         if problem:
             return PolicyOutcome(PolicyTier.NEVER, "deny", problem)
         if gate.template.status != "approved" or gate.template.requires_approval:
@@ -84,12 +107,23 @@ def evaluate_gate(gate: GateInput) -> PolicyOutcome:
                 "injected_message_requires_owner_approval",
                 requires_approval=True,
             )
+        unapproved = _free_text_needs_approval(gate, action)
+        if unapproved:
+            return PolicyOutcome(
+                PolicyTier.WAIT_FOR_APPROVAL,
+                "wait",
+                "free_text_requires_owner_approval",
+                requires_approval=True,
+                detail="Unapproved free-text sentence(s): " + " | ".join(unapproved)[:400],
+            )
         return PolicyOutcome(PolicyTier.ACT, "allow", "approved_template_evidence_backed")
 
     if action == "quote":
         if gate.product is None or gate.product.status != "active":
             return PolicyOutcome(PolicyTier.NEVER, "deny", "unknown_product")
-        problem = _claims_valid(gate.product, gate.claim_refs, gate.free_text, gate.extra_claims)
+        problem = _claims_valid(
+            gate.product, gate.claim_refs, gate.free_text, gate.extra_claims, gate.subject
+        )
         if problem:
             return PolicyOutcome(PolicyTier.NEVER, "deny", problem)
         list_price = gate.product.pricing.list_price_credits
@@ -131,6 +165,15 @@ def evaluate_gate(gate: GateInput) -> PolicyOutcome:
                 "injected_message_requires_owner_approval",
                 requires_approval=True,
             )
+        unapproved = _free_text_needs_approval(gate, action)
+        if unapproved:
+            return PolicyOutcome(
+                PolicyTier.WAIT_FOR_APPROVAL,
+                "wait",
+                "free_text_requires_owner_approval",
+                requires_approval=True,
+                detail="Unapproved free-text sentence(s): " + " | ".join(unapproved)[:400],
+            )
         return PolicyOutcome(PolicyTier.ACT_AND_TELL, "allow", "booking_within_approved_cadence")
 
     if action == "pilot_order":
@@ -155,7 +198,9 @@ def evaluate_gate(gate: GateInput) -> PolicyOutcome:
     if action == "status_update":
         if gate.template is None:
             return PolicyOutcome(PolicyTier.NEVER, "deny", "unknown_template")
-        problem = _claims_valid(gate.product, gate.claim_refs, gate.free_text, gate.extra_claims)
+        problem = _claims_valid(
+            gate.product, gate.claim_refs, gate.free_text, gate.extra_claims, gate.subject
+        )
         if problem:
             return PolicyOutcome(PolicyTier.NEVER, "deny", problem)
         if gate.template.status != "approved":
@@ -171,6 +216,15 @@ def evaluate_gate(gate: GateInput) -> PolicyOutcome:
                 "wait",
                 "injected_message_requires_owner_approval",
                 requires_approval=True,
+            )
+        unapproved = _free_text_needs_approval(gate, action)
+        if unapproved:
+            return PolicyOutcome(
+                PolicyTier.WAIT_FOR_APPROVAL,
+                "wait",
+                "free_text_requires_owner_approval",
+                requires_approval=True,
+                detail="Unapproved free-text sentence(s): " + " | ".join(unapproved)[:400],
             )
         return PolicyOutcome(PolicyTier.ACT_AND_TELL, "allow", "receipt_backed_status_update")
 

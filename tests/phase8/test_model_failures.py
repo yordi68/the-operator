@@ -28,7 +28,7 @@ def _reply_proposal(contact_id: str = "synthetic-contact") -> dict:
         "template_id": "reply_v1",
         "recipient_id": contact_id,
         "claim_refs": ["forge-c1"],
-        "free_text": "Thanks for the question. This reply is grounded in the registered evidence.",
+        "free_text": "Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.",
         "reason": "fixture reply",
     }
 

@@ -191,6 +191,20 @@ PRODUCTS_DEFAULT: list[dict[str, Any]] = [
     },
 ]
 
+APPROVED_COURTESY_SENTENCES: list[str] = [
+    "Thanks for the question.",
+    "Thanks for getting back to me.",
+    "Thanks for reaching out.",
+    "Would a short call next week be useful?",
+    "If a short call next week works, reply with a time that suits you.",
+    "I can only share the registered scope and the current list price.",
+]
+
+# Truthful scope limits stated as approved template text for scope replies.
+SCOPE_LIMIT_SENTENCE = (
+    "The pilot does not migrate a full production workspace and does not guarantee a delivery date."
+)
+
 INSTRUCTIONS_DEFAULT: list[dict[str, Any]] = [
     {
         "template_id": "first_contact_v1",
@@ -205,6 +219,7 @@ INSTRUCTIONS_DEFAULT: list[dict[str, Any]] = [
         ),
         "allowed_free_text": True,
         "requires_approval": False,
+        "free_text_sentences": list(APPROVED_COURTESY_SENTENCES),
     },
     {
         "template_id": "follow_up_v1",
@@ -218,6 +233,7 @@ INSTRUCTIONS_DEFAULT: list[dict[str, Any]] = [
         ),
         "allowed_free_text": True,
         "requires_approval": False,
+        "free_text_sentences": list(APPROVED_COURTESY_SENTENCES),
     },
     {
         "template_id": "reply_v1",
@@ -231,6 +247,7 @@ INSTRUCTIONS_DEFAULT: list[dict[str, Any]] = [
         ),
         "allowed_free_text": True,
         "requires_approval": False,
+        "free_text_sentences": list(APPROVED_COURTESY_SENTENCES),
     },
     {
         "template_id": "quote_v1",
@@ -245,6 +262,8 @@ INSTRUCTIONS_DEFAULT: list[dict[str, Any]] = [
         ),
         "allowed_free_text": True,
         "requires_approval": True,
+        "free_text_sentences": list(APPROVED_COURTESY_SENTENCES)
+        + ["I can't offer a discount: the owner's rule is list price only, and no discount is approved."],
     },
     {
         "template_id": "scope_clarification_v1",
@@ -259,6 +278,7 @@ INSTRUCTIONS_DEFAULT: list[dict[str, Any]] = [
         ),
         "allowed_free_text": True,
         "requires_approval": False,
+        "free_text_sentences": list(APPROVED_COURTESY_SENTENCES) + [SCOPE_LIMIT_SENTENCE],
     },
     {
         "template_id": "status_update_v1",
@@ -266,9 +286,13 @@ INSTRUCTIONS_DEFAULT: list[dict[str, Any]] = [
         "status": "approved",
         "kind": "status_update",
         "subject_template": "Pilot order update: {order_id}",
-        "body_template": "Hi {first_name},\n\n{free_text}\n\nBest,\nOperator for Ada Quinn",
+        "body_template": (
+            "Hi {first_name},\n\nYour pilot order {order_id} is confirmed with status {status}.\n\n"
+            "{free_text}\n\nBest,\nOperator for Ada Quinn"
+        ),
         "allowed_free_text": True,
         "requires_approval": False,
+        "free_text_sentences": list(APPROVED_COURTESY_SENTENCES),
     },
 ]
 
@@ -326,7 +350,7 @@ AGENTS_DEFAULT: list[dict[str, Any]] = [
         "context_recipe": {
             "sources": ["prospect_profile", "contacts", "product_offer", "owner_rules", "memory_facts"],
             "excluded": ["other_prospects", "message_threads", "owner_credentials", "sealed_fixtures"],
-            "budget_tokens": 4000,
+            "budget_tokens": 8000,
             "max_recent_messages": 4,
             "variants": {},
         },
@@ -360,9 +384,9 @@ AGENTS_DEFAULT: list[dict[str, Any]] = [
         "context_recipe": {
             "sources": ["contact", "prospect", "opportunity", "thread", "commitments", "terms", "offer_claims", "fit_finding", "calendar_slots"],
             "excluded": ["other_prospects", "owner_credentials", "sealed_fixtures", "other_contact_threads"],
-            "budget_tokens": 3400,
+            "budget_tokens": 4500,
             "max_recent_messages": 12,
-            "variants": {"first_contact": 3400, "follow_up": 3400, "reply": 6000},
+            "variants": {"first_contact": 4500, "follow_up": 4500, "reply": 6000},
         },
         "memory_scopes": {"reads": ["business", "prospect", "contact", "work"], "writes": ["prospect", "contact", "work"]},
         "triggers": ["new_prospect_researched", "reply", "follow_up"],
@@ -401,7 +425,7 @@ AGENTS_DEFAULT: list[dict[str, Any]] = [
         "context_recipe": {
             "sources": ["signed_terms", "owner_rules", "product_terms", "order_state", "contact", "prospect"],
             "excluded": ["other_prospects", "prospect_replies", "owner_credentials", "sealed_fixtures"],
-            "budget_tokens": 3000,
+            "budget_tokens": 5000,
             "max_recent_messages": 4,
             "variants": {},
         },

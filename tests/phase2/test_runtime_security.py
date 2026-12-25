@@ -12,7 +12,7 @@ def _message_output(**overrides):
         "template_id": "reply_v1",
         "recipient_id": "synthetic-contact",
         "claim_refs": ["forge-c1"],
-        "free_text": "Synthetic reply grounded in an approved claim.",
+        "free_text": "Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.",
         "reason": "synthetic security test output",
     }
     payload.update(overrides)

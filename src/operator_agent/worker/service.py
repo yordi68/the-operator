@@ -18,7 +18,7 @@ from pydantic import ValidationError
 
 from ..adapters.fakes import FakeServices
 from ..config import Settings
-from ..context.assembler import ContextAssembler, ContextBudgetExceeded
+from ..context.assembler import ContextAssembler, ContextBudgetExceeded, RequiredContextMissing
 from ..contracts.actions import Proposal
 from ..contracts.common import (
     ActionType,
@@ -82,10 +82,48 @@ from .dispatch import DispatchMixin
 from .heartbeat import HeartbeatMixin
 
 EXPLICIT_OPTOUT_RE = re.compile(
-    r"(stop contacting|unsubscribe|leave me alone|remove me|do not contact|don't contact|"
-    r"stop emailing|no more emails|opt me out|opt out|take me off)",
+    r"(?:"
+    r"\bstop\s+(?:contacting|emailing|e-mailing|messaging|texting|calling|writing\s+to|"
+    r"sending|reaching\s+out(?:\s+to)?)\b"
+    r"|\bstop\s+(?:all\s+)?(?:e-?mails?|messages?|texts?|calls?|contact|outreach|writing|these|those)\b"
+    r"|\b(?:do\s+not|don't|dont|never)\s+(?:e-?mail|message|text|call|contact|write\s+to)\b"
+    r"|\b(?:do\s+not|don't|dont|never)\s+send\s+(?:me\s+)?(?:any\s+)?(?:more\s+)?(?:e-?mails?|messages?)\b"
+    r"|\bno\s+more\s+(?:e-?mails?|messages?|texts?|calls?|contact|outreach)\b"
+    r"|\b(?:unsubscribe|opt\s+me\s+out|opt\s+out|leave\s+(?:me|us)\s+alone|remove\s+(?:me|us)|"
+    r"take\s+(?:me|us)\s+off)\b"
+    r"|\b(?:rather|prefer(?:\s+it)?(?:\s+if)?)\s+(?:that\s+)?you\s+(?:didn't|don't|did\s+not|do\s+not|not)\s+"
+    r"(?:e-?mail|message|text|call|contact|write\s+to)\b"
+    r"|(?:^|[.!?\n])\s*(?:ok(?:ay)?[,\s]+)?(?:please\s+|just\s+)?stop\s*[.!?]*\s*$"
+    r")",
     re.I,
 )
+
+# Opt-out-adjacent wording that is not clear enough to suppress; hold and ask the owner.
+AMBIGUOUS_OPTOUT_RE = re.compile(
+    r"(?:"
+    r"\b(?:stop|quit|cease)\s+(?:it|that|this)\b"
+    r"|\b(?:stop|quit|cease)\s+(?:asking|following\s+up|chasing|nagging)\b"
+    r"|\b(?:maybe|might|perhaps|possibly|not\s+sure|thinking\s+about|considering|wondering)\b"
+    r"[^.!?\n]*\b(?:stop|unsubscribe|opt\s+out|e-?mails?|messages?|contact)\b"
+    r"|\b(?:fewer|less|reduce|slow\s+down|pause|hold\s+off|take\s+a\s+break\s+from)\b"
+    r"[^.!?\n]*\b(?:e-?mails?|messages?|contact|outreach)\b"
+    r"|\b(?:e-?mails?|messages?|contact|outreach)\b[^.!?\n]*\b(?:too\s+many|too\s+frequent|overwhelming)\b"
+    r"|\b(?:stop|unsubscribe|opt\s+out)\s*\?\s*$"
+    r")",
+    re.I,
+)
+
+
+def _is_explicit_opt_out(text: str | None) -> bool:
+    value = (text or "").replace("\u2019", "'")
+    return bool(EXPLICIT_OPTOUT_RE.search(value))
+
+
+def _is_ambiguous_opt_out(text: str | None) -> bool:
+    value = (text or "").replace("\u2019", "'")
+    if _is_explicit_opt_out(value):
+        return False
+    return bool(AMBIGUOUS_OPTOUT_RE.search(value))
 
 # Per-role proposal/action authority. Registry-defined specialists get kinds inferred
 # from their declared proposal tools; built-in roles keep explicit bounds.
@@ -1724,11 +1762,19 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             event_type = event.type.value if hasattr(event.type, "value") else str(event.type)
             injection_patterns = detect_injection(event.text or "")
             explicit_opt_out = event.type == InboundEventType.OPT_OUT or (
-                event.type == InboundEventType.REPLY and bool(EXPLICIT_OPTOUT_RE.search(event.text or ""))
+                event.type == InboundEventType.REPLY and _is_explicit_opt_out(event.text)
             )
-            ambiguous_opt_out = event.type == InboundEventType.AMBIGUOUS_OPT_OUT or (
-                event.type == InboundEventType.REPLY
-                and str(event.metadata.get("intent", "")).lower() == "ambiguous_opt_out"
+            ambiguous_opt_out = (
+                event.type == InboundEventType.AMBIGUOUS_OPT_OUT
+                or (
+                    event.type == InboundEventType.REPLY
+                    and str(event.metadata.get("intent", "")).lower() == "ambiguous_opt_out"
+                )
+                or (
+                    event.type == InboundEventType.REPLY
+                    and not explicit_opt_out
+                    and _is_ambiguous_opt_out(event.text)
+                )
             )
 
             conn.execute(
@@ -1973,15 +2019,15 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                         conn, opp_row, "handed_to_owner", outcome="handed_to_owner", reason="ambiguous_opt_out",
                         source_op=f"hold:{event.event_id}", now_iso=now_iso,
                     )
-                    self._insert_owner_notice_action(
-                        conn,
-                        action_ref=f"hold:{hold_id}",
-                        title="Ambiguous opt-out needs review",
-                        body=f"Contact {event.contact_id} sent an ambiguous opt-out; a contact hold is active.",
-                        prospect_id=prospect_id,
-                        now_iso=now_iso,
-                        metadata={"hold_id": hold_id, "event_id": event.event_id},
-                    )
+                self._insert_owner_notice_action(
+                    conn,
+                    action_ref=f"hold:{hold_id}",
+                    title="Ambiguous opt-out needs review",
+                    body=f"Contact {event.contact_id} sent an ambiguous opt-out; a contact hold is active.",
+                    prospect_id=prospect_id,
+                    now_iso=now_iso,
+                    metadata={"hold_id": hold_id, "event_id": event.event_id},
+                )
                 self._trace(
                     conn,
                     TraceKind.INGRESS,
@@ -2821,6 +2867,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             "body_template": cmd.body_template,
             "allowed_free_text": cmd.allowed_free_text,
             "requires_approval": cmd.requires_approval,
+            "free_text_sentences": list(cmd.free_text_sentences),
             "owner_scope": "business",
         }
         self.registry.insert_entry(
@@ -4002,15 +4049,24 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
     ) -> dict[str, Any] | None:
         raw = self._gather_raw(work, work_payload, agent_id="lead", task_kind="lead.plan")
         agent = self.registry.agent("lead")
-        ctx = self.assembler.assemble(
-            agent=agent,
-            task_kind="lead.plan",
-            variant=None,
-            task={"purpose": work["purpose"]},
-            raw=raw,
-            extra_tool_schemas=scratch_tool_schemas(),
-            reserve_tokens=352,
-        )
+        try:
+            ctx = self.assembler.assemble(
+                agent=agent,
+                task_kind="lead.plan",
+                variant=None,
+                task={"purpose": work["purpose"]},
+                raw=raw,
+                extra_tool_schemas=scratch_tool_schemas(),
+                reserve_tokens=352,
+            )
+        except RequiredContextMissing as exc:
+            self._trace_now(TraceKind.ERROR, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
+                            agent_id="lead", data={"event": "required_context_missing", "detail": str(exc)[:300]})
+            raise WorkItemInvalid(f"missing_required_context:{str(exc)[:160]}") from exc
+        except ContextBudgetExceeded as exc:
+            self._trace_now(TraceKind.ERROR, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
+                            agent_id="lead", data={"event": "context_budget_exceeded", "detail": str(exc)[:300]})
+            raise WorkItemInvalid(f"context_budget_exceeded:{str(exc)[:160]}") from exc
         self._record_context_trace(run, work, "lead", "lead.plan", ctx)
         model_task = self._model_task(agent, "lead.plan", ctx, work, work_payload, run, variant=None)
         result = self._run_structured_model(
@@ -4558,11 +4614,16 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 extra_tool_schemas=scratch_tool_schemas(),
                 reserve_tokens=352,
                 delegation=delegation,
+                enforce_required=True,
             )
+        except RequiredContextMissing as exc:
+            self._trace_now(TraceKind.ERROR, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
+                            agent_id=agent_id, data={"event": "required_context_missing", "detail": str(exc)[:300]})
+            raise WorkItemInvalid(f"missing_required_context:{str(exc)[:160]}") from exc
         except ContextBudgetExceeded as exc:
             self._trace_now(TraceKind.ERROR, work_item_id=work["work_item_id"], prospect_id=work["prospect_id"],
                             agent_id=agent_id, data={"event": "context_budget_exceeded", "detail": str(exc)[:300]})
-            return []
+            raise WorkItemInvalid(f"context_budget_exceeded:{str(exc)[:160]}") from exc
         self._record_context_trace(run, work, agent_id, task_kind, ctx)
         if ctx.trace.compacted and ctx.trace.compaction_summary:
             with self._write_tx() as conn:
@@ -4773,6 +4834,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 "body_template": tpl.body_template,
                 "allowed_free_text": tpl.allowed_free_text,
                 "requires_approval": tpl.requires_approval,
+                "free_text_sentences": list(tpl.free_text_sentences),
             }
         goal_row = conn.execute("SELECT * FROM goals WHERE active=1 ORDER BY created_at DESC LIMIT 1").fetchone()
         goal = dict(goal_row) if goal_row else None
@@ -5021,12 +5083,65 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         work_data = {k: v for k, v in work_data.items() if v is not None}
         with self.db.read() as conn:
             all_prospects = [r["prospect_id"] for r in conn.execute("SELECT prospect_id FROM prospects").fetchall()]
+        target_product_id = self._resolve_opportunity_product_id(
+            prospect=prospect,
+            opportunity=opp,
+            work_payload=work_payload,
+            fit=fit,
+            pilot=pilot,
+            order=order,
+            latest_quote=latest_quote,
+        )
         return {
             "business": business,
             "work": work_data,
             "all_prospect_ids": all_prospects,
+            "opportunity_product_id": target_product_id,
             "goal": goal,
         }
+
+    @staticmethod
+    def _resolve_opportunity_product_id(
+        *,
+        prospect: dict[str, Any] | None,
+        opportunity,
+        work_payload: dict[str, Any],
+        fit: dict[str, Any] | None,
+        pilot: dict[str, Any] | None,
+        order: dict[str, Any] | None,
+        latest_quote: dict[str, Any] | None,
+    ) -> str | None:
+        """Pick the one product this work item's opportunity is about."""
+        opp_fields: dict[str, Any] = {}
+        if opportunity is not None:
+            try:
+                opp_fields = json.loads(opportunity["fields"] or "{}")
+            except Exception:  # noqa: BLE001
+                opp_fields = {}
+        candidates = [
+            opportunity["product_id"] if opportunity is not None else None,
+            opp_fields.get("expected_product_id"),
+            work_payload.get("product_id"),
+            (fit or {}).get("product_id"),
+            (pilot or {}).get("product_id"),
+            (order or {}).get("product_id"),
+            (latest_quote or {}).get("product_id"),
+        ]
+        need_type = str((prospect or {}).get("need_type") or "").strip().lower()
+        need_product = {
+            "acceptance_review": "acceptance-review",
+            "acceptance-review": "acceptance-review",
+            "forge": "forge",
+        }.get(need_type)
+        candidates.append(need_product)
+        latest_event = work_payload.get("latest_event") or {}
+        if isinstance(latest_event, dict):
+            candidates.append((latest_event.get("metadata") or {}).get("product_id"))
+        for candidate in candidates:
+            if candidate:
+                value = str(candidate)
+                return "acceptance-review" if value == "acceptance_review" else value
+        return None
 
     def _count_qualified_calls(self, conn) -> int:
         rows = conn.execute(
@@ -5756,6 +5871,13 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             )
         return {"status": "committed", "kind": "pilot_terms", "pilot_id": pilot_id}
 
+    def _approved_template_sentences(self) -> list[str]:
+        sentences: list[str] = []
+        for tpl in self.registry.templates():
+            if tpl.status == "approved":
+                sentences.extend(tpl.free_text_sentences)
+        return sentences
+
     def _verified_origin(self, work: dict[str, Any], work_payload: dict[str, Any], proposal: Proposal) -> dict[str, Any]:
         claimed = proposal.claimed_origin or work_payload.get("claimed_origin") or "agent"
         requested_channel = work_payload.get("origin_channel")
@@ -5898,6 +6020,8 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 claim_refs=list(proposal.claim_refs),
                 extra_claims=list(proposal.extra_claims),
                 free_text=proposal.free_text or "",
+                subject=proposal.subject or "",
+                approved_template_sentences=self._approved_template_sentences(),
                 contact_id=contact_id,
                 suppressed=suppressed,
                 on_hold=on_hold,

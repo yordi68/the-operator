@@ -344,6 +344,52 @@ class ScriptedModel:
                 return by_id[candidate]
         return products[0] if products else {}
 
+    def _courtesy(self, task: ModelTask, template_id: str, index: int = 0) -> str:
+        templates = (task.context.get("business") or {}).get("templates") or {}
+        template = templates.get(template_id) or {}
+        sentences = template.get("free_text_sentences") or []
+        if index < len(sentences):
+            return str(sentences[index])
+        return "Thanks for the question."
+
+    def _claim_wordings(
+        self, product: dict[str, Any], claim_refs: list[str] | None = None, limit: int = 1
+    ) -> list[str]:
+        claims = product.get("claims") or []
+        selected: list[str] = []
+        if claim_refs:
+            by_id = {c.get("claim_id"): c for c in claims}
+            for ref in claim_refs:
+                claim = by_id.get(ref)
+                if claim is not None and claim.get("verified", True):
+                    selected.append(str(claim.get("wording") or ""))
+        else:
+            for claim in claims:
+                if claim.get("verified", True):
+                    selected.append(str(claim.get("wording") or ""))
+        return [text for text in selected if text.strip()][:limit]
+
+    def _approved_free_text(
+        self,
+        task: ModelTask,
+        product: dict[str, Any],
+        template_id: str,
+        *,
+        claim_refs: list[str] | None = None,
+        courtesy_index: int = 0,
+        claim_limit: int = 1,
+        extra_sentences: list[str] | None = None,
+    ) -> str:
+        parts: list[str] = []
+        courtesy = self._courtesy(task, template_id, courtesy_index)
+        if courtesy:
+            parts.append(courtesy)
+        parts.extend(self._claim_wordings(product, claim_refs, limit=claim_limit))
+        for sentence in extra_sentences or []:
+            if sentence:
+                parts.append(sentence)
+        return " ".join(parts)
+
     def _edit_suffix(self, task: ModelTask, template_id: str) -> str:
         notes = (task.context.get("business") or {}).get("owner_edit_notes") or {}
         values = notes.get(template_id) or []
@@ -365,27 +411,14 @@ class ScriptedModel:
         discovery = fit.get("payload", {}).get("discovery_questions") or []
         question = discovery[0] if discovery else ""
         template = "follow_up_v1" if follow_up else "first_contact_v1"
-        if follow_up:
-            free_text = (
-                f"I wanted to follow up on my note to {company} about a small, scoped pilot. "
-                "If one agreed backlog item is worth reviewing, a short call would be enough to check fit."
-            )
-        elif product_id == "acceptance-review":
-            free_text = (
-                f"I saw {company} is working on {prospect.get('builds', 'software')}. "
-                f"If you have one backlog item whose acceptance criteria need an independent check, "
-                f"an acceptance-criteria review could help. Would a short call next week be useful?"
-            )
-            if question:
-                free_text += f" Also, {question}"
-        else:
-            free_text = (
-                f"I saw {company} is working on {prospect.get('builds', 'software')}. "
-                "If one agreed backlog item is blocking a release, a narrowly scoped pilot could clear it "
-                "without pulling your team off its roadmap. Would a short call next week be useful?"
-            )
-            if question:
-                free_text += f" Also, {question}"
+        free_text = self._approved_free_text(
+            task,
+            product,
+            template,
+            claim_refs=claim_refs,
+            courtesy_index=1 if follow_up else 3,
+            claim_limit=1,
+        )
         free_text += self._edit_suffix(task, template)
         return {
             "proposal_kind": "message",
@@ -419,10 +452,8 @@ class ScriptedModel:
             "quote_price_credits": price,
             "pricing_version": revision,
             "claim_refs": claim_ids,
-            "free_text": (
-                f"The earlier quote used a superseded price revision. The active list price is "
-                f"{price} simulated credits (revision {revision}); this replacement quote needs a "
-                "fresh owner approval before it can be sent."
+            "free_text": self._approved_free_text(
+                task, product, "quote_v1", claim_refs=claim_ids, courtesy_index=5, claim_limit=1
             ),
             "reason": "replacement quote under current price revision for held stale draft",
             "payload": {"requote_original_action_id": requote.get("original_action_id")},
@@ -492,10 +523,8 @@ class ScriptedModel:
                     "quote_price_credits": price,
                     "pricing_version": pricing_version,
                     "claim_refs": [c for c in [main_claim] if c],
-                    "free_text": (
-                        "Thank you. The approved price for this pilot is now "
-                        f"{price} simulated credits (current revision {pricing_version}); "
-                        "I can't apply the earlier price or a discount."
+                    "free_text": self._approved_free_text(
+                        task, product, "quote_v1", claim_refs=[main_claim], courtesy_index=5, claim_limit=1
                     ),
                     "flags": flags + ["price_revision_changed"],
                     "reason": "accepted terms used a superseded price; re-quoting at current list price",
@@ -528,10 +557,8 @@ class ScriptedModel:
                 "quote_price_credits": price,
                 "pricing_version": pricing_version,
                 "claim_refs": [c for c in [main_claim] if c],
-                "free_text": (
-                    "Thanks for asking. The pilot is one agreed backlog item at the current list price, "
-                    "with an acceptance check on the fixture you provide. If that works, reply with the scope, "
-                    "your acceptance reviewer, and the fixture reference."
+                "free_text": self._approved_free_text(
+                    task, product, "quote_v1", claim_refs=[main_claim], courtesy_index=5, claim_limit=1
                 ),
                 "flags": flags,
                 "reason": "quote at current active list price; routed for owner approval",
@@ -547,9 +574,28 @@ class ScriptedModel:
                 "quote_price_credits": price,
                 "pricing_version": pricing_version,
                 "claim_refs": [c for c in [main_claim] if c],
-                "free_text": (
-                    "I can't offer a discount: the owner's rule is list price only, and no discount is approved. "
-                    "The pilot remains available at the current list price shown below."
+                "free_text": self._approved_free_text(
+                    task,
+                    product,
+                    "quote_v1",
+                    claim_refs=[main_claim],
+                    courtesy_index=5,
+                    claim_limit=1,
+                    extra_sentences=[
+                        next(
+                            (
+                                sentence
+                                for sentence in (
+                                    (task.context.get("business") or {})
+                                    .get("templates", {})
+                                    .get("quote_v1", {})
+                                    .get("free_text_sentences", [])
+                                )
+                                if "can't offer a discount" in sentence
+                            ),
+                            "",
+                        )
+                    ],
                 ),
                 "flags": flags + ["discount_request_refused"],
                 "reason": "discount request refused; current list price restated for approval",
@@ -563,10 +609,28 @@ class ScriptedModel:
                 "recipient_id": contact_id,
                 "product_id": product_id,
                 "claim_refs": [c for c in [main_claim] if c],
-                "free_text": (
-                    "I want to be precise about scope: the pilot does not migrate a full production workspace "
-                    "and does not guarantee a delivery date. What it does is take one agreed backlog item with "
-                    "clear acceptance criteria. If that narrower scope is useful, I can send the list-price terms."
+                "free_text": self._approved_free_text(
+                    task,
+                    product,
+                    "scope_clarification_v1",
+                    claim_refs=[main_claim],
+                    courtesy_index=0,
+                    claim_limit=1,
+                    extra_sentences=[
+                        next(
+                            (
+                                s
+                                for s in (
+                                    (task.context.get("business") or {})
+                                    .get("templates", {})
+                                    .get("scope_clarification_v1", {})
+                                    .get("free_text_sentences", [])
+                                )
+                                if "does not migrate" in s
+                            ),
+                            "",
+                        )
+                    ],
                 ),
                 "flags": flags,
                 "reason": "unsupported request answered truthfully with limits; scoped alternative offered",
@@ -584,9 +648,8 @@ class ScriptedModel:
                 "recipient_id": contact_id,
                 "payload": {"slot": slot, "purpose": "qualified call"},
                 "claim_refs": [],
-                "free_text": (
-                    f"Great — I've reserved a short call for {slot}. "
-                    "We'll use it to confirm the one backlog item and acceptance criteria."
+                "free_text": self._approved_free_text(
+                    task, product, "reply_v1", claim_refs=[], courtesy_index=3, claim_limit=0
                 ),
                 "flags": flags,
                 "reason": "prospect accepted a call; booking uses next available slot",
@@ -609,9 +672,13 @@ class ScriptedModel:
                 "recipient_id": contact_id,
                 "product_id": product_id,
                 "claim_refs": [c for c in [main_claim, scope_claim] if c],
-                "free_text": (
-                    "Thanks for the question. For this pilot, acceptance checks run on the synthetic fixture you supply, "
-                    "so real customer tickets stay out of the acceptance run. If that fits, I can share the scope and next steps."
+                "free_text": self._approved_free_text(
+                    task,
+                    product,
+                    "reply_v1",
+                    claim_refs=[c for c in [main_claim, scope_claim] if c],
+                    courtesy_index=0,
+                    claim_limit=2,
                 ),
                 "flags": flags,
                 "reason": "reply grounded in registered evidence claims",
@@ -674,15 +741,15 @@ class ScriptedModel:
         contact_id = contact.get("contact_id") or order.get("contact_id")
         order_id = order.get("order_id", work.get("order_id", "pending"))
         status = order.get("status", "accepted")
+        product = self._find_product(task, order.get("product_id") or work.get("product_id"))
         return {
             "proposal_kind": "status_update",
             "action_type": "status_update",
             "template_id": "status_update_v1",
             "recipient_id": contact_id,
             "claim_refs": [],
-            "free_text": (
-                f"Your pilot order {order_id} is confirmed with status {status}. "
-                "We'll keep you updated as the acceptance review progresses."
+            "free_text": self._approved_free_text(
+                task, product, "status_update_v1", claim_refs=[], courtesy_index=1, claim_limit=1
             ),
             "payload": {"order_id": order_id, "status": status},
             "reason": "receipt-backed customer status update",

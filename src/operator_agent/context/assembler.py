@@ -59,6 +59,25 @@ class ContextBudgetExceeded(RuntimeError):
     """Raised when protected context alone exceeds an agent's budget."""
 
 
+class RequiredContextMissing(RuntimeError):
+    """Raised when a task lacks a section its prompt must contain."""
+
+
+_REQUIRED_SECTIONS_BY_TASK: dict[str, tuple[str, ...]] = {
+    "engagement.first_contact": ("product_offer_and_claims", "approved_templates"),
+    "engagement.follow_up": ("product_offer_and_claims", "approved_templates"),
+    "engagement.reply": ("product_offer_and_claims", "approved_templates"),
+    "engagement.requote": ("product_offer_and_claims", "approved_templates"),
+    "pilot.prepare_order": ("product_offer_and_claims", "approved_templates"),
+    "pilot.status_update": ("product_offer_and_claims", "approved_templates"),
+    "research.assess": ("product_offer_and_claims",),
+}
+
+
+def required_sections_for(task_kind: str) -> tuple[str, ...]:
+    return _REQUIRED_SECTIONS_BY_TASK.get(task_kind, ())
+
+
 @dataclass
 class AssembledContext:
     agent_id: str
@@ -120,12 +139,28 @@ class ContextAssembler:
         extra_tool_schemas: list[dict[str, Any]] | None = None,
         reserve_tokens: int = 0,
         delegation: dict[str, Any] | None = None,
+        enforce_required: bool = False,
     ) -> AssembledContext:
         recipe = agent.context_recipe
         sources = set(recipe.sources)
         budget = agent.context_recipe.budget_for(variant)
         raw_business = raw.get("business") or {}
         raw_work = raw.get("work") or {}
+        required_sections = required_sections_for(task_kind)
+        required_names = set(required_sections)
+        protected_names = set(required_names)
+        if task_kind == "pilot.prepare_order":
+            protected_names.add("pilot")
+        if task_kind == "pilot.status_update":
+            protected_names.add("order")
+        # Scope product data to the opportunity's product when one is known.
+        scoped_products = list(raw_business.get("products", []) or [])
+        scope_product_id = raw.get("opportunity_product_id")
+        if scope_product_id:
+            scoped_products = [
+                p for p in scoped_products if p.get("product_id") == scope_product_id
+            ]
+        raw_business = {**raw_business, "products": scoped_products}
 
         # Runtime tool schemas are supplied by the caller for budgeting.
 
@@ -243,7 +278,7 @@ class ContextAssembler:
             )
 
         # protected current terms and commitments come first
-        if "products" in business:
+        if business.get("products"):
             terms = [
                 {
                     "product_id": p["product_id"],
@@ -262,7 +297,7 @@ class ContextAssembler:
             pass
         if "owner" in business and ("terms" in sources or "product_terms" in sources):
             add("current_owner_rules", business["owner"], 2, protected=True)
-        if "products" in business:
+        if business.get("products"):
             add(
                 "product_offer_and_claims",
                 [
@@ -280,10 +315,18 @@ class ContextAssembler:
                     for p in business["products"]
                 ],
                 3,
-                protected=sources <= {"product_offer", "offer_claims", "product_terms", "signed_terms"},
+                protected=(
+                    "product_offer_and_claims" in required_names
+                    or sources <= {"product_offer", "offer_claims", "product_terms", "signed_terms"}
+                ),
             )
-        if "templates" in business:
-            add("approved_templates", business["templates"], 4)
+        if business.get("templates"):
+            add(
+                "approved_templates",
+                business["templates"],
+                4,
+                protected="approved_templates" in required_names,
+            )
         if "goal" in business:
             add("goal", business["goal"], 4, protected=True)
         if "commitments" in work:
@@ -330,7 +373,13 @@ class ContextAssembler:
             "report_data",
         ):
             if key in work and work[key] not in (None, [], {}):
-                add(key, work[key], 6 if key != "latest_event" else 4, source=None if key != "latest_event" else f"event:{work.get('latest_event', {}).get('event_id')}")
+                add(
+                    key,
+                    work[key],
+                    6 if key != "latest_event" else 4,
+                    protected=key in protected_names,
+                    source=None if key != "latest_event" else f"event:{work.get('latest_event', {}).get('event_id')}",
+                )
         if "owner_edit_notes" in business:
             add("owner_edit_notes", business["owner_edit_notes"], 5)
 
@@ -375,6 +424,17 @@ class ContextAssembler:
                     )
             else:
                 truncated.append(f"{cand['name']}:dropped_over_budget")
+
+        present_sections = {cand["name"] for cand in included}
+        missing_sections = [name for name in required_sections if name not in present_sections]
+        if missing_sections:
+            for name in missing_sections:
+                truncated.append(f"{name}:missing_required")
+            if enforce_required:
+                raise RequiredContextMissing(
+                    f"required context missing for {agent.agent_id} ({task_kind}): "
+                    + ", ".join(missing_sections)
+                )
 
         # ---- messages + compaction into remaining budget
         raw_messages = [

@@ -55,8 +55,8 @@ def test_new_prospect_lead_delegates_to_research_then_engagement_first_contact(
     by_agent = {row["agent_id"]: json.loads(row["data"]) for row in context_traces}
     assert set(by_agent) == {"lead", "research", "prospect_engagement"}
     assert by_agent["lead"]["budget_tokens"] == 4000
-    assert by_agent["research"]["budget_tokens"] == 4000
-    assert by_agent["prospect_engagement"]["budget_tokens"] == 3400
+    assert by_agent["research"]["budget_tokens"] == 8000
+    assert by_agent["prospect_engagement"]["budget_tokens"] == 4500
     for data in by_agent.values():
         assert data["sections"]
         assert data["measured_tokens"] <= data["budget_tokens"]

@@ -37,7 +37,7 @@ def _message_output(**overrides):
         "template_id": "reply_v1",
         "recipient_id": "synthetic-contact",
         "claim_refs": ["forge-c1"],
-        "free_text": "Synthetic reply grounded in an approved claim.",
+        "free_text": "Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.",
         "reason": "synthetic test output",
     }
     payload.update(overrides)
@@ -1508,10 +1508,10 @@ def test_token_budgets_enforced_through_runtime_with_compaction_and_commitments(
         trace_by_key.setdefault(key, []).append(data)
 
     assert trace_by_key[("lead", "lead.plan")][0]["budget_tokens"] == 4000
-    assert trace_by_key[("research", "research.assess")][0]["budget_tokens"] == 4000
+    assert trace_by_key[("research", "research.assess")][0]["budget_tokens"] == 8000
     first_contact_trace = trace_by_key[("prospect_engagement", "engagement.first_contact")][0]
-    assert first_contact_trace["budget_tokens"] == 3400
-    assert first_contact_trace["measured_tokens"] <= 3400
+    assert first_contact_trace["budget_tokens"] == 4500
+    assert first_contact_trace["measured_tokens"] <= 4500
     assert first_contact_trace["compacted"] is True
     reply_traces = trace_by_key[("prospect_engagement", "engagement.reply")]
     assert len(reply_traces) == 2

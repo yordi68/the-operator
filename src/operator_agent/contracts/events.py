@@ -100,6 +100,7 @@ class ApproveTemplateCommand(OwnerCommandBase):
     body_template: str = Field(min_length=1)
     allowed_free_text: bool = True
     requires_approval: bool = False
+    free_text_sentences: list[str] = []
 
 
 class SetGoalCommand(OwnerCommandBase):

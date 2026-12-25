@@ -204,6 +204,8 @@ class InstructionTemplate(ContractModel):
     body_template: str = Field(min_length=1)
     allowed_free_text: bool = True
     requires_approval: bool = False
+    # Fixed neutral sentences an agent may add without a separate owner approval.
+    free_text_sentences: list[str] = Field(default_factory=list)
     owner_scope: str = "business"
 
     @field_validator("version")
