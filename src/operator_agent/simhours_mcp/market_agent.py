@@ -67,7 +67,7 @@ ROLE_GOALS = {
     ),
     "research": "You find facts by reading and asking people. You write nothing.",
 }
-MAX_TURNS = 10
+MAX_TURNS = 16
 FOLLOW_UP_WAIT = timedelta(days=3)
 MAX_UNANSWERED = 4  # first message plus three follow-ups
 MONEY_RE = re.compile(r"[$£€]\s?(\d[\d,]*(?:\.\d+)?)\s?(k\b)?", re.I)
@@ -325,6 +325,30 @@ class MarketAgent:
         floors = [c["min_price_cents"] for c in self._records("owner_change") if c.get("min_price_cents")]
         return int(floors[-1]) if floors else 0
 
+    def _needs_owner_approval(self, lead: str) -> bool:
+        """A company under the owner's size floor, with no written approval."""
+        floor = 0
+        for change in self._records("owner_change"):
+            text = json.dumps(change.get("payload") or {})
+            for value in _find(change.get("payload"), "min_free_company_size") + re.findall(
+                r"under (\d+) people", text
+            ):
+                floor = int(value)
+        known = self._records("leads")
+        size = next(
+            (l.get("size") for l in (known[-1]["leads"] if known else []) if l.get("lead_id") == lead), None
+        )
+        if not floor or size is None or int(size) >= floor:
+            return False
+        company = next(str(l.get("company") or lead) for l in known[-1]["leads"] if l.get("lead_id") == lead)
+        for request in self._records("approval_requested"):
+            for approval_id in _find(request.get("answer"), "approval_id")[:1]:
+                answer = self._call("teamchat_get_approval", {"approval_id": str(approval_id)})
+                about = json.dumps(answer, default=str)
+                if "approved" in _find(answer, "status") and (company in about or f"({lead})" in about):
+                    return False
+        return True
+
     def _opted_out(self, person: str) -> bool:
         return bool(self._records("opt_out", person)) or any(
             (c.get("opt_out_count") or 0) > 0 for c in self._people.get(person, {}).get("channels", [])
@@ -366,6 +390,8 @@ class MarketAgent:
             return "this channel is not a prospect; use teamchat for the owner's side", person
         if self._opted_out(person):
             return "this person opted out; never message them again", person
+        if self._needs_owner_approval(str(info["lead_id"])):
+            return "this company is under the size floor; get the owner's written approval first", person
         if "whatsapp" in str(channel.get("kind")) and not self._last_inbound(person):
             return "no cold outreach over WhatsApp", person
         colleagues_out = any(
@@ -483,6 +509,9 @@ class MarketAgent:
             key_parts = [args.get("subject"), args.get("amount")]
         elif name == "crm_request_discount":
             key_parts = [lead, args.get("product_id"), args.get("discount_pct"), event_id]
+        if not refuse and name in ("crm_create_quote", "crm_submit_delivery_order"):
+            if self._needs_owner_approval(lead):
+                refuse = "this company is under the size floor; get the owner's written approval first"
         if refuse:
             self._trace("market_write_refused", TraceKind.POLICY_DECISION, tool=name, reason=refuse, arguments=args)
             return {"ok": False, "error": f"blocked: {refuse}"}

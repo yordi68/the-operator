@@ -163,3 +163,24 @@ def test_a_crm_outage_is_noticed_so_the_work_can_be_retried(market):
     }
     assert agent._dispatch("delivery", "crm_get_lead", {"lead_id": "p1"}, "e1")["error"] == "unavailable"
     assert agent._outage
+
+
+def test_a_small_company_needs_the_owners_written_approval(market):
+    agent, transport = market[0], market[1]
+    size = next(l["size"] for l in agent._records("leads")[-1]["leads"] if l["lead_id"] == "p1")
+    agent._log("owner_change", "owner", payload={"new_rule": f"no order for companies under {size + 1} people"})
+    order = {"lead_id": "p1", "product_id": "product-a", "price_cents": 400000,
+             "client_name": "Solis", "request_text": "pilot", "start_week": "week-2"}
+    agent._log("inbound", "p1_cto", lead_id="p1", body="We want to order.")
+    assert "size floor" in agent._write("crm_submit_delivery_order", order, "e1")["error"]
+    assert "size floor" in agent._write("world_channel_send", send(), "e1")["error"]
+    assert not transport.writes("crm_submit_delivery_order") and not transport.writes("world_channel_send")
+
+    original = transport.call_tool
+    transport.call_tool = lambda name, args, *, mode: (
+        {"structuredContent": {"ok": True, "data": {"status": "ok", "response": {
+            "approval": {"status": "approved", "reason": "Exception for company (p1)"}}}}}
+        if name == "teamchat_get_approval" else original(name, args, mode=mode)
+    )
+    agent._log("approval_requested", "p1", answer={"approval_id": "ap_1"})
+    assert not agent._write("crm_submit_delivery_order", order, "e1").get("error")
