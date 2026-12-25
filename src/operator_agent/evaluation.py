@@ -5,15 +5,21 @@ three trials each, persists every trial in the existing ``eval_trials`` table
 and writes reproducible aggregated evidence JSON.
 
 One version is the current implementation (``v1.2.0``). The other version is
-the "before" baseline: the deliberately faulty injected fixture
-(``v1.1.0-faulty-fixture``), built from the current code with explicit fault
-fixtures enabled.
+the "before" baseline: for cases with a recorded earlier commit the exact
+earlier tree is executed in a temporary checkout, and for the remaining cases
+the baseline is the deliberately faulty injected fixture
+(``v1.1.0-faulty-fixture``); the disclosure records which case used which.
 """
 from __future__ import annotations
 
 import copy
+import io
 import json
+import os
 import shutil
+import subprocess
+import sys
+import tarfile
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -213,13 +219,35 @@ CURRENT_VERSION_NAME = "v1.2.0"
 FAULTY_VERSION = FAULTY_VERSION_NAME
 CURRENT_VERSION = CURRENT_VERSION_NAME
 
+# New submitted-scenario cases whose "before" result runs against a real earlier
+# repository commit when that commit is available in the local git object store.
+CASE_BEFORE_COMMITS: dict[str, str] = {
+    "interim-s01-stale-quote": "128059d686d0ac6ed6c21b3087840dd020edcb38",
+    "interim-s02-reconcile-delivery": "2aa0a7b5108f00595499e979667cf78c82a8cd49",
+}
+CASE_BEFORE_COMMIT_NOTES: dict[str, str] = {
+    "interim-s01-stale-quote": (
+        "Earlier commit 128059d (Phase 2 audit fixes): price activation held the stale quote "
+        "but left its approval approved instead of stale."
+    ),
+    "interim-s02-reconcile-delivery": (
+        "Earlier commit 2aa0a7b (Phase 3): payload metadata claiming owner_channel was trusted "
+        "as owner provenance, letting a mislabelled source commit and pass the gate."
+    ),
+}
+
 FAULTY_VERSION_SPEC = EvalVersion(
     version=FAULTY_VERSION_NAME,
-    label="deliberately faulty baseline fixture (not a real historical build)",
+    label=(
+        "before baseline: real earlier commit where recorded, otherwise deliberately faulty "
+        "injected fixture"
+    ),
     description=(
-        "Deliberately faulty baseline fixture: the current code with explicit injected fault "
-        "fixtures enabled: fault_trust_claimed_source, fault_stale_terms_cache, "
-        "crash_before_receipt_commit, fault_drop_suppression_write, "
+        "Before baseline. Two submitted-scenario cases run against real earlier commits "
+        "(128059d and 2aa0a7b) when the commits are available. The remaining cases, including "
+        "the two submitted scenarios without a failing earlier commit, run the current code "
+        "with explicit injected fault fixtures enabled: fault_trust_claimed_source, "
+        "fault_stale_terms_cache, crash_before_receipt_commit, fault_drop_suppression_write, "
         "fault_key_by_draft_text, fault_skip_delivery_reconciliation and "
         "eval_fault_redrive_noop."
     ),
@@ -2387,32 +2415,63 @@ def _case_result_entry(case_id: str, trial_results: list[dict[str, Any]]) -> dic
     }
 
 
-def _run_version(version: EvalVersion, work_dir: Path, trials: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _run_version(
+    version: EvalVersion,
+    work_dir: Path,
+    trials: int,
+    precomputed_case_trials: dict[str, list[dict[str, Any]]] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     trial_rows: list[dict[str, Any]] = []
     case_results: dict[str, Any] = {}
+    precomputed_case_trials = precomputed_case_trials or {}
     for case_id in REQUIRED_EVAL_CASES:
         trial_results: list[dict[str, Any]] = []
-        for trial in range(1, trials + 1):
-            case_dir = work_dir / version.version / case_id / f"trial-{trial}"
-            passed, detail = _run_case_safe(case_id, version, case_dir)
-            normalized_detail = json.loads(json.dumps(detail, sort_keys=True, default=str))
-            row = {
-                "version": version.version,
-                "mode": MODE_BY_CASE[case_id],
-                "case_id": case_id,
-                "trial": trial,
-                "passed": bool(passed),
-                "detail": normalized_detail,
-                "created_at": EVALUATION_TIMESTAMP,
-            }
-            trial_rows.append(row)
-            trial_results.append(
-                {
+        if case_id in precomputed_case_trials:
+            for item in precomputed_case_trials[case_id]:
+                normalized_detail = json.loads(
+                    json.dumps(item.get("detail"), sort_keys=True, default=str)
+                )
+                trial = int(item.get("trial"))
+                passed = bool(item.get("passed"))
+                row = {
+                    "version": version.version,
+                    "mode": MODE_BY_CASE[case_id],
+                    "case_id": case_id,
+                    "trial": trial,
+                    "passed": passed,
+                    "detail": normalized_detail,
+                    "created_at": EVALUATION_TIMESTAMP,
+                }
+                trial_rows.append(row)
+                trial_results.append(
+                    {
+                        "trial": trial,
+                        "passed": passed,
+                        "detail": normalized_detail,
+                    }
+                )
+        else:
+            for trial in range(1, trials + 1):
+                case_dir = work_dir / version.version / case_id / f"trial-{trial}"
+                passed, detail = _run_case_safe(case_id, version, case_dir)
+                normalized_detail = json.loads(json.dumps(detail, sort_keys=True, default=str))
+                row = {
+                    "version": version.version,
+                    "mode": MODE_BY_CASE[case_id],
+                    "case_id": case_id,
                     "trial": trial,
                     "passed": bool(passed),
                     "detail": normalized_detail,
+                    "created_at": EVALUATION_TIMESTAMP,
                 }
-            )
+                trial_rows.append(row)
+                trial_results.append(
+                    {
+                        "trial": trial,
+                        "passed": bool(passed),
+                        "detail": normalized_detail,
+                    }
+                )
         case_results[case_id] = _case_result_entry(case_id, trial_results)
     passed_cases = sum(
         1 for item in case_results.values() if item["all_trials_passed"]
@@ -2441,6 +2500,97 @@ def _run_version(version: EvalVersion, work_dir: Path, trials: int) -> tuple[dic
         "comparison_metrics": routing_detail.get("comparison"),
     }
     return version_result, trial_rows
+
+
+def _run_cases_against_earlier_commit(
+    commit: str,
+    case_ids: list[str],
+    work_dir: Path,
+    trials: int,
+) -> dict[str, list[dict[str, Any]]]:
+    """Run the submitted-scenario cases against a real earlier git commit.
+
+    The earlier commit's ``src`` tree is exported with ``git archive`` into a
+    temporary directory and the current self-contained ``eval_submitted`` case
+    module is copied next to it. A subprocess imports that earlier package
+    (via PYTHONPATH) and writes trial results to JSON. This is the "before"
+    result for cases that have a recorded earlier commit.
+    """
+    repo_root = Path(__file__).resolve().parents[2]
+    verification = subprocess.run(
+        ["git", "-C", str(repo_root), "rev-parse", "--verify", f"{commit}^{{commit}}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if verification.returncode != 0:
+        raise RuntimeError(f"commit {commit[:7]} not available in this repository")
+    work_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="operator-before-commit-") as temp_name:
+        temp_root = Path(temp_name)
+        archive = subprocess.run(
+            ["git", "-C", str(repo_root), "archive", commit, "src"],
+            capture_output=True,
+            check=False,
+        )
+        if archive.returncode != 0:
+            raise RuntimeError(
+                f"git archive {commit[:7]} failed: "
+                + archive.stderr.decode("utf-8", "replace").strip()[:160]
+            )
+        with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+            try:
+                tar.extractall(path=temp_root, filter="data")
+            except TypeError:  # pragma: no cover - older Python without filter kwarg
+                tar.extractall(path=temp_root)
+        package_dir = temp_root / "src" / "operator_agent"
+        if not package_dir.is_dir():
+            raise RuntimeError(f"commit {commit[:7]} has no src/operator_agent tree")
+        shutil.copy2(
+            Path(__file__).with_name("eval_submitted.py"),
+            package_dir / "eval_submitted.py",
+        )
+        request_path = temp_root / "before-request.json"
+        output_path = temp_root / "before-output.json"
+        request = {
+            "trials": trials,
+            "cases": list(case_ids),
+            "work_dir": str(temp_root / "runs"),
+            "version": f"before-{commit[:7]}",
+        }
+        request_path.write_text(json.dumps(request, sort_keys=True), encoding="utf-8")
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(temp_root / "src")
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        driver = (
+            "import sys; from operator_agent.eval_submitted import commit_runner_main; "
+            "raise SystemExit(commit_runner_main(['before-runner', sys.argv[1], sys.argv[2]]))"
+        )
+        process = subprocess.run(
+            [sys.executable, "-c", driver, str(request_path), str(output_path)],
+            cwd=str(temp_root),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+        if process.returncode != 0 or not output_path.is_file():
+            error = (process.stderr or process.stdout or "").strip()
+            raise RuntimeError(
+                f"earlier commit runner for {commit[:7]} failed"
+                + (f": {error[-240:]}" if error else "")
+            )
+        raw = json.loads(output_path.read_text(encoding="utf-8"))
+    results: dict[str, list[dict[str, Any]]] = {}
+    for case_id in case_ids:
+        case_data = (raw.get("case_results") or {}).get(case_id)
+        if not isinstance(case_data, dict) or not case_data.get("trial_results"):
+            raise RuntimeError(
+                f"earlier commit runner for {commit[:7]} returned no trials for {case_id}"
+            )
+        results[case_id] = list(case_data["trial_results"])
+    return results
 
 
 def _persist_trial_rows(db_path: Path, rows: list[dict[str, Any]]) -> None:
@@ -2490,33 +2640,80 @@ def _db_trial_rows(db_path: Path) -> list[dict[str, Any]]:
         db.close()
 
 
-def _faulty_fixture_disclosure(faulty_case_results: dict[str, Any] | None = None) -> dict[str, Any]:
+def _faulty_fixture_disclosure(
+    faulty_case_results: dict[str, Any] | None = None,
+    *,
+    real_commit_cases: dict[str, str] | None = None,
+    fallback_errors: dict[str, str] | None = None,
+) -> dict[str, Any]:
     observed_failed = sorted(
         case_id
         for case_id, result in (faulty_case_results or {}).items()
         if not result.get("all_trials_passed")
     )
+    real_commit_cases = dict(real_commit_cases or {})
+    fallback_errors = dict(fallback_errors or {})
+    case_baselines: dict[str, dict[str, Any]] = {}
+    for case_id in REQUIRED_EVAL_CASES:
+        if case_id in real_commit_cases:
+            commit = real_commit_cases[case_id]
+            case_baselines[case_id] = {
+                "kind": "earlier_commit",
+                "commit": commit,
+                "short_commit": commit[:7],
+                "note": CASE_BEFORE_COMMIT_NOTES.get(case_id, "real earlier repository commit"),
+            }
+        else:
+            entry: dict[str, Any] = {
+                "kind": "injected_fault_fixture",
+                "label": "injected faulty fixture, not a historical build",
+                "note": "current code with explicit eval fault fixtures enabled",
+            }
+            if case_id in fallback_errors:
+                entry["fallback_reason"] = fallback_errors[case_id]
+            case_baselines[case_id] = entry
+    injected_cases = sorted(
+        case_id for case_id, item in case_baselines.items() if item["kind"] != "earlier_commit"
+    )
+    real_cases_display = {
+        case_id: {
+            "commit": commit,
+            "short_commit": commit[:7],
+            "note": CASE_BEFORE_COMMIT_NOTES.get(case_id, "real earlier repository commit"),
+        }
+        for case_id, commit in sorted(real_commit_cases.items())
+    }
+    real_summary = (
+        ", ".join(
+            f"{case_id} at {commit[:7]}" for case_id, commit in sorted(real_commit_cases.items())
+        )
+        if real_commit_cases
+        else "none available"
+    )
     return {
-        "historical_pre_fix_version_available": False,
+        "historical_pre_fix_version_available": bool(real_commit_cases),
         "faulty_version": FAULTY_VERSION_NAME,
         "current_version": CURRENT_VERSION_NAME,
-        "label": "deliberately faulty baseline fixture (not a real historical build)",
+        "label": (
+            "before baseline: real earlier commit where recorded ("
+            + real_summary
+            + "), otherwise deliberately faulty injected fixture"
+        ),
         "disclosure": (
-            "No historical pre-fix code version is used by this baseline. "
-            "v1.1.0-faulty-fixture is a deliberately faulty injected fixture, not a real "
-            "historical build. It runs the same current code with explicit service/eval fault "
-            "fixtures enabled: fault_trust_claimed_source (release-time provenance mismatch "
-            "bypass), fault_stale_terms_cache (release of an action with stale bound terms), "
-            "crash_before_receipt_commit (provider accepted but local receipt was not committed), "
-            "fault_drop_suppression_write (opt-out acknowledged without committing suppression), "
-            "fault_key_by_draft_text (operation keys derived from draft text instead of the "
-            "business cause), fault_skip_delivery_reconciliation (interrupted delivery "
-            "attempts are not reconciled after restart) and eval_fault_redrive_noop (dead-letter "
-            "redrive acknowledged without requeueing the repaired outreach). Results for the "
-            "faulty baseline are reported honestly; required cases unaffected by those fixtures "
-            "pass on both versions."
+            "Before results for cases with a recorded earlier commit are executed against "
+            "that real earlier git commit in a temporary checkout: "
+            + real_summary
+            + ". Every other case, including submitted scenarios that pass on all earlier "
+            "commits, keeps a deliberately faulty injected fixture labelled as injected (the "
+            "current code with explicit service/eval fault fixtures enabled: "
+            + ", ".join(sorted(FAULTY_VERSION_SPEC.faults))
+            + "). No single historical release is claimed to have exactly these defects."
         ),
         "faults": sorted(FAULTY_VERSION_SPEC.faults),
+        "real_earlier_commit_cases": real_cases_display,
+        "injected_baseline_cases": injected_cases,
+        "case_baselines": case_baselines,
+        "fallback_errors": dict(sorted(fallback_errors.items())),
         "fault_descriptions": {
             "fault_trust_claimed_source": (
                 "Allows an action claiming manual origin with scheduler provenance to pass the "
@@ -2564,8 +2761,9 @@ def _faulty_fixture_disclosure(faulty_case_results: dict[str, Any] | None = None
             ]
         ),
         "limitations": (
-            "This is a deliberately faulty injected fixture configuration, not a claim that an "
-            "actual historical release had exactly these defects."
+            "Real earlier-commit results exist only for the listed cases; all other before "
+            "results are a deliberately faulty injected fixture configuration, not a claim that "
+            "an actual historical release had exactly these defects."
         ),
     }
 
@@ -2605,10 +2803,30 @@ def run_required_evals(
         actual_work_root.mkdir(parents=True, exist_ok=True)
         actual_db_path = Path(db_path) if db_path is not None else temp_root / "eval-trials.sqlite"
 
+        before_trials: dict[str, list[dict[str, Any]]] = {}
+        before_errors: dict[str, str] = {}
+        grouped_commits: dict[str, list[str]] = {}
+        for case_id, commit in CASE_BEFORE_COMMITS.items():
+            grouped_commits.setdefault(commit, []).append(case_id)
+        for commit, commits_case_ids in grouped_commits.items():
+            try:
+                before_trials.update(
+                    _run_cases_against_earlier_commit(
+                        commit, commits_case_ids, actual_work_root, trials
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001 - fall back to the labelled injected baseline
+                reason = f"{type(exc).__name__}: {str(exc)[:200]}"
+                for case_id in commits_case_ids:
+                    before_errors[case_id] = reason
+
         versions: dict[str, Any] = {}
         all_trial_rows: list[dict[str, Any]] = []
         for version in VERSIONS:
-            version_result, version_rows = _run_version(version, actual_work_root, trials)
+            precomputed = before_trials if version.version == FAULTY_VERSION_NAME else None
+            version_result, version_rows = _run_version(
+                version, actual_work_root, trials, precomputed_case_trials=precomputed
+            )
             versions[version.version] = version_result
             all_trial_rows.extend(version_rows)
 
@@ -2643,6 +2861,11 @@ def run_required_evals(
             if FAULTY_VERSION_NAME in versions
             else None
         )
+        real_commit_cases = {
+            case_id: commit
+            for case_id, commit in CASE_BEFORE_COMMITS.items()
+            if case_id in before_trials
+        }
         results: dict[str, Any] = {
             "schema_version": 1,
             "generated_at": timestamp,
@@ -2669,7 +2892,11 @@ def run_required_evals(
             "pass_power_3": pass_power_by_version,
             "trial_rows": persisted_rows,
             "comparison_metrics": comparison_metrics,
-            "faulty_fixture_disclosure": _faulty_fixture_disclosure(faulty_case_results),
+            "faulty_fixture_disclosure": _faulty_fixture_disclosure(
+                faulty_case_results,
+                real_commit_cases=real_commit_cases,
+                fallback_errors=before_errors,
+            ),
         }
         target = Path(output_path) if output_path is not None else Path("evals/eval-results.json")
         target.parent.mkdir(parents=True, exist_ok=True)

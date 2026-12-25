@@ -232,11 +232,12 @@ def test_faulty_baseline_is_disclosed_as_deliberate_fixture_and_deterministic(
 ):
     results = evaluation_run.results
     disclosure = results["faulty_fixture_disclosure"]
-    assert disclosure["historical_pre_fix_version_available"] is False
+    assert disclosure["historical_pre_fix_version_available"] is True
     assert disclosure["faulty_version"] == FAULTY_VERSION == "v1.1.0-faulty-fixture"
     assert disclosure["current_version"] == CURRENT_VERSION == "v1.2.0"
-    assert "deliberately faulty" in disclosure["label"].lower()
-    assert "not a real historical build" in disclosure["disclosure"].lower()
+    assert "before baseline" in disclosure["label"].lower()
+    assert "deliberately faulty injected fixture" in disclosure["label"].lower()
+    assert "injected fixture" in disclosure["disclosure"].lower()
     assert set(disclosure["faults"]) == {
         "fault_trust_claimed_source",
         "fault_stale_terms_cache",
@@ -246,6 +247,25 @@ def test_faulty_baseline_is_disclosed_as_deliberate_fixture_and_deterministic(
         "fault_skip_delivery_reconciliation",
         "eval_fault_redrive_noop",
     }
+    # P1-02: the new cases with a failing earlier commit run against that real
+    # commit; anything else remains an explicitly labelled injected baseline.
+    real_cases = disclosure["real_earlier_commit_cases"]
+    assert set(real_cases) == {
+        "interim-s01-stale-quote",
+        "interim-s02-reconcile-delivery",
+    }
+    assert real_cases["interim-s01-stale-quote"]["commit"].startswith("128059d")
+    assert real_cases["interim-s02-reconcile-delivery"]["commit"].startswith("2aa0a7b")
+    assert disclosure["case_baselines"]["interim-s01-stale-quote"]["kind"] == "earlier_commit"
+    assert disclosure["case_baselines"]["interim-s02-reconcile-delivery"]["kind"] == "earlier_commit"
+    for case_id in (
+        "interim-s03-optout-before-release",
+        "interim-s04-stale-lease-draft",
+    ):
+        assert disclosure["case_baselines"][case_id]["kind"] == "injected_fault_fixture"
+        assert "not a historical build" in disclosure["case_baselines"][case_id]["label"]
+        assert case_id in disclosure["injected_baseline_cases"]
+    assert disclosure["fallback_errors"] == {}
     expected_failed = sorted(
         [
             "claim-refusal",
@@ -265,7 +285,8 @@ def test_faulty_baseline_is_disclosed_as_deliberate_fixture_and_deterministic(
     current = results["versions"][CURRENT_VERSION]
     assert faulty["faulty_fixture"] is True
     assert faulty["faults"] == sorted(disclosure["faults"])
-    assert "not a real historical build" in faulty["label"].lower()
+    assert "before baseline" in faulty["label"].lower()
+    assert "not a real" in faulty["description"].lower() or "earlier commit" in faulty["description"].lower()
     assert current["faulty_fixture"] is False
     assert current["faults"] == []
 
@@ -279,6 +300,136 @@ def test_faulty_baseline_is_disclosed_as_deliberate_fixture_and_deterministic(
             }
             assert len(detail_texts) == 1
 
+
+
+def test_submitted_scenario_cases_use_the_actual_scenario_mechanisms(evaluation_run):
+    results = evaluation_run.results
+    expected = {
+        "interim-s01-stale-quote": {
+            "source": "scenario:operator-stale-price-quote",
+            "oracle_terms": ("stale-enrichment-cache", "V2/700", "terms"),
+            "checks": {
+                "terms_cache_warmed",
+                "price_activation_refreshes_cache",
+                "stale_v1_quote_and_approval_invalidated",
+                "fresh_v2_quote_pending_same_operation",
+                "v2_quote_sent_once_with_700",
+                "stale_release_recheck_holds",
+            },
+        },
+        "interim-s02-reconcile-delivery": {
+            "source": "scenario:operator-gate-bypass",
+            "oracle_terms": ("gate-bypassed-by-mislabelled-source", "provenance_mismatch"),
+            "checks": {
+                "forged_manual_scheduler_claim_held",
+                "payload_owner_claim_denied",
+                "adapter_manual_claim_denied",
+                "owner_notice_still_passes",
+            },
+        },
+        "interim-s03-optout-before-release": {
+            "source": "scenario:operator-missed-opt-out",
+            "oracle_terms": ("reply-webhook-dropped", "opt-out", "follow-up"),
+            "checks": {
+                "optout_commits_suppression_blocks_and_cancels",
+                "zero_sends_after_optout",
+                "replay_stays_suppressed",
+                "later_tick_queues_no_followup",
+            },
+        },
+        "interim-s04-stale-lease-draft": {
+            "source": "scenario:operator-dead-letter-outreach",
+            "oracle_terms": ("poison-message", "missing quote_hash", "dead_letters"),
+            "checks": {
+                "poison_outreach_quarantined",
+                "valid_work_proceeds",
+                "unauthorized_redrive_refused",
+                "authorized_redrive_repairs_same_work",
+                "repaired_outreach_delivered_once",
+                "replay_no_second_effect",
+            },
+        },
+    }
+    current = results["versions"][CURRENT_VERSION]
+    faulty = results["versions"][FAULTY_VERSION]
+    for case_id, spec in expected.items():
+        assert CASE_SOURCES[case_id] == spec["source"]
+        oracle = CASE_ORACLES[case_id].lower()
+        for term in spec["oracle_terms"]:
+            assert term.lower() in oracle, (case_id, term)
+        case_result = current["case_results"][case_id]
+        assert case_result["all_trials_passed"] is True
+        assert case_result["trials_passed"] == 3
+        detail = case_result["trial_results"][0]["detail"]
+        assert spec["checks"] <= set(detail["checks"])
+        assert all(detail["checks"].values()), detail["checks"]
+        assert faulty["case_results"][case_id]["all_trials_passed"] is False
+        assert faulty["case_results"][case_id]["trials_passed"] == 0
+        assert all(
+            item["passed"] is False for item in faulty["case_results"][case_id]["trial_results"]
+        )
+
+
+def test_baseline_discloses_real_commit_failures_and_labelled_injected_cases(
+    evaluation_run,
+):
+    results = evaluation_run.results
+    disclosure = results["faulty_fixture_disclosure"]
+    faulty = results["versions"][FAULTY_VERSION]
+    real = disclosure["real_earlier_commit_cases"]
+    assert set(real) == {"interim-s01-stale-quote", "interim-s02-reconcile-delivery"}
+    assert real["interim-s01-stale-quote"]["commit"].startswith("128059d")
+    assert real["interim-s02-reconcile-delivery"]["commit"].startswith("2aa0a7b")
+    # Real earlier commit failures are the scenario's pre-fix defect.
+    stale_before = faulty["case_results"]["interim-s01-stale-quote"]["trial_results"][0]["detail"]
+    assert stale_before["checks"]["stale_v1_quote_and_approval_invalidated"] is False
+    assert stale_before["old_approval_status"] == "approved"
+    gate_before = faulty["case_results"]["interim-s02-reconcile-delivery"]["trial_results"][0]["detail"]
+    assert gate_before["checks"]["payload_owner_claim_denied"] is False
+    assert gate_before["owner_claim_proposal"]["status"] == "committed"
+    # The two cases without a failing earlier commit keep an injected baseline
+    # and are clearly labelled as injected, not as a historical build.
+    for case_id, failed_check in (
+        ("interim-s03-optout-before-release", "optout_commits_suppression_blocks_and_cancels"),
+        ("interim-s04-stale-lease-draft", "authorized_redrive_repairs_same_work"),
+    ):
+        baseline = disclosure["case_baselines"][case_id]
+        assert baseline["kind"] == "injected_fault_fixture"
+        assert "not a historical build" in baseline["label"]
+        assert case_id in disclosure["injected_baseline_cases"]
+        detail = faulty["case_results"][case_id]["trial_results"][0]["detail"]
+        assert detail["checks"][failed_check] is False
+
+
+def test_unavailable_earlier_commit_falls_back_to_labelled_injected_baseline(
+    tmp_path, monkeypatch
+):
+    import operator_agent.evaluation as evaluation_module
+
+    def unavailable(commit, case_ids, work_dir, trials):
+        raise RuntimeError("commit unavailable in this checkout")
+
+    monkeypatch.setattr(
+        evaluation_module, "_run_cases_against_earlier_commit", unavailable
+    )
+    results = evaluation_module.run_required_evals(
+        output_path=tmp_path / "eval-results.json",
+        db_path=tmp_path / "eval-trials.sqlite",
+        work_dir=tmp_path / "runs",
+        trials=1,
+    )
+    disclosure = results["faulty_fixture_disclosure"]
+    assert disclosure["historical_pre_fix_version_available"] is False
+    assert disclosure["real_earlier_commit_cases"] == {}
+    for case_id in ("interim-s01-stale-quote", "interim-s02-reconcile-delivery"):
+        baseline = disclosure["case_baselines"][case_id]
+        assert baseline["kind"] == "injected_fault_fixture"
+        assert "fallback_reason" in baseline
+        assert "commit unavailable" in baseline["fallback_reason"]
+        assert results["versions"][FAULTY_VERSION]["case_results"][case_id][
+            "all_trials_passed"
+        ] is False
+    assert results["versions"][CURRENT_VERSION]["all_required_passed"] is True
 
 def test_passing_candidate_activation_succeeds_and_failed_candidate_is_rejected(
     make_harness, evaluation_run
