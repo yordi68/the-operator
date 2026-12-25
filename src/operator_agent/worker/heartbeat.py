@@ -935,6 +935,10 @@ class HeartbeatMixin:
     def heartbeat_tick(self) -> dict[str, Any]:
         """Heartbeat: expiry, lease recovery and due-job scheduling with zero model calls."""
         if self.is_stopped():
+            self._trace_now(
+                TraceKind.CONTROL,
+                data={"event": "heartbeat_skipped_stopped", "stopped": True, "model_calls": 0},
+            )
             return {
                 "expired_approvals": 0,
                 "expired_leases": 0,

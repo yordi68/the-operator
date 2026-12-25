@@ -3733,6 +3733,10 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         still make progress.
         """
         if self.is_stopped():
+            self._trace_now(
+                TraceKind.CONTROL,
+                data={"event": "run_blocked_stopped", "stopped": True, "model_calls": 0},
+            )
             return {"status": "stopped"}
         now = self._now()
         now_iso = iso(now)

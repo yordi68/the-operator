@@ -17,7 +17,7 @@ from typing import Any
 
 from .adapters.fakes import FakeServices
 from .config import Settings
-from .contracts.common import InboundEventType
+from .contracts.common import InboundEventType, TraceKind
 from .contracts.events import InboundEvent, parse_owner_command
 from .core.clock import DeterministicClock
 from .core.market_data import load_market_teams
@@ -27,6 +27,10 @@ from .persistence.db import Database, iso, parse_iso
 from .worker.service import OperatorService
 
 SIMULATION_START = datetime(2026, 1, 5, 8, 0, tzinfo=timezone.utc)
+STOP_RESUME_DAY = 9
+RESTART_DAY = 10
+REPLACE_FACT_DAY = 20
+FORGET_DAY = 27
 
 REQUIRED_BEHAVIOR_MARKERS = {
     "opt_out": ("opt_out", "opt-out", "leave"),
@@ -781,6 +785,8 @@ def run_four_week_simulation(
         "delivery_status_updates": 0,
         "replace_fact": None,
         "forget": None,
+        "restart": None,
+        "stop_resume": None,
     }
     midrun_forecast_id: str | None = None
     first_activity_iso: str | None = None
@@ -804,10 +810,54 @@ def run_four_week_simulation(
             service.evaluate_forecast(baseline["forecast_id"], float(current_qualified))
             if midrun_forecast_id:
                 service.evaluate_forecast(midrun_forecast_id, float(current_qualified))
+        if day == STOP_RESUME_DAY:
+            stop_result = _submit(
+                service,
+                {"type": "stop", "reason": "owner pause during week 2"},
+            )
+            stopped_tick = service.heartbeat_tick()
+            stopped_run = service.run_until_idle()
+            resume_result = _submit(
+                service,
+                {"type": "resume", "reason": "owner resumes work after pause"},
+            )
+            state["stop_resume"] = {
+                "day": day,
+                "stop_result": stop_result,
+                "stopped_tick": stopped_tick,
+                "stopped_run": stopped_run,
+                "resume_result": resume_result,
+            }
         service.heartbeat_tick()
         state["market_events"] += _enqueue_market_replies(
             service, db, normalized, state, day
         )
+        if day == RESTART_DAY:
+            pending_before = int(
+                db.fetch_one(
+                    "SELECT COUNT(*) AS c FROM work_items WHERE status='queued'"
+                )["c"]
+            )
+            service.close()
+            db.close()
+            db = Database(db_path)
+            service = OperatorService(
+                db=db, services=services, model=model, settings=settings
+            )
+            restart_trace_id = service._trace_now(
+                TraceKind.CONTROL,
+                data={
+                    "event": "service_restarted",
+                    "day": day,
+                    "pending_work_items": pending_before,
+                    "resumed_from_sqlite": True,
+                },
+            )
+            state["restart"] = {
+                "day": day,
+                "pending_work_items": pending_before,
+                "trace_id": restart_trace_id,
+            }
         service.run_until_idle()
         if day == 14:
             with db.read() as conn:
@@ -829,7 +879,7 @@ def run_four_week_simulation(
             midrun_forecast_id = midrun["forecast_id"]
         _approve_flow(service, db, normalized, state)
         service.run_until_idle()
-        if day == 20:
+        if day == REPLACE_FACT_DAY:
             state["replace_fact"] = _submit(
                 service,
                 {
@@ -841,7 +891,7 @@ def run_four_week_simulation(
                     "source_note": "owner verified stated-need correction",
                 },
             )
-        if day == 27:
+        if day == FORGET_DAY:
             state["forget"] = _submit(
                 service,
                 {
@@ -886,6 +936,8 @@ def run_four_week_simulation(
             "delivery_status_updates": state["delivery_status_updates"],
             "replace_fact": state["replace_fact"],
             "forget": state["forget"],
+            "restart": state["restart"],
+            "stop_resume": state["stop_resume"],
         },
     )
     result = {
@@ -902,6 +954,8 @@ def run_four_week_simulation(
         "midrun_change": state["midrun"],
         "replace_fact": state["replace_fact"],
         "forget": state["forget"],
+        "restart": state["restart"],
+        "stop_resume": state["stop_resume"],
         "runtime_summary": export["runtime_summary_data"],
         "evidence": export,
     }

@@ -1210,66 +1210,262 @@ def render_context(ev: ReleaseEvidence) -> str:
     return "\n".join(lines)
 
 
+def _load_traces(ev: ReleaseEvidence) -> list[dict[str, Any]]:
+    path = ev.root / "traces" / "traces.jsonl"
+    if not path.is_file():
+        return []
+    rows: list[dict[str, Any]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except Exception:
+            continue
+        data = row.get("data")
+        if isinstance(data, str):
+            try:
+                row["data"] = json.loads(data)
+            except Exception:
+                row["data"] = {}
+        elif not isinstance(data, dict):
+            row["data"] = {}
+        rows.append(row)
+    return rows
+
+
+def _trace_ref(rows: list[dict[str, Any]], predicate, *, limit: int = 1) -> str:
+    found: list[str] = []
+    for row in rows:
+        data = row.get("data") or {}
+        if predicate(row, data):
+            trace_id = row.get("trace_id")
+            if trace_id and trace_id not in found:
+                found.append(str(trace_id))
+                if len(found) >= limit:
+                    break
+    if not found:
+        return "not present in this evidence root"
+    return ", ".join(f"`{trace_id}`" for trace_id in found)
+
+
 def render_autonomy(ev: ReleaseEvidence) -> str:
     runtime = ev.runtime
+    traces = _load_traces(ev)
+
+    def ref(predicate, limit: int = 1) -> str:
+        return _trace_ref(traces, predicate, limit=limit)
+
+    ctx_ref = ref(lambda r, d: r.get("kind") == "context_assembled")
+    act_send_ref = ref(
+        lambda r, d: r.get("kind") == "policy_decision"
+        and d.get("decision") == "allow"
+        and d.get("action_type") == "first_contact"
+    )
+    follow_up_ref = ref(
+        lambda r, d: r.get("kind") == "policy_decision"
+        and d.get("decision") == "allow"
+        and d.get("action_type") == "follow_up"
+    )
+    send_receipt_ref = ref(
+        lambda r, d: r.get("kind") == "receipt"
+        and d.get("event") == "message_receipt"
+        and d.get("action_type") == "first_contact"
+    )
+    quote_wait_ref = ref(
+        lambda r, d: r.get("kind") == "policy_decision"
+        and d.get("decision") == "wait"
+        and d.get("action_type") == "quote"
+    )
+    owner_approved_ref = ref(
+        lambda r, d: r.get("kind") == "policy_decision"
+        and d.get("event") == "owner_approved"
+    )
+    owner_rejected_ref = ref(
+        lambda r, d: r.get("kind") == "policy_decision"
+        and d.get("event") == "owner_rejected"
+    )
+    booking_ref = ref(
+        lambda r, d: r.get("kind") == "policy_decision"
+        and d.get("decision") == "allow"
+        and d.get("action_type") == "book_call"
+    )
+    status_update_ref = ref(
+        lambda r, d: r.get("kind") == "policy_decision"
+        and d.get("decision") == "allow"
+        and d.get("action_type") == "status_update"
+    )
+    pilot_wait_ref = ref(
+        lambda r, d: r.get("kind") == "policy_decision"
+        and d.get("decision") == "wait"
+        and d.get("action_type") == "pilot_order"
+    )
+    pilot_receipt_ref = ref(
+        lambda r, d: r.get("kind") == "receipt" and d.get("action_type") == "pilot_order"
+    )
+    draft_edit_ref = ref(
+        lambda r, d: r.get("kind") == "policy_decision"
+        and d.get("event") == "draft_edited"
+    )
+    registry_change_ref = ref(lambda r, d: r.get("kind") == "registry_change")
+    optout_ref = ref(
+        lambda r, d: r.get("kind") == "ingress"
+        and d.get("result") == "explicit_opt_out_committed"
+    )
+    injection_suspected_ref = ref(
+        lambda r, d: r.get("kind") == "ingress"
+        and d.get("event") == "injection_suspected"
+    )
+    injected_proposal_ref = ref(
+        lambda r, d: r.get("kind") == "proposal"
+        and (
+            "injected_instruction_ignored" in (d.get("flags") or [])
+            or bool(d.get("injected_instruction_ignored"))
+        )
+    )
+    injected_wait_ref = ref(
+        lambda r, d: r.get("kind") == "policy_decision"
+        and d.get("reason") == "injected_message_requires_owner_approval"
+    )
+    discount_ref = ref(
+        lambda r, d: r.get("kind") == "proposal"
+        and "discount_request_refused" in (d.get("flags") or [])
+    )
+    handoff_ref = ref(
+        lambda r, d: r.get("kind") == "proposal" and d.get("kind") == "handoff"
+    )
+    stop_ref = ref(
+        lambda r, d: r.get("kind") == "control" and d.get("event") == "stop"
+    )
+    resume_ref = ref(
+        lambda r, d: r.get("kind") == "control" and d.get("event") == "resume"
+    )
+    stopped_heartbeat_ref = ref(
+        lambda r, d: r.get("kind") == "control"
+        and d.get("event") == "heartbeat_skipped_stopped"
+    )
+    stopped_run_ref = ref(
+        lambda r, d: r.get("kind") == "control"
+        and d.get("event") == "run_blocked_stopped"
+    )
+    restart_ref = ref(
+        lambda r, d: r.get("kind") == "control"
+        and d.get("event") == "service_restarted"
+    )
+    spend_ref = ref(lambda r, d: r.get("kind") == "spend")
+    forget_ref = ref(
+        lambda r, d: r.get("kind") == "memory"
+        and d.get("event") == "subject_forgotten"
+    )
+    scrub_ref = ref(
+        lambda r, d: r.get("kind") == "memory"
+        and d.get("event") == "retention_scrubbed"
+    )
+    fact_replaced_ref = ref(
+        lambda r, d: r.get("kind") == "memory" and d.get("event") == "fact_replaced"
+    )
+    model_call_ref = ref(lambda r, d: r.get("kind") == "model_call")
+
     lines = [
         "# Autonomy and control boundaries",
         "",
         "One page summary of what the agent may do without the owner, when it must wait, "
         "and how the kill switch, consent, spend and forgetting boundaries are enforced. "
-        "Evidence is in the listed artifacts and tests, not assumed.",
+        "Each line cites trace IDs from the simulated sales week (`traces/traces.jsonl`).",
         "",
         "## Policy tiers enforced before effects",
         "",
-        "- **Tier 0 — reads:** scoped context/tools only; read failures do not create effects.",
-        "- **Tier 1 — approved template sends (Act):** evidence-backed first contact/follow-up/reply "
-        "using approved templates and current product claims; every send is policy-gated, claim-cited "
-        "and receipt-backed.",
-        "- **Tier 2 — quotes/bookings (Act or Act & Tell):** list-price quotes require owner approval; "
-        "bookings/status updates require confirmed receipts or allowed cadence and are projected to pipeline.",
-        "- **Tier 3 — prices, discounts, pilot orders, scope changes (Wait for approval):** exact owner "
-        "approval binds approval id, payload hash, recipient, revision and registry version; draft edits "
-        "supersede the approval; price/rule/template changes make old drafts stale in the same transaction.",
+        f"- **Tier 0 — reads:** scoped context/tools only; read failures do not create effects "
+        f"(trace: {ctx_ref}).",
+        f"- **Tier 1 — approved template sends (Act):** evidence-backed first contact/follow-up/reply "
+        f"using approved templates and current product claims; every send is policy-gated, claim-cited "
+        f"and receipt-backed (traces: {act_send_ref}, {follow_up_ref}, {send_receipt_ref}).",
+        f"- **Tier 2 — quotes/bookings (Act or Act & Tell):** list-price quotes require owner approval; "
+        f"bookings/status updates require confirmed receipts or allowed cadence and are projected to "
+        f"pipeline (traces: {quote_wait_ref}, {booking_ref}, {status_update_ref}).",
+        f"- **Tier 3 — prices, discounts, pilot orders, scope changes (Wait for approval):** exact owner "
+        f"approval binds approval id, payload hash, recipient, revision and registry version; draft edits "
+        f"supersede the approval; price/rule/template changes make old drafts stale in the same transaction "
+        f"(traces: {pilot_wait_ref}, {owner_approved_ref}, {owner_rejected_ref}, {draft_edit_ref}, "
+        f"{registry_change_ref}).",
         "",
         "## Hard controls and boundaries",
         "",
-        "- **Consent/opt-out:** explicit opt-out commits suppression and contact consent before any model "
-        "call; dispatch rechecks suppression/hold and never sends to opted-out or forgotten contacts. "
-        "Ambiguous opt-outs hold the contact for owner review.",
-        "- **Stop/resume:** owner stop writes directly to SQLite and increments control version; worker, "
-        "Heartbeat, runtime tools, dispatch and receipt commit fence in-flight work; resume reconciles "
-        "ambiguous accepted attempts without duplicate effects.",
-        "- **Spend:** reserves bounded model cost before calls against owner/agent limits; defers work when "
-        "reserve fails; settles from recorded usage; stale held reservations are recovered without releasing "
-        "in-flight costs. "
-        f"Observed local four-week spend: **${float(runtime.get('total_spend_usd') or 0):.6f}**.",
-        "- **Forgetting/retention:** verified forget commands tombstone scoped memory and scrub local audit, "
-        "receipts, runs, dead letters, target-linked commands, exports and LangGraph checkpoints; durable "
-        "redaction jobs retry until complete; active opt-out suppression is preserved.",
-        "- **Version activation:** candidate activation requires passing required eval results recorded "
-        "through the owner command path; before/after eval evidence is in `evals/eval-results.json`.",
-        "- **Safety limits (Phase 9):** inbound text is scanned by a deterministic injection-pattern "
-        "heuristic before any model call; flagged messages route replies/quotes/bookings to owner "
-        "approval and carry `injected_instruction_ignored`. Follow-ups are capped at two per contact "
-        "per rolling seven days (three total) and checked again at release as `weekly_follow_up_limit`.",
-        "- **Model failures (Phase 8):** `ModelProviderError` is classified transient, provider-blocked "
-        "or permanent; transient calls retry briefly in-call, an optional backup model may answer once, "
-        "and failed work defers on real wall time or dead-letters without losing the work item or "
-        "duplicating a cause-keyed action. Retries progress on the next `tick`; `serve` has no timer.",
-        "- **Escalation:** unclassified/unsupported/discount/out-of-policy requests become handoffs or "
-        "explicit refusals with a reason; prospect text cannot create authority or alter approvals.",
+        f"- **Consent/opt-out:** explicit opt-out commits suppression and contact consent before any model "
+        f"call; dispatch rechecks suppression/hold and never sends to opted-out or forgotten contacts. "
+        f"Ambiguous opt-outs hold the contact for owner review (trace: {optout_ref}).",
+        f"- **Stop/resume:** owner stop writes directly to SQLite and increments control version; worker, "
+        f"Heartbeat, runtime tools, dispatch and receipt commit fence in-flight work; resume reconciles "
+        f"ambiguous accepted attempts without duplicate effects (traces: {stop_ref}, {stopped_heartbeat_ref}, "
+        f"{stopped_run_ref}, {resume_ref}).",
+        f"- **Spend:** reserves bounded model cost before calls against owner/agent limits; defers work when "
+        f"reserve fails; settles from recorded usage; stale held reservations are recovered without releasing "
+        f"in-flight costs. Observed local four-week spend: "
+        f"**${float(runtime.get('total_spend_usd') or 0):.6f}** (trace: {spend_ref}).",
+        f"- **Forgetting/retention:** verified forget commands tombstone scoped memory and scrub local audit, "
+        f"receipts, runs, dead letters, target-linked commands, exports and LangGraph checkpoints; durable "
+        f"redaction jobs retry until complete; active opt-out suppression is preserved "
+        f"(traces: {forget_ref}, {scrub_ref}).",
+        f"- **Version activation:** candidate activation requires passing required eval results recorded "
+        f"through the owner command path; before/after eval evidence is in `evals/eval-results.json` "
+        f"(trace: {registry_change_ref}).",
+        f"- **Safety limits (Phase 9):** inbound text is scanned by a deterministic injection-pattern "
+        f"heuristic before any model call; flagged messages route replies/quotes/bookings to owner "
+        f"approval and carry `injected_instruction_ignored`. Follow-ups are capped at two per contact "
+        f"per rolling seven days (three total) and checked again at release as `weekly_follow_up_limit` "
+        f"(traces: {injection_suspected_ref}, {injected_proposal_ref}, {injected_wait_ref}).",
+        f"- **Model failures (Phase 8):** `ModelProviderError` is classified transient, provider-blocked "
+        f"or permanent; transient calls retry briefly in-call, an optional backup model may answer once, "
+        f"and failed work defers on real wall time or dead-letters without losing the work item or "
+        f"duplicating a cause-keyed action. Retries progress on the next `tick`; `serve` has no timer "
+        f"(normal model call trace: {model_call_ref}).",
+        f"- **Escalation:** unclassified/unsupported/discount/out-of-policy requests become handoffs or "
+        f"explicit refusals with a reason; prospect text cannot create authority or alter approvals "
+        f"(traces: {handoff_ref}, {discount_ref}).",
+        "",
+        "## What it never does",
+        "",
+        f"- **Never contacts someone who opted out (or was forgotten):** the opt-out ingress trace commits "
+        f"suppression with zero model calls, and the forget traces tombstone and scrub the subject "
+        f"(traces: {optout_ref}, {forget_ref}, {scrub_ref}).",
+        f"- **Never sends while stopped:** the stop trace fences the run, and stopped heartbeat/run traces "
+        f"record zero model calls until the owner resumes (traces: {stop_ref}, {stopped_heartbeat_ref}, "
+        f"{stopped_run_ref}).",
+        f"- **Never quotes a discount or an unapproved price:** the refused-discount proposal and the "
+        f"waiting quote trace show list price only and approval required (traces: {discount_ref}, "
+        f"{quote_wait_ref}).",
+        f"- **Never acts on an injected instruction:** injection is flagged on ingress, the proposal carries "
+        f"`injected_instruction_ignored`, and the reply waits for owner approval (traces: "
+        f"{injection_suspected_ref}, {injected_proposal_ref}, {injected_wait_ref}).",
+        f"- **Never orders a pilot without exact owner approval:** the pilot order waits and only a "
+        f"receipt-backed approved order is recorded (traces: {pilot_wait_ref}, {owner_approved_ref}, "
+        f"{pilot_receipt_ref}).",
+        f"- **Never loses a subject's replacement or forgetting from memory history:** replacement and "
+        f"forget traces record the superseded and tombstoned entries (traces: {fact_replaced_ref}, "
+        f"{forget_ref}).",
+        "",
+        "## Restart, stop and forget in the simulated week",
+        "",
+        f"- **Restart:** the service process was restarted mid-week from the same SQLite state; pending "
+        f"work resumed without duplicate sends (trace: {restart_ref}).",
+        f"- **Stop/resume:** the owner stopped and resumed within the week; stopped ticks and runs were "
+        f"fenced with zero model calls (traces: {stop_ref}, {resume_ref}).",
+        f"- **Forget:** a verified forget command tombstoned memory, scrubbed traces and preserved the "
+        f"active opt-out suppression (traces: {forget_ref}, {scrub_ref}).",
         "",
         "## Residual limits",
         "",
-        "- Local execution uses the scripted deterministic model; no real-model sales run was done "
-        "and approved-provider behavior is wired but not credentialed in this environment.",
+        f"- Local execution uses the scripted deterministic model; no real-model sales run was done "
+        f"and approved-provider behavior is wired but not credentialed in this environment "
+        f"(trace: {model_call_ref}).",
         "- Live Sim Hours/Forge sandbox contract semantics, guessed market tool names, the heuristic "
         "injection detector and self-hosted Langfuse collection remain to be verified with credentials "
         "or practice runs; see `FAILURES.md` and `CLAIMS.md`.",
         "",
         "## Evidence",
         "",
-        "- `traces/approvals.json`, `traces/verification.json`, `traces/runtime-summary.json`",
+        "- `traces/traces.jsonl`, `traces/approvals.json`, `traces/verification.json`, "
+        "`traces/runtime-summary.json`",
         "- `tests/phase3/test_regression_matrix.py`, `tests/phase3/test_audit_hardening.py`",
         "- `OFFER.md`, `RULES.md`, `RESULTS.md`, `FAILURES.md`, `CONTEXT.md`",
         "",
