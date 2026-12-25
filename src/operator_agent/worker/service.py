@@ -286,6 +286,11 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                     "attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, created_at TEXT NOT NULL, "
                     "updated_at TEXT NOT NULL, sent_at TEXT)"
                 )
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS injection_flags("
+                    "scope_key TEXT PRIMARY KEY, contact_id TEXT, thread_id TEXT, prospect_id TEXT, "
+                    "patterns TEXT NOT NULL, created_at TEXT NOT NULL)"
+                )
         except Exception:
             pass
 
@@ -340,6 +345,93 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         return iso(datetime.fromtimestamp(self._wall_now() + float(seconds), tz=timezone.utc))
 
     # ------------------------------------------------------------------ injection / follow-up limits
+    @staticmethod
+    def _merge_patterns(*groups: list[str]) -> list[str]:
+        merged: list[str] = []
+        for group in groups:
+            for item in group or []:
+                value = str(item)
+                if value and value not in merged:
+                    merged.append(value)
+        return merged
+
+    def _inherited_injection_patterns(
+        self, conn, *, contact_id: str | None, thread_id: str | None, prospect_id: str | None
+    ) -> list[str]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if contact_id:
+            clauses.append("contact_id=?")
+            params.append(contact_id)
+        if thread_id:
+            clauses.append("thread_id=?")
+            params.append(thread_id)
+        if prospect_id:
+            clauses.append("prospect_id=?")
+            params.append(prospect_id)
+        if not clauses:
+            return []
+        try:
+            rows = conn.execute(
+                "SELECT patterns FROM injection_flags WHERE " + " OR ".join(clauses),
+                tuple(params),
+            ).fetchall()
+        except Exception:  # noqa: BLE001 - older databases lack the table
+            return []
+        merged: list[str] = []
+        for row in rows:
+            try:
+                values = json.loads(row["patterns"] or "[]")
+            except Exception:  # noqa: BLE001
+                values = []
+            if isinstance(values, list):
+                merged = self._merge_patterns(merged, [str(value) for value in values])
+        return merged
+
+    def _remember_injection_flags(
+        self,
+        conn,
+        *,
+        contact_id: str | None,
+        thread_id: str | None,
+        prospect_id: str | None,
+        patterns: list[str],
+        now_iso: str,
+    ) -> None:
+        if not patterns:
+            return
+        if contact_id:
+            scope_key = f"contact:{contact_id}"
+        elif thread_id:
+            scope_key = f"thread:{thread_id}"
+        elif prospect_id:
+            scope_key = f"prospect:{prospect_id}"
+        else:
+            return
+        existing = conn.execute(
+            "SELECT patterns FROM injection_flags WHERE scope_key=?", (scope_key,)
+        ).fetchone()
+        merged = list(patterns)
+        if existing is not None:
+            try:
+                prior = json.loads(existing["patterns"] or "[]")
+            except Exception:  # noqa: BLE001
+                prior = []
+            if isinstance(prior, list):
+                merged = self._merge_patterns([str(v) for v in prior], merged)
+        conn.execute(
+            "INSERT OR REPLACE INTO injection_flags(scope_key, contact_id, thread_id, prospect_id, "
+            "patterns, created_at) VALUES(?,?,?,?,?,?)",
+            (
+                scope_key,
+                contact_id,
+                thread_id,
+                prospect_id,
+                json.dumps(merged, sort_keys=True),
+                now_iso,
+            ),
+        )
+
     def _work_injection_patterns(self, work_payload: dict[str, Any] | None) -> list[str]:
         if not isinstance(work_payload, dict):
             return []
@@ -1761,6 +1853,23 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 opp_row = self._opportunity_row(conn, prospect_id)
             event_type = event.type.value if hasattr(event.type, "value") else str(event.type)
             injection_patterns = detect_injection(event.text or "")
+            inherited_patterns = self._inherited_injection_patterns(
+                conn,
+                contact_id=event.contact_id,
+                thread_id=event.thread_id,
+                prospect_id=prospect_id,
+            )
+            if injection_patterns:
+                self._remember_injection_flags(
+                    conn,
+                    contact_id=event.contact_id,
+                    thread_id=event.thread_id,
+                    prospect_id=prospect_id,
+                    patterns=injection_patterns,
+                    now_iso=now_iso,
+                )
+            if inherited_patterns:
+                injection_patterns = self._merge_patterns(injection_patterns, inherited_patterns)
             explicit_opt_out = event.type == InboundEventType.OPT_OUT or (
                 event.type == InboundEventType.REPLY and _is_explicit_opt_out(event.text)
             )
@@ -4033,6 +4142,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
 
     def _execute_run(self, run: dict[str, Any], work: dict[str, Any], lease: dict[str, Any]) -> dict[str, Any]:
         work_payload = self._safe_json(work["payload"])
+        self._freeze_reply_purpose(work, work_payload)
         self._validate_work(work, work_payload)
         purpose = work["purpose"]
         run_id = run["run_id"]
@@ -4955,16 +5065,43 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         return [proposal]
 
     # ------------------------------------------------------------------ raw context gathering
+    def _freeze_reply_purpose(self, work: dict[str, Any], work_payload: dict[str, Any]) -> str | None:
+        """Persist the first resolved reply purpose so retries keep one operation key."""
+        locked = work_payload.get("reply_purpose_locked")
+        if isinstance(locked, str) and locked:
+            return locked
+        resolved = self._derive_reply_purpose(work, work_payload)
+        if resolved is None:
+            return None
+        work_payload["reply_purpose_locked"] = str(resolved)
+        if not work_payload.get("reply_purpose"):
+            work_payload["reply_purpose"] = str(resolved)
+        work_item_id = work.get("work_item_id")
+        if work_item_id:
+            try:
+                with self._write_tx() as conn:
+                    conn.execute(
+                        "UPDATE work_items SET payload=? WHERE work_item_id=?",
+                        (json.dumps(work_payload, sort_keys=True), work_item_id),
+                    )
+            except Exception:  # noqa: BLE001 - the in-memory payload remains stable for this run
+                pass
+        return str(resolved)
+
     def _derive_reply_purpose(self, work: dict[str, Any], work_payload: dict[str, Any]) -> str | None:
+        locked = work_payload.get("reply_purpose_locked")
+        if isinstance(locked, str) and locked:
+            return locked
         if work_payload.get("reply_purpose"):
             return str(work_payload["reply_purpose"])
         latest = work_payload.get("latest_event") or {}
         metadata = latest.get("metadata") or {}
-        if metadata.get("reply_purpose"):
-            return str(metadata["reply_purpose"])
-        if metadata.get("intent"):
-            return str(metadata["intent"])
-        if work["purpose"] == "reply":
+        if isinstance(metadata, dict):
+            if metadata.get("reply_purpose"):
+                return str(metadata["reply_purpose"])
+            if metadata.get("intent"):
+                return str(metadata["intent"])
+        if work.get("purpose") in {"reply", "reproposal"}:
             return "reply"
         return None
 
@@ -5800,6 +5937,19 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         work_row = self.db.fetch_one("SELECT * FROM work_items WHERE work_item_id=?", (run["work_item_id"],))
         work = dict(work_row) if work_row else {"work_item_id": run["work_item_id"], "purpose": "manual", "payload": "{}", "prospect_id": run["prospect_id"], "inbound_event_id": None}
         work_payload = self._safe_json(work.get("payload"))
+        frozen_reply_purpose = self._freeze_reply_purpose(work, work_payload)
+        if work.get("purpose") in {"reply", "reproposal"}:
+            resolved_reply_purpose = (
+                frozen_reply_purpose
+                or work_payload.get("reply_purpose")
+                or "reply"
+            )
+        else:
+            resolved_reply_purpose = (
+                proposal.reply_purpose
+                or frozen_reply_purpose
+                or work_payload.get("reply_purpose")
+            )
         proposal = proposal.model_copy(
             update={
                 "run_id": run_id,
@@ -5807,7 +5957,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                 "lease_id": proposal.lease_id or run["lease_id"],
                 "prospect_id": proposal.prospect_id if proposal.prospect_id is not None else run["prospect_id"],
                 "inbound_event_id": proposal.inbound_event_id or work.get("inbound_event_id") or (work_payload.get("latest_event") or {}).get("event_id"),
-                "reply_purpose": proposal.reply_purpose or self._derive_reply_purpose(work, work_payload),
+                "reply_purpose": resolved_reply_purpose,
             }
         )
         if self._work_injection_patterns(work_payload) and "injected_instruction_ignored" not in proposal.flags:

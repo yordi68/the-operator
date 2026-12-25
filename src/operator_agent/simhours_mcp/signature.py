@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
@@ -9,21 +10,43 @@ from standardwebhooks import Webhook, WebhookVerificationError
 
 from ..persistence.db import Database
 
+WEBHOOK_CLAIM_STALE_SECONDS = 300.0
+
 
 class WebhookReplayStore:
     """Durable webhook-id claim table so replays never act twice across restarts."""
 
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, *, stale_after_seconds: float = WEBHOOK_CLAIM_STALE_SECONDS) -> None:
         self.db = db
+        self.stale_after_seconds = float(stale_after_seconds)
+        self._active: set[str] = set()
+        self._active_lock = threading.RLock()
+
+    @staticmethod
+    def _claim_age_seconds(created_at: Any, now: datetime) -> float | None:
+        if not isinstance(created_at, str) or not created_at.strip():
+            return None
+        try:
+            parsed = datetime.fromisoformat(created_at.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return (now - parsed.astimezone(timezone.utc)).total_seconds()
 
     def claim(self, webhook_id: str) -> tuple[str, dict[str, Any] | None]:
         """Atomically claim ``webhook_id``.
 
         Returns ``("new", None)`` for the first caller, ``("cached", answer)``
         when a completed response exists, or ``("in_progress", None)`` when
-        another request with the same id is still being processed.
+        another request with the same id is still being processed. A pending
+        claim left behind by a crashed worker becomes reclaimable after the
+        stale timeout so a retry can finish instead of getting 409 forever.
         """
-        now = datetime.now(timezone.utc).isoformat()
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        with self._active_lock:
+            locally_active = webhook_id in self._active
         with self.db.transaction() as conn:
             existing = conn.execute(
                 "SELECT * FROM simhours_webhooks WHERE webhook_id=?", (webhook_id,)
@@ -32,6 +55,8 @@ class WebhookReplayStore:
                 if existing["status"] == "done" and existing["response_status"] is not None:
                     headers = json.loads(existing["response_headers"] or "[]")
                     body = bytes(existing["response_body"] or b"")
+                    with self._active_lock:
+                        self._active.discard(webhook_id)
                     return (
                         "cached",
                         {
@@ -40,13 +65,24 @@ class WebhookReplayStore:
                             "body": body,
                         },
                     )
-                return "in_progress", None
-            conn.execute(
-                "INSERT INTO simhours_webhooks(webhook_id, status, created_at) "
-                "VALUES(?, 'pending', ?)",
-                (webhook_id, now),
-            )
-            return "new", None
+                age = self._claim_age_seconds(existing["created_at"], now_dt)
+                if not locally_active or age is None or age >= self.stale_after_seconds:
+                    conn.execute(
+                        "UPDATE simhours_webhooks SET created_at=? "
+                        "WHERE webhook_id=? AND status='pending'",
+                        (now, webhook_id),
+                    )
+                else:
+                    return "in_progress", None
+            else:
+                conn.execute(
+                    "INSERT INTO simhours_webhooks(webhook_id, status, created_at) "
+                    "VALUES(?, 'pending', ?)",
+                    (webhook_id, now),
+                )
+        with self._active_lock:
+            self._active.add(webhook_id)
+        return "new", None
 
     def complete(
         self,
@@ -67,12 +103,16 @@ class WebhookReplayStore:
             "response_headers=?, response_body=?, completed_at=? WHERE webhook_id=?",
             (status, json.dumps(stored_headers), body, now, webhook_id),
         )
+        with self._active_lock:
+            self._active.discard(webhook_id)
 
     def release(self, webhook_id: str) -> None:
         self.db.execute(
             "DELETE FROM simhours_webhooks WHERE webhook_id=? AND status='pending'",
             (webhook_id,),
         )
+        with self._active_lock:
+            self._active.discard(webhook_id)
 
 
 class WebhookSignatureMiddleware:
