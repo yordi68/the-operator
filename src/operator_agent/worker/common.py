@@ -2,18 +2,25 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 
 EXPLICIT_OPTOUT_RE = re.compile(
     r"(?:"
     r"\bstop\s+(?:contacting|emailing|e-mailing|messaging|texting|calling|writing\s+to|"
-    r"sending|reaching\s+out(?:\s+to)?)\b"
+    r"reaching\s+out(?:\s+to)?)\b"
+    r"|\bstop\s+sending\s+(?:me|us|these|those|them|any(?:thing)?|all|your|e-?mails?|messages?)\b"
     r"|\bstop\s+(?:all\s+)?(?:e-?mails?|messages?|texts?|calls?|contact|outreach|writing|these|those)\b"
-    r"|\b(?:do\s+not|don't|dont|never)\s+(?:e-?mail|message|text|call|contact|write\s+to)\b"
+    r"|\b(?:do\s+not|don't|dont|never)\s+(?:e-?mail|message|text|call|contact|write\s+to|reach\s+out(?:\s+to)?)"
+    r"(?=\s+(?:me|us|him|her|them|again|anymore|any\s+more|anyone|anybody|our|my|this)\b|\s*(?:[.!,;]|$))"
+    r"|\bno\s+(?:further|more)\s+(?:e-?mails?|messages?|contact|communications?|outreach|correspondence)\b"
+    r"|\bcease\s+(?:all\s+)?(?:communications?|contact|outreach|e-?mails?|messages?|correspondence)\b"
+    r"|\b(?:take|remove)\s+(?!me\b|us\b)\w+(?:\s+\w+)?\s+(?:off|from)\s+(?:your|the|this|all(?:\s+your)?)\s+"
+    r"(?:\w+\s+)?lists?\b"
     r"|\b(?:do\s+not|don't|dont|never)\s+send\s+(?:me\s+)?(?:any\s+)?(?:more\s+)?(?:e-?mails?|messages?)\b"
     r"|\bno\s+more\s+(?:e-?mails?|messages?|texts?|calls?|contact|outreach)\b"
-    r"|\b(?:unsubscribe|opt\s+me\s+out|opt\s+out|leave\s+(?:me|us)\s+alone|remove\s+(?:me|us)|"
+    r"|\b(?:unsubscribe|opt\s+me\s+out|opt[\s-]out|leave\s+(?:me|us)\s+alone|remove\s+(?:me|us)|"
     r"take\s+(?:me|us)\s+off)\b"
     r"|\b(?:rather|prefer(?:\s+it)?(?:\s+if)?)\s+(?:that\s+)?you\s+(?:didn't|don't|did\s+not|do\s+not|not)\s+"
     r"(?:e-?mail|message|text|call|contact|write\s+to)\b"
@@ -36,12 +43,18 @@ AMBIGUOUS_OPTOUT_RE = re.compile(
     re.I,
 )
 
+_PUNCTUATION = str.maketrans("\u2018\u2019\u02bc\u2010\u2011\u2012\u2013\u2014", "'" * 3 + "-" * 5)
+
+def _normalise(text: str | None) -> str:
+    """Fold width variants, curly quotes, odd dashes and runs of spaces."""
+    value = unicodedata.normalize("NFKC", text or "").translate(_PUNCTUATION)
+    return re.sub(r"[^\S\n]+", " ", value)
+
 def _is_explicit_opt_out(text: str | None) -> bool:
-    value = (text or "").replace("\u2019", "'")
-    return bool(EXPLICIT_OPTOUT_RE.search(value))
+    return bool(EXPLICIT_OPTOUT_RE.search(_normalise(text)))
 
 def _is_ambiguous_opt_out(text: str | None) -> bool:
-    value = (text or "").replace("\u2019", "'")
+    value = _normalise(text)
     if _is_explicit_opt_out(value):
         return False
     return bool(AMBIGUOUS_OPTOUT_RE.search(value))

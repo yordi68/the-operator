@@ -377,6 +377,7 @@ class SimHoursFrontDoor:
             return stored_existing["first_answer"]
         if is_new:
             self._lift_earlier_run_stop(run_id)
+            self._set_aside_earlier_events(run_id)
             self._advance_clock(virtual_now)
             self._trace(
                 "start_session_accepted",
@@ -503,6 +504,15 @@ class SimHoursFrontDoor:
                 "world_tools_unavailable",
                 run_id=run_id,
                 error_type=type(exc).__name__,
+            )
+
+    def _set_aside_earlier_events(self, run_id: str) -> None:
+        """Every run numbers its events from the start, so earlier ones step aside."""
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE simhours_delivered_events SET event_id='before:' || ? || ':' || event_id, "
+                "status='done' WHERE event_id NOT LIKE 'before:%'",
+                (run_id,),
             )
 
     # ------------------------------------------------------------------ market agent
@@ -849,6 +859,9 @@ class SimHoursFrontDoor:
                 )
                 self._advance_clock(virtual_now)
                 answer = self._handle_delivery(event_id, kind, virtual_now, payload)
+                # The market agent asks for a retry when it recorded the event
+                # but could not act on it yet (stop, spend limit, outage).
+                exception_deferred = bool(answer.get("retry"))
                 answer = self._normalize_answer(
                     event_id,
                     str(answer.get("status") or "deferred"),
@@ -858,7 +871,7 @@ class SimHoursFrontDoor:
                 )
                 if recovered and kind == "tick":
                     answer["summary"] = f"{answer.get('summary', '')} recovered={len(recovered)}".strip()
-                if recovering:
+                if recovering and self._market is None:
                     # Complete any queued work or eligible outbound action left
                     # behind by the interrupted attempt. Re-running is idempotent.
                     self.service.run_until_idle()

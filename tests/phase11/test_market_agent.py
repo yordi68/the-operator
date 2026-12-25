@@ -182,7 +182,11 @@ def test_a_small_company_needs_the_owners_written_approval(market):
             "approval": {"status": "approved", "reason": "Exception for company (p1)"}}}}}
         if name == "teamchat_get_approval" else original(name, args, mode=mode)
     )
-    agent._log("approval_requested", "p1", answer={"approval_id": "ap_1"})
+    agent._log("approval_requested", "p1", approval_kind="size_exception", lead_id="p1", approval_id="ap_1")
+    assert "approval" in agent._write("crm_submit_delivery_order", order, "e1")["error"]  # not yet this order
+    fields = {k: order[k] for k in ("lead_id", "product_id", "price_cents", "start_week", "request_text")}
+    agent._log("approval_requested", "p1 order", approval_kind="pilot_order", lead_id="p1",
+               approval_id="ap_2", fields=fields)
     assert not agent._write("crm_submit_delivery_order", order, "e1").get("error")
 
 

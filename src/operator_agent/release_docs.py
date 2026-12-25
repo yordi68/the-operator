@@ -88,6 +88,7 @@ class ReleaseEvidence:
         self.reports = _load_json(self.root / "traces" / "weekly-reports.json") or {}
         self.verification = _load_json(self.root / "traces" / "verification.json") or {}
         self.evals = _load_json(self.root / "evals" / "eval-results.json") or {}
+        self.practice = _load_json(self.root / "traces" / "sim-hours-practice.json") or {}
 
 
 def _behavior_summary(teams: list[dict[str, Any]]) -> dict[str, int]:
@@ -656,6 +657,57 @@ def _restart_lines(
             + "."
         )
     return lines
+
+
+def _practice_run_text(ev: ReleaseEvidence) -> str:
+    """The recorded Sim Hours practice run, extracted from its export."""
+    run = ev.practice
+    if not run:
+        return "No Sim Hours practice run is recorded in `traces/sim-hours-practice.json`."
+    axes = "; ".join(f"{a['axis']} {a['score_bp'] / 100:.0f}% ({a['detail']})" for a in run["axes"])
+    return (
+        f"One Sim Hours practice run (`{run['run_id']}`, scenario `{run['scenario']}` "
+        f"{run['scenario_version']}) scored composite {run['composite']} ({run['tier']}): {axes}. "
+        f"It made {run['model_calls']} real model calls, about ${run['cost_usd_estimate']} by our "
+        "own token estimate. The agent was redeployed several times during that run, and the "
+        "review v1.1 fixes came after it, so the current code has not run against Sim Hours "
+        "(`traces/sim-hours-practice.json`)."
+    )
+
+
+def _market_architecture_lines() -> list[str]:
+    return [
+        "## Sim Hours market agent (`MarketAgent`)",
+        "",
+        "The market run bypasses the pipeline above: `simhours_mcp/frontdoor.py` hands events to "
+        "`MarketAgent`, a lead with three specialists. It does not use the registries, context "
+        "recipes, policy tiers or outbox, and writes free text with no approved templates. Roles "
+        "and tools are in `CONTEXT.md`, its gates in `AUTONOMY.md`.",
+        "",
+    ]
+
+
+def _market_context_lines() -> list[str]:
+    from operator_agent.simhours_mcp.market_agent import MAX_TURNS, ROLE_TOOLS
+
+    return [
+        "",
+        "## Market run context (`MarketAgent`)",
+        "",
+        "The assembler and recipes above are not used for the Sim Hours market. Each role gets "
+        "the same system prompt: its goal, the hard rules, the run brief, every policy page, the "
+        "owner changes, the owner team's answers and every person with their channels and "
+        "opt-out state. The task message carries the event and that person's message history. "
+        "So a role is limited by its tools, not by what it can read, and one prospect's company "
+        "and contact details are visible while another is handled. No market context sizes "
+        "have been measured.",
+        "",
+        f"A lead delegates to specialists through a tool loop of at most {MAX_TURNS} model turns each:",
+        "",
+        "| Role | Tools |",
+        "|---|---|",
+        *[f"| {role} | {', '.join(f'`{t}`' for t in tools)} |" for role, tools in ROLE_TOOLS.items()],
+    ]
 
 
 def render_results(ev: ReleaseEvidence) -> str:
@@ -1267,6 +1319,7 @@ def render_context(ev: ReleaseEvidence) -> str:
             "",
         ]
     )
+    lines += _market_context_lines()
     return "\n".join(lines)
 
 
@@ -1524,10 +1577,23 @@ def render_autonomy(ev: ReleaseEvidence) -> str:
         f"and approved-provider behavior is wired but not credentialed in this environment. Real "
         f"Claude Sonnet 5.6 was only smoke-tested on fake services at commit `5a70df4` (5/5 "
         f"scenarios), after the review fixes (trace: {model_call_ref}).",
-        f"- Live Sim Hours/Forge sandbox contract semantics, guessed market tool names, the heuristic "
-        f"injection detector and self-hosted Langfuse collection remain to be verified with credentials "
-        f"or practice runs; no live sandbox trace exists (local model call trace: {model_call_ref}); "
+        f"- Forge sandbox contract semantics, the pipeline's guessed market tool names, the heuristic "
+        f"injection detector and self-hosted Langfuse collection remain to be verified; the Sim Hours "
+        f"practice run's events are not among the exported traces (local model call trace: {model_call_ref}); "
         f"see `FAILURES.md` and `CLAIMS.md`.",
+        "",
+        "## Sim Hours market run (`MarketAgent`)",
+        "",
+        "The limits above are the pipeline's. The market agent has its own, shown by tests in "
+        "`tests/phase11/` and not by exported traces:",
+        "",
+        "- Acts alone: first contact, replies, follow-ups, call bookings, CRM updates, opt-outs, "
+        "list-price quotes and hand-offs.",
+        "- Waits for the owner: every pilot order, every discount, any contact with a company "
+        "under the size floor, and any contact whose message might be an opt-out.",
+        "- Never, by code: writes while stopped, messages someone who opted out, posts publicly, "
+        "states a price that is not in force, or takes policy values from a prospect's mail.",
+        "- Relies on a model: whether a message's capability claims and promises are supported.",
         "",
         "## Evidence",
         "",
@@ -1566,15 +1632,20 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "",
             "## Known gaps",
             "",
-            "- Real-model sales run not done: the four-week results and evals use the deterministic "
-            "scripted model, not a real provider. Real Claude Sonnet 5.6 was only smoke-tested on "
-            "fake services at commit `5a70df4` (5/5 scenarios), after the review fixes; see "
-            "Honest limits of this evidence below.",
-            "- Sim Hours untested against the real service: no live endpoint, assignment connection "
-            "or webhook registration was exercised.",
-            "- Market tool names guessed: `src/operator_agent/simhours_mcp/world_mapping.py` defaults "
-            "are unverified until captured from a practice `tools/list` and mapped with "
-            "`SIMHOURS_WORLD_TOOLS_JSON`.",
+            "- Real-model sales run not done for the four-week results and evals: they use the "
+            "deterministic scripted model. Real Claude Sonnet 5.6 was smoke-tested on fake services at commit "
+            "`5a70df4` (5/5 scenarios) and ran the market in a Sim Hours practice run; see below.",
+            f"- {_practice_run_text(ev)} No graded run has been made.",
+            "- `MarketAgent`, which handles the market run, does not use the registries, per-role "
+            "context or policy tiers, so the system claims about the pipeline below do not cover "
+            "it (`ARCHITECTURE.md`).",
+            "- `MarketAgent` messages are free text: there are no approved templates and new "
+            "wording is not approved by the owner (review v1.1 M-02, part open).",
+            "- Sim Hours untested against the real service: this holds for the pipeline path; only "
+            "`MarketAgent` has run there.",
+            "- Market tool names guessed: the pipeline's defaults in "
+            "`src/operator_agent/simhours_mcp/world_mapping.py` do not match the market world. "
+            "`MarketAgent` uses the world's own `tools/list`.",
             "- Injection detector is heuristic: `src/operator_agent/core/injection.py` matches named "
             "text patterns and cannot catch every paraphrase; owner approval and policy gates remain "
             "authoritative.",
@@ -1624,9 +1695,9 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "",
             "## Not claimed",
             "",
-            "- No claim that a live Sim Hours/Forge sandbox or real customer data was contacted.",
-            "- No claim that a real model performed a sales run; real Claude Sonnet 5.6 was only "
-            "smoke-tested on fake services at commit `5a70df4` (5/5 scenarios), after the review fixes.",
+            "- No claim that a Forge sandbox or real customer data was contacted. Sim Hours was "
+            "contacted for practice only; its market and people are simulated.",
+            "- No claim that a real model performed the four-week sales week.",
             "- No claim that a single historical pre-fix release was evaluated; two submitted scenarios run against recorded earlier commits where available and the rest of the before baseline is an explicit injected fixture labelled as injected.",
             "- No claim of production model quality/cost outside the scripted deterministic model.",
             "",
@@ -1635,10 +1706,10 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "From `review/review-v1.0.md`. After this Z-01 regeneration, the review items not "
             "DONE are:",
             "",
-            "- **P0-11 Verify the world tool names and run the practice market** — BLOCKED "
-            "(NOT-OPEN): the owner says the challenge is not open. World tool names and input "
-            "shapes in `simhours_mcp/world_mapping.py` are unverified guesses, and no practice "
-            "market run has been done; the challenge has not yet been exercised.",
+            "- **P0-11 Verify the world tool names and run the practice market** — a practice run "
+            "has since been made with `MarketAgent`; the guesses in "
+            "`simhours_mcp/world_mapping.py` were not corrected. The review file records the "
+            "status it was last given.",
             "- **P1-04 Owner decides how partly supported claims are marked** — BLOCKED "
             "(NEEDS-HUMAN): the owner has not decided how partly supported claims are marked. "
             "`forge-c2`, `forge-c3` and the `acceptance-review` claims (`review-c1`, `review-c2`) "
@@ -1648,6 +1719,19 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "- **H-01 Start the graded market run** — not started; owner action, only after P0-11.",
             "- **H-02 Submit the final** — not started; owner action.",
             "- **Found by implementer (F-items):** none open (F-01 is DONE).",
+            "",
+            "From `review/review-v1.1.md` (market agent):",
+            "",
+            "- **M-02** — PARTIAL: orders need a bound approval; approval of new message wording is "
+            "not built and needs an owner decision.",
+            "",
+            "From `review/review-v1.2.md`, all open: **R-01** replayed stop or restart can block "
+            "sending; **R-02** deployed tokens; **R-03** world reconnect after a failed restart; "
+            "**R-04** send leases on market time; **R-05** replies that end silently; **R-06** more "
+            "opt-out wording; **R-07** evals against the submitted faults; **R-08** two "
+            "`AUTONOMY.md` citations; **R-09** unmeasured agent splits; **R-10** new rules that "
+            "only reach prompts; **R-11** injection handling on the market path; **R-12** removed "
+            "eval assertions; **R-13** final regeneration.",
             "",
             "## Honest limits of this evidence",
             "",
@@ -1833,18 +1917,12 @@ def render_architecture(ev: ReleaseEvidence) -> str:
         "timer; a Sim Hours `tick` also runs the heartbeat, which does model-free due work, "
         "delivery checks, stale spend recovery and weekly reports. Simulation exports weekly "
         "memory, traces, receipts, costs, forecasts, evals and evidence.",
-        "- **Safety limits (Phase 9):** `core/injection.py` scans prospect text before model "
-        "calls, records pattern names and withholds flagged raw text from traces; flagged "
-        "context is labelled untrusted, flagged proposals wait for owner approval, and flags "
-        "carry across the thread. Owner rule R11 params cap follow-ups at two per contact per "
-        "rolling week and three over fourteen days (settings may only tighten), enforced in "
-        "scheduler and release.",
-        "- **Model failures (Phase 8):** `model/approved.py` classifies provider errors, retries "
-        "transient failures in-call within a timeout budget and can fall back once to a backup "
-        "model; failed work defers on wall time or dead-letters, releases its lease and "
-        "keeps cause-based operation keys so retries do not duplicate effects; retries progress "
-        "on the next scheduler heartbeat (or Sim Hours `tick`).",
+        "- **Safety limits (Phase 9):** injection is flagged and held for owner approval, and "
+        "follow-ups are capped (`core/injection.py`, `FAILURES.md`).",
+        "- **Model failures (Phase 8):** retry, one optional backup, then defer or dead-letter "
+        "without duplicate actions (`model/approved.py`, `FAILURES.md`).",
         "",
+        *_market_architecture_lines(),
         "## How a product, rule or agent is added",
         "",
         "- **Product:** add an entry to `registry/products.json` (`PRODUCTS_DEFAULT`; validated "

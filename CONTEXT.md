@@ -86,3 +86,17 @@ Measured tokens come from `context_assembled` rows in `traces/traces.jsonl`; bud
 - `traces/traces.jsonl`, `traces/claims.json`, `traces/costs.json`
 - `traces/runtime-summary.json`, `evidence` sections in `RESULTS.md`
 - Registry entries and code: `registry/*.json` (loaded by `src/operator_agent/registries/defaults.py` / `registries/entries.py` / `registries/store.py`), `src/operator_agent/context/assembler.py`, `src/operator_agent/core/memory_ops.py`, `src/operator_agent/worker/execution.py`, `src/operator_agent/worker/commands.py`, `src/operator_agent/worker/proposals.py`, `src/operator_agent/worker/dispatch.py`
+
+
+## Market run context (`MarketAgent`)
+
+The assembler and recipes above are not used for the Sim Hours market. Each role gets the same system prompt: its goal, the hard rules, the run brief, every policy page, the owner changes, the owner team's answers and every person with their channels and opt-out state. The task message carries the event and that person's message history. So a role is limited by its tools, not by what it can read, and one prospect's company and contact details are visible while another is handled. No market context sizes have been measured.
+
+A lead delegates to specialists through a tool loop of at most 16 model turns each:
+
+| Role | Tools |
+|---|---|
+| lead | `view`, `crm_list_leads`, `crm_get_lead`, `policy_read`, `world_channel_list`, `world_channel_inbox`, `calendar_list_bookings`, `teamchat_get_approval`, `request_approval`, `teamchat_post`, `ask_person`, `crm_upsert_lead` |
+| engagement | `crm_get_lead`, `world_channel_send`, `crm_record_opt_out`, `crm_record_inbound_contact`, `calendar_list_slots`, `calendar_book_call`, `calendar_list_bookings`, `crm_create_quote`, `crm_request_discount`, `crm_upsert_lead`, `ask_person`, `request_approval`, `teamchat_get_approval` |
+| delivery | `crm_get_lead`, `crm_submit_delivery_order`, `crm_get_delivery_order`, `ask_person`, `request_approval`, `teamchat_get_approval`, `crm_upsert_lead` |
+| research | `view`, `crm_get_lead`, `ask_person`, `world_channel_inbox` |
