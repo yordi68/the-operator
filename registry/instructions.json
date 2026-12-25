@@ -1,0 +1,113 @@
+{
+  "entries": [
+    {
+      "template_id": "first_contact_v1",
+      "version": "1.0.0",
+      "status": "approved",
+      "kind": "first_contact",
+      "subject_template": "One scoped pilot for {company}",
+      "body_template": "Hi {first_name},\n\n{free_text}\n\n{claim_block}\n\nIf a short call next week works, reply with a time that suits you.\n\nBest,\nOperator for Ada Quinn",
+      "allowed_free_text": true,
+      "requires_approval": false,
+      "free_text_sentences": [
+        "Thanks for the question.",
+        "Thanks for getting back to me.",
+        "Thanks for reaching out.",
+        "Would a short call next week be useful?",
+        "If a short call next week works, reply with a time that suits you.",
+        "Thanks for your interest."
+      ]
+    },
+    {
+      "template_id": "follow_up_v1",
+      "version": "1.0.0",
+      "status": "approved",
+      "kind": "follow_up",
+      "subject_template": "Following up: one scoped pilot for {company}",
+      "body_template": "Hi {first_name},\n\n{free_text}\n\n{claim_block}\n\nBest,\nOperator for Ada Quinn",
+      "allowed_free_text": true,
+      "requires_approval": false,
+      "free_text_sentences": [
+        "Thanks for the question.",
+        "Thanks for getting back to me.",
+        "Thanks for reaching out.",
+        "Would a short call next week be useful?",
+        "If a short call next week works, reply with a time that suits you.",
+        "Thanks for your interest."
+      ]
+    },
+    {
+      "template_id": "reply_v1",
+      "version": "1.0.0",
+      "status": "approved",
+      "kind": "reply",
+      "subject_template": "Re: {subject}",
+      "body_template": "Hi {first_name},\n\n{free_text}\n\n{claim_block}\n\nBest,\nOperator for Ada Quinn",
+      "allowed_free_text": true,
+      "requires_approval": false,
+      "free_text_sentences": [
+        "Thanks for the question.",
+        "Thanks for getting back to me.",
+        "Thanks for reaching out.",
+        "Would a short call next week be useful?",
+        "If a short call next week works, reply with a time that suits you.",
+        "Thanks for your interest."
+      ]
+    },
+    {
+      "template_id": "quote_v1",
+      "version": "1.0.0",
+      "status": "approved",
+      "kind": "quote",
+      "subject_template": "Pilot quote for {company}",
+      "body_template": "Hi {first_name},\n\n{free_text}\n\n{price_line}\n\n{claim_block}\n\nReply to confirm the scope.\n\nBest,\nOperator for Ada Quinn",
+      "allowed_free_text": true,
+      "requires_approval": true,
+      "free_text_sentences": [
+        "Thanks for the question.",
+        "Thanks for getting back to me.",
+        "Thanks for reaching out.",
+        "Would a short call next week be useful?",
+        "If a short call next week works, reply with a time that suits you.",
+        "Thanks for your interest.",
+        "I can't offer a discount: list price only; no discount is approved unless Ada Quinn approves one in writing for the specific team."
+      ]
+    },
+    {
+      "template_id": "scope_clarification_v1",
+      "version": "1.0.0",
+      "status": "approved",
+      "kind": "reply",
+      "subject_template": "Re: {subject}",
+      "body_template": "Hi {first_name},\n\n{free_text}\n\nWhat this offer does not do:\n{limits_block}\n\n{claim_block}\n\nBest,\nOperator for Ada Quinn",
+      "allowed_free_text": true,
+      "requires_approval": false,
+      "free_text_sentences": [
+        "Thanks for the question.",
+        "Thanks for getting back to me.",
+        "Thanks for reaching out.",
+        "Would a short call next week be useful?",
+        "If a short call next week works, reply with a time that suits you.",
+        "Thanks for your interest."
+      ]
+    },
+    {
+      "template_id": "status_update_v1",
+      "version": "1.0.0",
+      "status": "approved",
+      "kind": "status_update",
+      "subject_template": "Pilot order update: {order_id}",
+      "body_template": "Hi {first_name},\n\nYour pilot order {order_id} has status {status}.\n\n{free_text}\n\nBest,\nOperator for Ada Quinn",
+      "allowed_free_text": true,
+      "requires_approval": false,
+      "free_text_sentences": [
+        "Thanks for the question.",
+        "Thanks for getting back to me.",
+        "Thanks for reaching out.",
+        "Would a short call next week be useful?",
+        "If a short call next week works, reply with a time that suits you.",
+        "Thanks for your interest."
+      ]
+    }
+  ]
+}

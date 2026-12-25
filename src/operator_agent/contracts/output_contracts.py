@@ -11,16 +11,50 @@ _WINDS = (
     "no unknown top-level keys."
 )
 
-_LEAD_PLAN = (
-    "Output contract lead.plan: JSON object "
-    '{"delegations":[{"to_agent_id":"research|prospect_engagement|pilot_delivery",'
-    '"task_kind":"...","objective":"...","input_refs":["..."]}],"rationale":"..."}; '
-    "delegations must be non-empty; never delegate to lead; task_kind allowed: research "
-    "research.assess/research.discover_rule, prospect_engagement "
-    "engagement.reply/engagement.follow_up/engagement.first_contact, pilot_delivery "
-    "pilot.prepare_order/pilot.status_update. Or call delegate_task with those fields then "
-    "return a JSON object."
-)
+_LEGACY_LEAD_TASK_KINDS = {
+    "research": ("research.assess", "research.discover_rule"),
+    "prospect_engagement": (
+        "engagement.reply",
+        "engagement.follow_up",
+        "engagement.first_contact",
+    ),
+    "pilot_delivery": ("pilot.prepare_order", "pilot.status_update"),
+}
+
+
+def _lead_plan(agents=None) -> str:
+    """Describe the registered specialists a lead may delegate to.
+
+    With no agent list, keep the legacy built-in description so callers that
+    only have an id still get a stable contract. In the executor the active
+    registry entries are passed so a new specialist is named automatically.
+    """
+    entries: list[tuple[str, tuple[str, ...]]] = []
+    if agents:
+        for agent in agents:
+            agent_id = getattr(agent, "agent_id", None)
+            status = getattr(agent, "status", "active")
+            if not agent_id or agent_id == "lead" or status != "active":
+                continue
+            task_kinds = tuple(getattr(agent, "task_kinds", None) or ())
+            entries.append((agent_id, task_kinds))
+    if not entries:
+        entries = list(_LEGACY_LEAD_TASK_KINDS.items())
+    target_list = "|".join(agent_id for agent_id, _ in entries)
+    allowed = ", ".join(
+        f"{agent_id} " + ("/".join(kinds) if kinds else "any declared task kind")
+        for agent_id, kinds in entries
+    )
+    return (
+        "Output contract lead.plan: JSON object "
+        f'{{"delegations":[{{"to_agent_id":"{target_list}",'
+        '"task_kind":"...","objective":"...","input_refs":["..."]}],"rationale":"..."}; '
+        f"delegations must be non-empty; never delegate to lead; task_kind allowed: {allowed}. "
+        "Or call delegate_task with those fields then return a JSON object."
+    )
+
+
+_LEAD_PLAN = _lead_plan()
 
 _LEAD_REPORT = (
     "Output contract lead.report: JSON object "
@@ -89,9 +123,9 @@ _TASK_EXPECTED = {
 }
 
 
-def output_contract(agent_id: str, task_kind: str) -> str:
+def output_contract(agent_id: str, task_kind: str, *, agents=None, agent=None) -> str:
     if task_kind == "lead.plan":
-        return _LEAD_PLAN
+        return _lead_plan(agents) if agents else _LEAD_PLAN
     if task_kind == "lead.report":
         return _LEAD_REPORT
     if agent_id == "research":
@@ -102,6 +136,13 @@ def output_contract(agent_id: str, task_kind: str) -> str:
     if agent_id == "pilot_delivery":
         expected = _TASK_EXPECTED.get((agent_id, task_kind), "situation-appropriate kind")
         return _PILOT_HEAD.format(task=task_kind, expected=expected, win=_WINDS)
+    proposal_kinds = list(getattr(agent, "proposal_kinds", None) or ())
+    if proposal_kinds:
+        allowed = "/".join(proposal_kinds)
+        return (
+            f"Output contract {task_kind}: JSON object whose proposal_kind is one of "
+            f"{allowed}. {_WINDS}"
+        )
     return (
         f"Output contract {task_kind}: JSON object with proposal_kind accepted for this role. "
         + _WINDS

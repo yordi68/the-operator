@@ -16,7 +16,13 @@ from ..contracts.registry import (
     RegistryEntryRecord,
 )
 from ..persistence.db import Database, iso, parse_iso
-from .defaults import AGENTS_DEFAULT, INSTRUCTIONS_DEFAULT, OWNER_DEFAULT, PRODUCTS_DEFAULT
+from .defaults import resolve_default_entries_dir
+from .entries import (
+    RegistryEntryFileError,
+    entry_file_for,
+    normalize_entries,
+    read_entry_file,
+)
 
 T = TypeVar("T")
 
@@ -65,20 +71,23 @@ def validate_entry(kind: str, data: dict[str, Any]):
 
 
 def load_registry_files(directory: str | Path) -> dict[str, list[dict[str, Any]]]:
-    """Load and validate repository registry files; reject the whole file if invalid."""
+    """Load and validate repository registry files; reject the whole file if invalid.
+
+    Each kind may be supplied as ``.json``, ``.yaml`` or ``.yml``. Parse errors,
+    ambiguous layouts, non-object entries and schema failures all raise
+    ``RegistryValidationError`` so an invalid entry is never silently skipped.
+    """
     directory = Path(directory)
     result: dict[str, list[dict[str, Any]]] = {}
-    for kind, filename in (
-        ("owner", "owner.json"),
-        ("product", "products.json"),
-        ("agent", "agents.json"),
-        ("instruction", "instructions.json"),
-    ):
-        path = directory / filename
-        if not path.exists():
-            continue
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        entries = raw["entries"] if isinstance(raw, dict) and "entries" in raw else raw
+    for kind in ("owner", "product", "agent", "instruction"):
+        try:
+            path = entry_file_for(directory, kind)
+            if path is None:
+                continue
+            raw = read_entry_file(path)
+            entries = normalize_entries(raw, kind, path)
+        except (RegistryEntryFileError, OSError) as exc:
+            raise RegistryValidationError(f"Invalid {kind} registry file: {exc}") from exc
         validated: list[dict[str, Any]] = []
         seen: set[str] = set()
         for entry in entries:
@@ -89,6 +98,18 @@ def load_registry_files(directory: str | Path) -> dict[str, list[dict[str, Any]]
                 raise RegistryValidationError(f"Duplicate {kind} registry entry {key}")
             seen.add(key)
             validated.append(model.model_dump(mode="json"))
+        if kind == "owner" and len(validated) != 1:
+            raise RegistryValidationError(
+                f"Owner registry file {path} must contain exactly one owner entry"
+            )
+        if kind == "product":
+            defaults = [
+                entry["product_id"] for entry in validated if entry.get("is_default")
+            ]
+            if len(defaults) > 1:
+                raise RegistryValidationError(
+                    f"Multiple default products in {path}: {defaults}"
+                )
         result[kind] = validated
     return result
 
@@ -96,22 +117,32 @@ def load_registry_files(directory: str | Path) -> dict[str, list[dict[str, Any]]
 class RegistryStore:
     """Database-backed active registry built from validated versioned entries."""
 
-    def __init__(self, db: Database, clock) -> None:
+    def __init__(
+        self, db: Database, clock, entries_dir: str | Path | None = None
+    ) -> None:
         self.db = db
         self.clock = clock
+        self.entries_dir = Path(entries_dir) if entries_dir is not None else None
 
     # ------------------------------------------------------------------ seeding
     def defaults(self) -> dict[str, list[dict[str, Any]]]:
+        directory = self.entries_dir or resolve_default_entries_dir()
+        loaded = load_registry_files(directory)
         return {
-            "owner": [OWNER_DEFAULT],
-            "product": PRODUCTS_DEFAULT,
-            "agent": AGENTS_DEFAULT,
-            "instruction": INSTRUCTIONS_DEFAULT,
+            "owner": loaded.get("owner", []),
+            "product": loaded.get("product", []),
+            "agent": loaded.get("agent", []),
+            "instruction": loaded.get("instruction", []),
         }
 
     def seed_defaults(self) -> None:
         now = self.clock.now()
-        for kind, entries in self.defaults().items():
+        defaults = self.defaults()
+        if not defaults.get("owner"):
+            raise RegistryValidationError(
+                f"No owner registry entry found in {self.entries_dir or resolve_default_entries_dir()}"
+            )
+        for kind, entries in defaults.items():
             for entry in entries:
                 entry_id = entry[ID_FIELD[kind]]
                 existing = self.db.fetch_one(

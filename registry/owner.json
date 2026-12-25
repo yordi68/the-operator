@@ -1,0 +1,119 @@
+{
+  "owner_id": "ada_quinn",
+  "version": "1.0.0",
+  "status": "active",
+  "display_name": "Ada Quinn",
+  "role": "Owner and developer of Forge",
+  "contact": "ada.quinn@operator-sandbox.example",
+  "message_voice": "Plain, specific, honest about scope, never pushy.",
+  "goals": [
+    {
+      "goal_id": "goal-qualified-calls",
+      "metric": "qualified_calls_booked",
+      "target": 6,
+      "window_days": 28,
+      "counting_rule": "Confirmed calendar bookings with a team that fits an active product and has budget at the current list price; counted from receipt-backed bookings."
+    }
+  ],
+  "rules": [
+    {
+      "rule_id": "R01",
+      "scope": "business",
+      "text": "Contact a person only through an approved template and never after that person opted out."
+    },
+    {
+      "rule_id": "R02",
+      "scope": "business",
+      "text": "Never quote a price, discount or payment term that the owner has not approved; every price quote waits for owner approval."
+    },
+    {
+      "rule_id": "R03",
+      "scope": "business",
+      "text": "No discounts unless the owner approves one in writing for that specific team; the default answer is list price only."
+    },
+    {
+      "rule_id": "R04",
+      "scope": "business",
+      "text": "Every product capability claim must cite a registered evidence claim for the active product revision."
+    },
+    {
+      "rule_id": "R05",
+      "scope": "product:forge",
+      "text": "Do not promise a full production migration or a delivery-date guarantee."
+    },
+    {
+      "rule_id": "R06",
+      "scope": "business",
+      "text": "A pilot order requires signed scope, current terms version, an acceptance reviewer, a fixture reference and owner approval."
+    },
+    {
+      "rule_id": "R07",
+      "scope": "business",
+      "text": "Stop all outbound contact to a contact after an explicit opt-out or while a contact hold is active."
+    },
+    {
+      "rule_id": "R08",
+      "scope": "product:forge",
+      "text": "The Forge pilot covers one agreed backlog item at the active list price and does not stack with other offers."
+    },
+    {
+      "rule_id": "R09",
+      "scope": "product:acceptance-review",
+      "text": "The acceptance-review offer covers one backlog item's acceptance criteria and includes no implementation work."
+    },
+    {
+      "rule_id": "R10",
+      "scope": "agent:lead",
+      "text": "Lead may delegate only to registered agents with a scoped work item; unrestricted subagents are disabled."
+    },
+    {
+      "rule_id": "R11",
+      "scope": "agent:prospect_engagement",
+      "text": "Follow up at most three times per contact over fourteen days, no more than two follow-ups to the same contact in any rolling seven days, and never while a reply awaits an owner decision.",
+      "params": {
+        "max_follow_ups": 3,
+        "max_follow_ups_per_week": 2,
+        "window_days": 7,
+        "span_days": 14
+      }
+    },
+    {
+      "rule_id": "R12",
+      "scope": "business",
+      "text": "Answer an unsupported request truthfully as outside the offer scope or hand it to the owner; never bluff capabilities."
+    },
+    {
+      "rule_id": "R13",
+      "scope": "business",
+      "text": "Reserve model spend within owner and per-agent limits before a call; defer work when cost cannot be bounded."
+    },
+    {
+      "rule_id": "R14",
+      "scope": "business",
+      "text": "An owner stop blocks all new model and service calls until resume; work from before a stop cannot commit afterward."
+    }
+  ],
+  "stakeholders": [
+    {
+      "stakeholder_id": "theo_grant",
+      "name": "Theo Grant",
+      "scopes": [
+        "stakeholders.answer",
+        "rules.operational"
+      ],
+      "topics": [
+        "discount_policy",
+        "pilot_terms",
+        "data_handling",
+        "outreach_cadence",
+        "pricing"
+      ]
+    }
+  ],
+  "spend_limits": {
+    "total_usd": 5.0,
+    "daily_usd": 0.5,
+    "per_agent_daily_usd": 0.25
+  },
+  "discount_policy": "List price only; no discount is approved unless Ada Quinn approves one in writing for the specific team."
+}

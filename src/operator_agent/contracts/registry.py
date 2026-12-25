@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from .common import ContractModel, PolicyTier
+from .common import ContractModel, PolicyTier, ProposalKind
 
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 
@@ -25,6 +25,9 @@ class OwnerRule(ContractModel):
     owner_id: str = "ada_quinn"
     source: str = "owner_registry"
     created_at: str | None = None
+    # Optional machine-readable rule parameters (for example follow-up caps on
+    # R11). They live on the owner rule entry, never on product/agent entries.
+    params: dict[str, Any] = Field(default_factory=dict)
 
 
 class OwnerGoal(ContractModel):
@@ -106,6 +109,9 @@ class ProductEntry(ContractModel):
     version: str
     status: Literal["active", "draft", "paused", "retired"] = "active"
     owner_id: str
+    # The product used when an action does not name one. At most one entry may
+    # set it; it replaces hardcoded product fallbacks in the service.
+    is_default: bool = False
     name: str
     delivers: str
     for_whom: str
@@ -163,6 +169,15 @@ class AgentTool(ContractModel):
     tier: PolicyTier = PolicyTier.ACT
 
 
+class AgentRoute(ContractModel):
+    """A work purpose this agent can be selected to handle."""
+
+    purpose: str = Field(min_length=1, max_length=120)
+    task_kind: str = Field(min_length=1, max_length=120)
+    variant: str | None = None
+    via_lead: bool = False
+
+
 class AgentEntry(ContractModel):
     agent_id: str
     version: str
@@ -181,17 +196,47 @@ class AgentEntry(ContractModel):
     skills: list[str] = Field(default_factory=list)
     evals: list[str] = Field(default_factory=list)
     lineage: str = ""
+    # Explicit proposal authority and task-kind authority. When left empty on
+    # older custom entries, the executor infers proposal kinds from tools and
+    # accepts a delegation task kind as before.
+    proposal_kinds: list[str] = Field(default_factory=list)
+    task_kinds: list[str] = Field(default_factory=list)
+    routes: list[AgentRoute] = Field(default_factory=list)
 
     @field_validator("version")
     @classmethod
     def _version(cls, value: str) -> str:
         return _check_semver(value)
 
+    @field_validator("proposal_kinds")
+    @classmethod
+    def _valid_proposal_kinds(cls, values: list[str]) -> list[str]:
+        allowed = {kind.value for kind in ProposalKind}
+        unknown = [value for value in values if value not in allowed]
+        if unknown:
+            raise ValueError(f"unknown proposal_kinds: {unknown}")
+        if len(values) != len(set(values)):
+            raise ValueError("duplicate proposal_kinds")
+        return values
+
+    @field_validator("task_kinds")
+    @classmethod
+    def _valid_task_kinds(cls, values: list[str]) -> list[str]:
+        for value in values:
+            if not isinstance(value, str) or not value.strip() or len(value) > 120:
+                raise ValueError(f"invalid task_kind: {value!r}")
+        if len(values) != len(set(values)):
+            raise ValueError("duplicate task_kinds")
+        return values
+
     @model_validator(mode="after")
     def _unique_tools(self) -> "AgentEntry":
         names = [t.name for t in self.tools]
         if len(names) != len(set(names)):
             raise ValueError("duplicate tool names")
+        purposes = [route.purpose for route in self.routes]
+        if len(purposes) != len(set(purposes)):
+            raise ValueError("duplicate route purposes")
         return self
 
 

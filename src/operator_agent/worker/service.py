@@ -125,19 +125,9 @@ def _is_ambiguous_opt_out(text: str | None) -> bool:
         return False
     return bool(AMBIGUOUS_OPTOUT_RE.search(value))
 
-# Per-role proposal/action authority. Registry-defined specialists get kinds inferred
-# from their declared proposal tools; built-in roles keep explicit bounds.
-BUILTIN_PROPOSAL_KINDS: dict[str, set[str]] = {
-    "lead": {"owner_report"},
-    "research": {"research_finding", "owner_discovery_question"},
-    "prospect_engagement": {"message", "quote", "booking", "pilot_terms", "handoff"},
-    "pilot_delivery": {"pilot_order", "status_update", "handoff"},
-}
-BUILTIN_TASK_KINDS: dict[str, set[str]] = {
-    "research": {"research.assess", "research.discover_rule"},
-    "prospect_engagement": {"engagement.reply", "engagement.follow_up", "engagement.first_contact"},
-    "pilot_delivery": {"pilot.prepare_order", "pilot.status_update"},
-}
+# Proposal authority comes from each agent registry entry (`proposal_kinds`
+# and `task_kinds`). Entries that omit proposal_kinds still get kinds inferred
+# from their declared proposal tools; no built-in role list lives in code.
 TOOL_KIND_KEYWORDS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("research_finding", "finding"), "research_finding"),
     (("stakeholder", "owner_question"), "owner_discovery_question"),
@@ -3844,7 +3834,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         if purpose not in {
             "new_prospect", "reply", "follow_up", "first_contact", "outreach_legacy", "reprice",
             "reproposal", "pilot_signed", "pilot_status_update", "owner_discovery", "weekly_report",
-        }:
+        } and self._work_route(purpose) is None:
             raise WorkItemInvalid(f"unknown_purpose:{purpose}")
         if work["prospect_id"] and not self.db.fetch_one(
             "SELECT 1 FROM prospects WHERE prospect_id=?", (work["prospect_id"],)
@@ -4264,7 +4254,8 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
 
         check_control()
 
-        lead_required = purpose in {"new_prospect", "pilot_signed", "owner_discovery"}
+        route_entry = self._work_route(purpose)
+        lead_required = bool(route_entry and route_entry[1].via_lead)
         if purpose == "reply" and self.routing == "lead":
             lead_required = True
 
@@ -4296,28 +4287,17 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             specialist_agent = delegation["to_agent_id"]
             task_kind = delegation["task_kind"]
         else:
-            if purpose in {"first_contact", "outreach_legacy"}:
-                specialist_agent, task_kind, variant = "prospect_engagement", "engagement.first_contact", "first_contact"
-                if purpose == "outreach_legacy":
-                    variant = "follow_up"
-                    task_kind = "engagement.follow_up"
-            elif purpose == "follow_up":
-                specialist_agent, task_kind, variant = "prospect_engagement", "engagement.follow_up", "follow_up"
-            elif purpose in {"reply", "reproposal"}:
-                specialist_agent, task_kind, variant = "prospect_engagement", "engagement.reply", "reply"
-            elif purpose == "reprice":
-                specialist_agent, task_kind, variant = "prospect_engagement", "engagement.requote", "reply"
-            elif purpose == "pilot_status_update":
-                specialist_agent, task_kind, variant = "pilot_delivery", "pilot.status_update", None
-            elif purpose == "weekly_report":
-                specialist_agent, task_kind, variant = "lead", "lead.report", None
-            else:
+            if route_entry is None:
                 raise WorkItemInvalid(f"no_route:{purpose}")
+            route_agent, route = route_entry
+            specialist_agent = route_agent.agent_id
+            task_kind = route.task_kind
+            variant = route.variant
 
         check_control()
-        if task_kind in {"engagement.first_contact", "engagement.follow_up"}:
+        if variant is None and task_kind in {"engagement.first_contact", "engagement.follow_up"}:
             variant = "first_contact" if task_kind.endswith("first_contact") else "follow_up"
-        elif task_kind == "engagement.reply":
+        elif variant is None and task_kind == "engagement.reply":
             variant = "reply"
 
         proposals = self._invoke_agent(
@@ -4658,8 +4638,8 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         return delegation
 
     def _allowed_proposal_kinds(self, agent) -> set[str]:
-        if agent.agent_id in BUILTIN_PROPOSAL_KINDS:
-            return set(BUILTIN_PROPOSAL_KINDS[agent.agent_id])
+        if agent.proposal_kinds:
+            return set(agent.proposal_kinds)
         mapped: set[str] = set()
         for tool in agent.tools:
             name = tool.name.lower()
@@ -4690,9 +4670,61 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             or target.status != "active"
         ):
             return None, "task_not_allowed_for_agent"
-        if to_agent in BUILTIN_TASK_KINDS and task_kind not in BUILTIN_TASK_KINDS[to_agent]:
+        if target.task_kinds and task_kind not in target.task_kinds:
             return None, "task_not_allowed_for_agent"
         return target, None
+
+    def _work_route(self, purpose: str):
+        """Return the active registry agent and route entry for a work purpose."""
+        for agent in self.registry.agents():
+            if agent.status != "active":
+                continue
+            for route in agent.routes:
+                if route.purpose == purpose:
+                    return agent, route
+        return None
+
+    def _active_product_ids(self) -> list[str]:
+        return [record.entry_id for record in self.registry.list_records("product")]
+
+    def _canonical_product_id(self, value: Any) -> str | None:
+        """Resolve a product id or need_type alias against registered entries."""
+        if value is None:
+            return None
+        raw = str(value).strip()
+        if not raw:
+            return None
+        ids = self._active_product_ids()
+        if raw in ids:
+            return raw
+        underscored = raw.replace("-", "_")
+        hyphenated = raw.replace("_", "-")
+        if hyphenated in ids:
+            return hyphenated
+        if underscored in ids:
+            return underscored
+        return raw
+
+    def _product_alias_id(self, value: Any) -> str | None:
+        """Return a registered product id for an alias, or None if unknown."""
+        canonical = self._canonical_product_id(value)
+        if canonical and canonical in self._active_product_ids():
+            return canonical
+        return None
+
+    def _default_product_id(self) -> str | None:
+        """Return the flagged default active product, else the first active entry."""
+        active = []
+        for record in self.registry.list_records("product"):
+            product = validate_entry("product", record.data)
+            if product.status == "active":
+                active.append(product)
+        for product in active:
+            if product.is_default:
+                return product.product_id
+        if active:
+            return active[0].product_id
+        return None
 
     def _assert_run_lease(self, run: dict[str, Any]) -> None:
         lease = self.db.fetch_one("SELECT * FROM leases WHERE lease_id=?", (run["lease_id"],))
@@ -5618,6 +5650,14 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             goal["current"] = qualified_calls
         else:
             goal = None
+        acting_agent = self.registry.get_optional("agent", agent_id)
+        agent_reads_slots = bool(
+            acting_agent
+            and (
+                "calendar_slots" in acting_agent.context_recipe.sources
+                or any(tool.name == "read_calendar_slots" for tool in acting_agent.tools)
+            )
+        )
         work_data: dict[str, Any] = {
             "work_item": dict(work),
             "work_brief": {
@@ -5652,7 +5692,7 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             "calendar_slots": [
                 slot.isoformat() for slot in self.services.calendar.next_business_slots(now, 3)
             ]
-            if agent_id == "prospect_engagement"
+            if agent_reads_slots
             else [],
             "pipeline_aggregates": aggregates,
             "exceptions": exceptions,
@@ -5680,8 +5720,8 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             "goal": goal,
         }
 
-    @staticmethod
     def _resolve_opportunity_product_id(
+        self,
         *,
         prospect: dict[str, Any] | None,
         opportunity,
@@ -5708,19 +5748,14 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             (latest_quote or {}).get("product_id"),
         ]
         need_type = str((prospect or {}).get("need_type") or "").strip().lower()
-        need_product = {
-            "acceptance_review": "acceptance-review",
-            "acceptance-review": "acceptance-review",
-            "forge": "forge",
-        }.get(need_type)
-        candidates.append(need_product)
+        if need_type:
+            candidates.append(self._product_alias_id(need_type))
         latest_event = work_payload.get("latest_event") or {}
         if isinstance(latest_event, dict):
             candidates.append((latest_event.get("metadata") or {}).get("product_id"))
         for candidate in candidates:
             if candidate:
-                value = str(candidate)
-                return "acceptance-review" if value == "acceptance_review" else value
+                return self._canonical_product_id(candidate)
         return None
 
     def _count_qualified_calls(self, conn) -> int:
@@ -5738,11 +5773,16 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
             profile = json.loads(row["prospect_profile"] or "{}")
             if profile.get("fit") is False or profile.get("not_fit_reason"):
                 continue
-            product_id = row["opp_product"] or profile.get("need_type")
-            if product_id == "acceptance_review":
-                product_id = "acceptance-review"
+            raw_product_id = row["opp_product"] or profile.get("need_type")
+            product_id = (
+                self._canonical_product_id(raw_product_id)
+                if raw_product_id
+                else self._default_product_id()
+            )
+            if not product_id:
+                continue
             try:
-                product = self.registry.product(product_id or "forge")
+                product = self.registry.product(product_id)
             except RegistryValidationError:
                 continue
             budget = int(profile.get("budget_credits", 0) or 0)
@@ -6618,8 +6658,15 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
         payload = proposal.payload or {}
         prospect_id = work["prospect_id"]
         opp = self._opportunity_row(conn, prospect_id, work_payload.get("opportunity_id"))
-        product_id = payload.get("product_id") or (opp["product_id"] if opp else None) or "forge"
+        product_id = (
+            payload.get("product_id")
+            or (opp["product_id"] if opp else None)
+            or self._default_product_id()
+        )
+        product_id = self._canonical_product_id(product_id)
         try:
+            if not product_id:
+                raise RegistryValidationError("No active product")
             product_record = self.registry.get_record("product", product_id)
             product = validate_entry("product", product_record.data)
         except RegistryValidationError:
@@ -6837,13 +6884,17 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
                     ProposalKind.MESSAGE: "reply", ProposalKind.QUOTE: "quote", ProposalKind.STATUS_UPDATE: "status_update"
                 }[kind]
                 template = self.registry.template(proposal.template_id) if proposal.template_id else None
-            product_id = proposal.product_id or work_payload.get("product_id") or (opp["product_id"] if opp else None) or "forge"
-            if product_id == "acceptance_review":
-                product_id = "acceptance-review"
+            product_id = (
+                proposal.product_id
+                or work_payload.get("product_id")
+                or (opp["product_id"] if opp else None)
+                or self._default_product_id()
+            )
+            product_id = self._canonical_product_id(product_id)
             try:
                 product_record = self.registry.get_record("product", product_id)
                 product = validate_entry("product", product_record.data)
-            except RegistryValidationError:
+            except (RegistryValidationError, TypeError):
                 product_record, product = None, None
             price_credits = proposal.quote_price_credits if kind == ProposalKind.QUOTE else None
             pricing_version = proposal.pricing_version if kind == ProposalKind.QUOTE else None
@@ -7031,11 +7082,17 @@ class OperatorService(DispatchMixin, HeartbeatMixin):
 
         if kind == ProposalKind.PILOT_ORDER:
             order = dict((proposal.payload or {}).get("order") or {})
-            product_id = order.get("product_id") or (opp["product_id"] if opp else None) or "forge"
-            if product_id == "acceptance_review":
-                product_id = "acceptance-review"
+            product_id = (
+                order.get("product_id")
+                or (opp["product_id"] if opp else None)
+                or self._default_product_id()
+            )
+            product_id = self._canonical_product_id(product_id)
+            if product_id and order.get("product_id") != product_id:
                 order["product_id"] = product_id
             try:
+                if not product_id:
+                    raise RegistryValidationError("No active product")
                 product_record = self.registry.get_record("product", product_id)
                 product = validate_entry("product", product_record.data)
             except RegistryValidationError:

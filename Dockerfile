@@ -30,7 +30,8 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PATH="/app/.venv/bin:${PATH}" \
     OPERATOR_DB_PATH=/data/operator.sqlite \
-    OPERATOR_ARTIFACT_DIR=/data/artifacts
+    OPERATOR_ARTIFACT_DIR=/data/artifacts \
+    OPERATOR_REGISTRY_DIR=/app/registry
 
 WORKDIR /app
 
@@ -43,6 +44,7 @@ RUN groupadd --system --gid 10001 app \
     && chown -R app:app /data /app
 
 COPY --from=builder --chown=app:app /app/.venv /app/.venv
+COPY --chown=app:app registry /app/registry
 COPY --chown=app:app scripts/contract_smoke.py /app/scripts/contract_smoke.py
 
 USER app

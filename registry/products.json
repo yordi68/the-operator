@@ -1,0 +1,167 @@
+{
+  "entries": [
+    {
+      "product_id": "forge",
+      "version": "1.0.0",
+      "status": "active",
+      "owner_id": "ada_quinn",
+      "name": "Forge delivery-harness pilot",
+      "delivers": "Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules. Each accepted change has a release record with version, commit SHA, order id and release note; release-gate check outcomes are recorded separately.",
+      "for_whom": "Small software teams with one scoped client request/order.",
+      "fit_signals": [
+        "small software team",
+        "one scoped client request/order"
+      ],
+      "non_fit_signals": [
+        "full production migration",
+        "delivery-date guarantee",
+        "more than one client request/order"
+      ],
+      "pricing": {
+        "price_revision_id": "V1",
+        "list_price_credits": 600,
+        "currency": "simulated_credits",
+        "discount_policy": "List price only; no discount is approved for a team without written owner approval.",
+        "effective_at": null
+      },
+      "pilot_terms": {
+        "scope": "one scoped client request/order",
+        "acceptance_window_hours": 24,
+        "requires_owner_approval": true,
+        "requires_synthetic_fixture": true,
+        "requires_acceptance_reviewer": true
+      },
+      "claims": [
+        {
+          "claim_id": "forge-c1",
+          "wording": "Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules.",
+          "evidence_file": "evidence/forge-change-scope.md",
+          "pinned_commit": "ce587deb24794380ece0c5af12597490be9d3b13",
+          "scope": "pilot",
+          "verified": true
+        },
+        {
+          "claim_id": "forge-c2",
+          "wording": "Release-gate behavioral checks run on synthetic local probes or a practice-reset world, not on production data.",
+          "evidence_file": "evidence/forge-acceptance-check.md",
+          "pinned_commit": "ce587deb24794380ece0c5af12597490be9d3b13",
+          "scope": "pilot",
+          "verified": true
+        },
+        {
+          "claim_id": "forge-c3",
+          "wording": "Each accepted change has a release record with version, commit SHA, order id and release note; release-gate check outcomes are recorded separately.",
+          "evidence_file": "evidence/forge-receipts.md",
+          "pinned_commit": "ce587deb24794380ece0c5af12597490be9d3b13",
+          "scope": "pilot",
+          "verified": true
+        }
+      ],
+      "limits": [
+        "Does not migrate a full production workspace.",
+        "Does not guarantee a delivery date.",
+        "Does not accept real customer data; fixtures must be synthetic.",
+        "No human acceptance reviewer is implemented."
+      ],
+      "delivery_channel": {
+        "adapter": "forge_factory_v1",
+        "config": {
+          "service": "forge_factory_v1",
+          "order_prefix": "FRG",
+          "order_fields": "Factory contract v1"
+        }
+      },
+      "capacity": {
+        "concurrent_pilots": 2,
+        "lead_time_days": 2
+      },
+      "objections": [
+        {
+          "objection": "Who reviews the work?",
+          "answer": "Release-gate behavioral checks run on synthetic local probes or a practice-reset world, not on production data. No human acceptance reviewer is implemented."
+        },
+        {
+          "objection": "Is this a full migration?",
+          "answer": "No. Narrowly scoped delivery-harness pilot for one client request/order: one executable decision-module release gated against a discovered mold's rules."
+        }
+      ],
+      "lineage": "Initial registration from the Week 2 harness evidence snapshot, now pinned to delivery-harness commit ce587deb24794380ece0c5af12597490be9d3b13; recorded Run 2 evidence used the legacy deterministic Halden handler and 14 legacy gate/examiner checks, with no measured live-model cost or quality.",
+      "is_default": true
+    },
+    {
+      "product_id": "acceptance-review",
+      "version": "1.0.0",
+      "status": "active",
+      "owner_id": "ada_quinn",
+      "name": "Acceptance-criteria review",
+      "delivers": "Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.",
+      "for_whom": "Small software teams with one backlog item whose acceptance criteria need a review.",
+      "fit_signals": [
+        "needs acceptance criteria reviewed",
+        "one backlog item"
+      ],
+      "non_fit_signals": [
+        "needs code implementation",
+        "full production migration",
+        "more than one backlog item"
+      ],
+      "pricing": {
+        "price_revision_id": "V1",
+        "list_price_credits": 150,
+        "currency": "simulated_credits",
+        "discount_policy": "List price only; no discount is approved for a team without written owner approval.",
+        "effective_at": null
+      },
+      "pilot_terms": {
+        "scope": "one backlog item acceptance review",
+        "acceptance_window_hours": 24,
+        "requires_owner_approval": true,
+        "requires_synthetic_fixture": true,
+        "requires_acceptance_reviewer": true
+      },
+      "claims": [
+        {
+          "claim_id": "review-c1",
+          "wording": "Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note.",
+          "evidence_file": "evidence/acceptance-review-scope.md",
+          "pinned_commit": "owner-definition",
+          "scope": "pilot",
+          "verified": true
+        },
+        {
+          "claim_id": "review-c2",
+          "wording": "Review checks run on the fixture or criteria you supply; no production customer data is required.",
+          "evidence_file": "evidence/acceptance-review-no-prod-data.md",
+          "pinned_commit": "owner-definition",
+          "scope": "pilot",
+          "verified": true
+        }
+      ],
+      "limits": [
+        "Does not implement code changes.",
+        "Does not cover more than one backlog item.",
+        "Does not guarantee a delivery date."
+      ],
+      "delivery_channel": {
+        "adapter": "forge_factory_v1",
+        "config": {
+          "service": "forge_factory_v1",
+          "order_prefix": "RVW",
+          "order_fields": "Factory contract v1"
+        }
+      },
+      "capacity": {
+        "concurrent_pilots": 2,
+        "lead_time_days": 1
+      },
+      "objections": [
+        {
+          "objection": "Will you fix the code too?",
+          "answer": "No. Independent acceptance-criteria review for one backlog item, returned as a written pass/fail note. Does not implement code changes."
+        }
+      ],
+      "lineage": "Second product registered via a registry entry using the existing workflow and delivery adapter type.",
+      "is_default": false
+    }
+  ]
+}
