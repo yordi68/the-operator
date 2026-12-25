@@ -215,30 +215,15 @@ class SimHoursFrontDoor:
 
     # ------------------------------------------------------------------ describe
     def describe(self) -> dict[str, Any]:
-        products: list[str] = []
-        try:
-            rows = self.db.fetch_all(
-                "SELECT DISTINCT entry_id FROM registry_entries "
-                "WHERE kind='product' AND status='active' ORDER BY entry_id"
-            )
-            products = [str(row["entry_id"]) for row in rows]
-        except Exception:  # noqa: BLE001
-            products = []
-        result: dict[str, Any] = {
+        # Only the required fields: the optional ones (models, products,
+        # capabilities) have undocumented types and failed Sim Hours'
+        # output-schema check on 2026-12-25.
+        return {
             "contract": CONTRACT_NAME,
             "contract_version": CONTRACT_VERSION,
             "name": "operator-agent",
             "version": __version__,
-            "models": [getattr(self.settings, "model_name", "scripted-operator-v1")],
-            "products": products,
-            "capabilities": {
-                "transport": "mcp_streamable_http",
-                "event_kinds": list(DELIVERY_KINDS),
-                "world_transport": "mcp",
-                "approval_channel": "approval.decided",
-            },
         }
-        return result
 
     # ------------------------------------------------------------------ start_session
     def start_session(

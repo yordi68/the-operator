@@ -170,8 +170,8 @@ def test_describe_shape_exactly_five_tools_and_existing_routes(
         assert described["contract_version"] == "1"
         assert described["name"] == "operator-agent"
         assert described["version"]
-        assert isinstance(described.get("models"), list)
-        assert isinstance(described.get("capabilities"), dict)
+        # Sim Hours rejected our optional fields; send the required four only.
+        assert set(described) == {"contract", "contract_version", "name", "version"}
 
 
 def test_start_session_idempotent_saves_world_tools_and_registers_prospects(
