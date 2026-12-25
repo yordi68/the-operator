@@ -139,3 +139,18 @@ def test_reviewer_facts_include_the_booking_and_earlier_mail(market):
     agent._write("calendar_book_call", BOOKING, "e1")
     facts = agent._facts("p1_cto")
     assert "First note" in facts and "call booked, slot p-d1-1000" in facts
+
+
+def test_a_crm_outage_does_not_forget_who_the_contacts_are(market):
+    agent, transport = market[0], market[1]
+    original = transport.call_tool
+
+    def outage(name, args, *, mode):
+        if name in ("crm_list_leads", "world_channel_list"):
+            return {"structuredContent": {"ok": True, "data": {"status": "unavailable", "response": {"status": 503}}}}
+        return original(name, args, mode=mode)
+
+    transport.call_tool = outage
+    agent._people.clear()  # as after a restart
+    agent._load_world()
+    assert agent._people["p1_cto"]["lead_id"] == "p1"
