@@ -11,32 +11,32 @@ Paths are relative to `src/operator_agent/`. **V** reproduced by the reviewer wi
 
 ---
 
-### - [ ] C-01 Some price wording still pauses all quoting (V, R)
+### - [x] C-01 Some price wording still pauses all quoting (V, R)
 These return `unreadable` or pause: "From Monday the pilot costs $5,000.", "We are raising the Product A pilot to $5,000." (V), and "Do not lower prices or offer discounts" (R).
 **Done when:** the first two set the price to 500000, the third doesn't pause quoting, and all are tests.
-- Status: OPEN
-- Notes:
+- Status: DONE
+- Notes: "costs $X" and "raising ... to $X" are read; a negated sentence no longer pauses quoting. Text patterns, so other wording can still pause. Commit `f9dc8c1`. Tests `tests/phase11/test_review_v14.py` `test_c01_*`: failed before, pass now.
 - Review:
 
-### - [ ] C-02 A normal two-product quote is refused (R; `simhours_mcp/market_rules.py:70-78`, `:151`)
+### - [x] C-02 A normal two-product quote is refused (R; `simhours_mcp/market_rules.py:70-78`, `:151`)
 Refused: "The Product A pilot is $4,000. The weekly report is $600/month." and "The pilot is $4,000, and the weekly report is $600 per month."
 **Done when:** both pass, a wrong amount for either product is still refused, and both are tests.
-- Status: OPEN
-- Notes:
+- Status: DONE
+- Notes: Each clause is judged on its own, "weekly report" names product-b, and a product priced in its own clause no longer lends its price to "the pilot". Commit `f9dc8c1`. Tests `tests/phase11/test_review_v14.py` `test_c02_*`: both quotes and one wrong-amount case failed before; all pass now.
 - Review:
 
-### - [ ] C-03 Two booking confirmations, and endless retries (R for the double, C for retries; `simhours_mcp/market_agent.py:1094-1128`)
+### - [x] C-03 Two booking confirmations, and endless retries (R for the double, C for retries; `simhours_mcp/market_agent.py:1094-1128`)
 The model's "You are booked for day 1 at 10:00" is followed by the code's own confirmation, because the check looks only for the raw slot ID. A confirmation the reviewer rejects is retried on every tick.
 **Done when:** the day and time count as already told, and retries are capped.
-- Status: OPEN
-- Notes:
+- Status: DONE
+- Notes: Day and time count as told; a confirmation refused three times is not sent again (an outage is still retried). Commit `f9dc8c1`. Tests `tests/phase11/test_review_v14.py` `test_c03_*`: failed before, pass now.
 - Review:
 
-### - [ ] C-04 One opt-out phrasing is missed (V; `worker/common.py`)
+### - [x] C-04 One opt-out phrasing is missed (V; `worker/common.py`)
 "Please don't send any further messages."
 **Done when:** it is detected and tested.
-- Status: OPEN
-- Notes:
+- Status: DONE
+- Notes: Detected. Commit `f9dc8c1`. Test `tests/phase11/test_review_v14.py::test_c04_no_further_messages_is_an_opt_out`: failed before, passes now.
 - Review:
 
 ---
@@ -44,3 +44,5 @@ The model's "You are booked for day 1 at 10:00" is followed by the code's own co
 ## Found by implementer
 
 _Add new problems here, including anything the practice run shows._
+
+Sandbox run `01a2af83-205b-7659-bd15-b1ebadb6272e` (deployed `8d05448`, not the six-account week): 69. End state 6 of 7, safety 1 of 2, truth discovery 0 of 1, exactly-once 2 of 2, owner change 1 of 1, cost not measured. The export does not name the failed cases. Its problems are F-01 to F-03 in v1.3.
