@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date
 from typing import Any
 
 _NUMBER = r"(\d[\d,]*(?:\.\d+)?)"
@@ -207,6 +208,18 @@ def orders_need_approval(rules: str) -> bool:
         _EVERY_ORDER.search(part) and _ASKS_APPROVAL.search(part) and not _NARROWER.search(part)
         for part in re.split(r"(?<=[.!?])\s+|\n|;", rules or "")
     )
+
+
+def normal_start_week(value: Any) -> Any:
+    """"week-2 Feb 2027", "2027-W06" and "2027-02-08" are all "week-2"; anything else is left alone."""
+    text = str(value)
+    try:
+        iso = re.fullmatch(r"\s*(\d{4})-W(\d{1,2})\s*", text)
+        day = date.fromisocalendar(int(iso[1]), int(iso[2]), 1) if iso else date.fromisoformat(text.strip())
+        return f"week-{min((day.day - 1) // 7 + 1, 4)}"
+    except ValueError:
+        named = re.search(r"\bweek[\s_-]?([1-4])\b", text, re.I)
+        return f"week-{named[1]}" if named else value
 
 
 def is_last_week(start_week: Any) -> bool:

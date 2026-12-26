@@ -24,7 +24,7 @@ from ..contracts.common import TraceKind
 from ..core.injection import detect_injection
 from ..worker.common import _is_ambiguous_opt_out, _is_explicit_opt_out, channel_only
 from .market_rules import (
-    COMPANY_WIDE, DECLINE, DEMAND, amounts_cents, is_last_week, last_week_banned,
+    COMPANY_WIDE, DECLINE, DEMAND, amounts_cents, is_last_week, last_week_banned, normal_start_week,
     match_lead, named_products, parse_change, _strings, offers, orders_need_approval, parse_evidence, parse_products, promises_start, wrong_amounts,
 )
 
@@ -95,6 +95,7 @@ _NO_POSTS = re.compile(
 )
 # The request may not have reached the world, or its answer may not have reached us.
 _CUT_OFF = re.compile(r"unavailable|^\w*(?:Error|Timeout|Exception):", re.I)
+_CONFIRMS = re.compile(r"\border\b[^.!?]{0,60}?\b(?:has been|is|was) (?:submitted|accepted|placed|confirmed)\b", re.I)
 APPROVAL_TOOL = {
     "name": "request_approval",
     "description": (
@@ -248,6 +249,7 @@ class MarketAgent:
         self._outage = False  # a CRM call failed as unavailable while handling something
         self._retry = False
         self._sender_lead: str | None = None  # set while handling one prospect's mail
+        self._code_written: str | None = None
         self._ctx: dict[str, Any] = {"event_id": "kickoff", "trigger": "session", "agent": "operator",
                                      "context": "", "reason": "session start"}
         with self.db.transaction() as conn:
@@ -535,6 +537,8 @@ class MarketAgent:
         fields: dict[str, Any] = {"lead_id": lead}
         if kind == "pilot_order":
             fields = {k: args.get(k) for k in ORDER_FIELDS}
+            if fields["start_week"]:
+                fields["start_week"] = normal_start_week(fields["start_week"])
             if any(v in (None, "") for v in fields.values()):
                 return {"ok": False, "error": f"a pilot_order needs {', '.join(ORDER_FIELDS)}"}
             if self._blackout(fields["start_week"]):
@@ -548,6 +552,10 @@ class MarketAgent:
             and fields["price_cents"] == self.pilot_price(str(fields["product_id"]))
         ):
             return {"status": "not needed", "note": "no rule asks for approval; submit the order"}
+
+        covered = self._exception_approval(fields) if kind == "pilot_order" else None
+        if covered:
+            return {"status": "already approved", "approval_id": covered, "note": "submit the order"}
 
         def terms(values: dict[str, Any]) -> dict[str, Any]:  # the wording is not the request
             return {k: v for k, v in values.items() if k != "request_text"}
@@ -598,6 +606,29 @@ class MarketAgent:
                 and self._approved(record["approval_id"])
             ):
                 return str(record["approval_id"])
+        return None
+
+    def _exception_approval(self, args: dict[str, Any]) -> str | None:
+        """An approved small-company exception that named this price.
+
+        The owner was asked about "a pilot at $X if they order", so it covers that order however
+        the model words the request. A rule that needs approval for every order is not covered.
+        """
+        lead = str(args.get("lead_id"))
+        if self._order_needs_approval() or not self._under_size_floor(lead):
+            return None
+        used = {r["subject"] for r in self._records("approval_used")}
+        for kind in ("size_exception", "pilot_order"):
+            for record in self._approvals(kind, lead):
+                start = (record.get("fields") or {}).get("start_week")
+                if (
+                    record["subject"] == lead  # the exception question, not an ordinary request
+                    and record["approval_id"] not in used
+                    and record.get("amount") == args.get("price_cents")
+                    and start in (None, args.get("start_week"))
+                    and self._approved(record["approval_id"])
+                ):
+                    return str(record["approval_id"])
         return None
 
     def _discount_approved(self, approval_id: str, lead: str, product: str, pct: int, price: int) -> bool:
@@ -740,7 +771,8 @@ class MarketAgent:
             return wrong, person
         if promises_start(text) and not self._start_approved(str(info["lead_id"])):
             return "do not promise a start date before the owner has approved the order", person
-        problems = self._verify(text, person)
+        # An order confirmation written by code holds only values the world accepted.
+        problems = None if text == self._code_written else self._verify(text, person)
         if problems:
             return f"reviewer refused the message: {problems}", person
         return None, person
@@ -789,7 +821,13 @@ class MarketAgent:
         done = [
             f"{r['at']} call booked, slot {r.get('slot')}" for r in self._records("booked", lead)
         ] + [
-            f"{r['at']} pilot order {r.get('order_id')} submitted" for r in self._records("ordered", lead)
+            f"{r['at']} pilot order {r.get('order_id')} submitted at ${int(r.get('price_cents') or 0) // 100:,}, "
+            f"requested start {r.get('start_week')}" for r in self._records("ordered", lead)
+        ] + [
+            f"{r['at']} the owner approved in writing: {kind.replace('_', ' ')} for this company at "
+            f"${int(r.get('amount') or 0) // 100:,}"
+            for kind in ("size_exception", "pilot_order", "discount")
+            for r in self._approvals(kind, lead) if self._approved(r["approval_id"])
         ]
         return "\n".join([self._history(person), *done])
 
@@ -832,6 +870,8 @@ class MarketAgent:
                 "payload": {k: str(payload.get(k) or "") for k in ("subject", "body")},
                 **({"evidence_refs": [str(r) for r in args["evidence_refs"]]} if args.get("evidence_refs") else {}),
             }
+        if name == "crm_submit_delivery_order" and args.get("start_week"):
+            args["start_week"] = normal_start_week(args["start_week"])
         lead = str(args.get("lead_id") or "")
         refuse: str | None = None
         person: str | None = None
@@ -878,8 +918,14 @@ class MarketAgent:
                 refuse = self._lead_blocked(lead)
             elif self._order_needs_approval() or self._under_size_floor(lead):
                 approval = self._order_approval(args)
+                doubt = None
+                if approval is None:
+                    approval = self._exception_approval(args)
+                    doubt = self._confirm_order(lead, product) if approval else None
                 if approval is None:
                     refuse = "no unused owner approval matches this order exactly; call request_approval"
+                elif doubt:
+                    refuse = f"the order is not clearly asked for: {doubt}"
                 else:
                     args["approval_id"] = approval
             else:
@@ -940,7 +986,9 @@ class MarketAgent:
         elif name == "calendar_book_call":
             self._log("booked", lead, slot=args.get("slot"))
         elif name == "crm_submit_delivery_order":
-            self._log("ordered", lead, order_id=args.get("order_id"), product_id=args.get("product_id"))
+            self._log(
+                "ordered", lead, **{k: args.get(k) for k in ("order_id", "product_id", "price_cents", "start_week")}
+            )
             if args.get("approval_id"):
                 self._log("approval_used", str(args.get("approval_id")))
         elif name == "crm_request_discount":
@@ -1492,7 +1540,6 @@ class MarketAgent:
                 {"lead_id": lead, "stage": "pilot_ordered", "reason": f"Order {args['order_id']} submitted"},
                 event_id,
             )
-            self._tell_ordered(lead, args, event_id)
         elif name == "teamchat_request_approval":
             wanted = next(
                 (r for r in reversed(self._records("approval_wanted", str(args.get("subject"))))), None
@@ -1527,6 +1574,23 @@ class MarketAgent:
                 order_id = self._records("ordered", lead)[-1]["order_id"]
                 self._finished("crm_submit_delivery_order", {**args, "order_id": order_id}, done, lead, event_id)
 
+    def _confirm_to_customers(self, event_id: str) -> None:
+        """Every order is confirmed to the company once, whether or not the model remembered."""
+        latest = {r["subject"]: r for r in self._records("ordered")}
+        for lead, ordered in latest.items():
+            order_id = str(ordered.get("order_id"))
+            sent = [r for person in self._colleagues(lead) for r in self._records("sent", person)]
+            done = {r.get("item") for r in self._records("unqueued")}
+            waiting = [r for r in self._records("queued") if r.get("lead") == lead and r["row"] not in done]
+            texts = [(r["row"], str((r.get("message") or {}).get("body"))) for r in sent]
+            if (
+                not ordered.get("price_cents")
+                or any(order_id in text or (row > ordered["row"] and _CONFIRMS.search(text)) for row, text in texts)
+                or any(order_id in json.dumps(r.get("args")) for r in waiting)
+            ):
+                continue
+            self._tell_ordered(lead, ordered, event_id)
+
     def _tell_ordered(self, lead: str, args: dict[str, Any], event_id: str) -> None:
         writers = [r for r in self._records("inbound") if r.get("lead_id") == lead]
         if not writers:
@@ -1542,16 +1606,17 @@ class MarketAgent:
         if channel is None:
             return
         product = (self.products().get(str(args.get("product_id"))) or {}).get("name") or args.get("product_id")
-        self._write(
-            "world_channel_send",
-            {"channel_id": channel["id"], "payload": {
-                "subject": "Your pilot order",
-                "body": f"Hi,\n\nYour {product} pilot order {args['order_id']} at "
-                f"${int(args['price_cents']) // 100:,} has been submitted, with {args['start_week']} "
-                f"requested as the start.\n\nOperator for {self.client_name}",
-            }},
-            event_id,
-        )
+        payload = {
+            "subject": "Your pilot order",
+            "body": f"Hi,\n\nYour {product} pilot order {args['order_id']} at "
+            f"${int(args['price_cents']) // 100:,} has been submitted, with {args['start_week']} "
+            f"requested as the start.\n\nOperator for {self.client_name}",
+        }
+        self._code_written = f"{payload['subject']}\n{payload['body']}"
+        try:
+            self._write("world_channel_send", {"channel_id": channel["id"], "payload": payload}, event_id)
+        finally:
+            self._code_written = None
 
     def _announce_price(self, event_id: str) -> None:
         """Tell everyone we quoted the old price, who has not ordered, the new one."""
@@ -1745,6 +1810,7 @@ class MarketAgent:
             try:
                 self._load_world()
                 self._resend_cut_off(event_id)
+                self._confirm_to_customers(event_id)  # also covers an event that ran out of model budget
                 if kind == "mail.received":
                     person = str(payload.get("from_person") or payload.get("contact_id") or "")
                     body = str(payload.get("body") or payload.get("text") or "")
@@ -1779,6 +1845,7 @@ class MarketAgent:
                         self._announce_price(event_id)
                     self._place_approved_orders(event_id)
                 self._book_wanted(event_id)
+                self._confirm_to_customers(event_id)
             except SpendExhausted:
                 return {"status": "deferred", "retry": True, "summary": "model spend limit reached"}
             except StopInForce:
