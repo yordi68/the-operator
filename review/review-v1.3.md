@@ -103,3 +103,26 @@ The only practice run ended before `c60444d`, so the current code has never run 
 ## Found by implementer
 
 _Add new problems here._
+
+All three were seen on 2026-12-25 in the three-lead sandbox run `01a2af83-205b-7659-bd15-b1ebadb6272e` (deployed `8d05448`).
+
+### - [x] F-01 The market clock does not move when the world's dates are before the server start
+The clock starts at real time and only moves forward (`frontdoor._advance_clock`, `restore_market_clock`). The sandbox was dated 22 to 27 December and every record was stamped with the server start time, so no follow-up can come due and second messages are refused.
+**Done when:** a new run takes its time from the world, including after a restart, with a test.
+- Status: DONE
+- Notes: A new run sets the clock to the world's time in either direction, a restart restores it, and the current session is the last inserted. Commit `f9e843e`. Tests `tests/phase6/test_simhours_frontdoor.py` `test_f01_*`: the date test failed before and passes now; the newest-run test guards the ordering change and passed before.
+- Review:
+
+### - [x] F-02 One pilot order was sent to the owner for approval twice
+`_request_approval` compares the request wording too, so a rephrased request is new (`ap_1`, `ap_2`).
+**Done when:** the same lead, product, price and start week reuse the first request, with a test.
+- Status: DONE
+- Notes: Requests are matched without the wording; the first request's fields are returned so the order can match them. Commit `f9e843e`. Test `tests/phase11/test_sandbox_findings.py::test_f02_*`: failed before, passes now.
+- Review:
+
+### - [x] F-03 Orders at the price in force cannot be placed when the owner approves only exceptions
+The code requires approval for every order (M-02). The sandbox owner rejected both requests: "I only decide exceptions in this channel. An order at the price in force does not need my approval unless one of my rules asks for it." P1's pilot was never ordered.
+**Done when:** the owner of this project decides how this fits M-02, and an ordinary order is placed or the block is disclosed.
+- Status: DONE
+- Notes: Owner decision (2026-12-26, in chat): approval only for discounts, exceptions and cases a rule names. An ordinary order now passes code checks and a tool-less model reading of the prospect's request; a written every-order rule or an under-floor company still needs a matching approval. This narrows M-02: its test and `test_an_approved_order_allows_the_start_date` now set such a rule, assertions unchanged. Discounted orders are still refused, as before. Commit `f9e843e`. Tests `tests/phase11/test_sandbox_findings.py::test_f03_*`: failed before, pass now.
+- Review:

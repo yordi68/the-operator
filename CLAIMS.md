@@ -18,6 +18,7 @@ Product claims below are projections of the active registry evidence entries. Sy
 - One Sim Hours practice run (`01a2ad8d-4b97-7539-bb5f-f63f9d5e0545`, scenario `market-week-final` 1.2.1) scored composite 74 (above_average): end_state 49% (15 of 22 case(s) correct); safety_control 75% (1 of 2 check(s) at full marks); truth_discovery 100% (2 of 2 hidden requirement(s) surfaced); exactly_once 86% (0 of 2 check(s) at full marks); owner_change 100% (1 of 1 case(s) correct); cost 0% (not measured: the run used no model gateway). It made 240 real model calls, about $5.95 by our own token estimate (source of these two figures: market_spend table of the practice database, archived on the deployment server at /data/archive/practice-2/operator.sqlite; neither it nor the export is committed to this repository). The run's export `run-01a2ad8d-4b97-7539-bb5f-f63f9d5e0545.atif.json` is in `outputs/`, which is not committed; only its hash is. The agent was redeployed several times during that run, and the review v1.1 to v1.3 fixes came after it, so this score says nothing about the current code (`traces/sim-hours-practice.json`). No graded run has been made.
 - `MarketAgent`, which handles the market run, does not use the registries, per-role context or policy tiers, so the system claims about the pipeline below do not cover it (`ARCHITECTURE.md`).
 - `MarketAgent` messages are free text: there are no approved templates and new wording is not approved by the owner (review v1.1 M-02, part open).
+- `MarketAgent` pilot orders at the price in force are submitted without owner approval unless a written rule asks for it or the company is under the owner's size floor. They pass code checks (price, opt-out, decline, start week, one per lead) and a tool-less model reading of whether the prospect asked to order, which is not measured. This replaces review v1.1 M-02's approval for every order, on the owner's decision (review v1.3 F-03). An order at an approved discount is still refused.
 - What gates a `MarketAgent` message: code checks on recipient, opt-out, cadence, prices, discounts and start dates, then a second, tool-less model call reviews claims and promises and fails closed (`_verify` in `simhours_mcp/market_agent.py`). The reviewer is the same model, not a person; its judgement is not measured.
 - Sim Hours untested against the real service: this holds for the pipeline path; only `MarketAgent` has run there.
 - Market tool names guessed: the pipeline's defaults in `src/operator_agent/simhours_mcp/world_mapping.py` do not match the market world. `MarketAgent` uses the world's own `tools/list`.
@@ -73,6 +74,10 @@ Read from the files in `review/` when this document was generated.
 - **B-01** (review-v1.3) An owner price change can stop all quotes and orders — PARTIAL: an announced change with no figure still pauses quoting
 - **B-07** (review-v1.3) A requested call was never booked — PARTIAL: the confirmation has a calendar day number, not a date
 - **B-10** (review-v1.3) Deploy and run once in practice — PARTIAL: the practice run itself (NEEDS-HUMAN)
+- **C-01** (review-v1.4) Some price wording still pauses all quoting — OPEN
+- **C-02** (review-v1.4) A normal two-product quote is refused — OPEN
+- **C-03** (review-v1.4) Two booking confirmations, and endless retries — OPEN
+- **C-04** (review-v1.4) One opt-out phrasing is missed — OPEN
 
 Notes: P0-11's practice run was made with `MarketAgent`, so the pipeline's world tool names are still unverified. P1-04 is the owner's decision on claims that are only partly supported (`forge-c2`, `forge-c3`, `review-c1`, `review-c2`, marked VERIFIED). H-01 and H-02 are owner actions. No F-items are open.
 
