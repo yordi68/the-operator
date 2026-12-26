@@ -102,3 +102,10 @@ c1's order got 503 on 4 January and was next sent on 9 January, the day the pric
 - Notes: The same values and idempotency key are sent again at the next event, through the same gates, and the prospect is told once. Commit `456a079`. Tests `tests/phase11/test_graded_run.py::test_g05_*`: the resend test failed before and passes now. Not yet run against Sim Hours.
 - Review:
 
+### - [x] G-06 Cut-off writes other than orders and calls depended on the model
+The model was asked to finish an interrupted task, only at the next tick, and could skip it.
+**Done when:** code finishes every cut-off write once, with a test that takes each world tool down.
+- Status: DONE
+- Notes: Commit `972bab7`. Tests `tests/phase11/test_failure_drill.py`: 8 of 11 failed before, all pass now. Not yet run against Sim Hours. An outage that outlasts a price or rule change still loses the action.
+- Review:
+
