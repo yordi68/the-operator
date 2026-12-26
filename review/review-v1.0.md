@@ -250,10 +250,10 @@ About 5,700 lines. `worker/dispatch.py:170` also has fault-injection branches in
 
 ## Needs the owner
 
-### - [ ] H-01 Start the graded market run
+### - [x] H-01 Start the graded market run
 Only after P0-11. Opens and closes on the dates in the spec.
-- Status: BLOCKED (NEEDS-HUMAN): owner action
-- Notes: Not started.
+- Status: DONE
+- Notes: Two graded runs on scenario `market-week-final`: `01a2ad8d-4b97-7539-bb5f-f63f9d5e0545` scored 74 (started by mistake, meant as practice) and `01a2b0b6-2c17-72aa-85d1-9ebdacf61323` scored 79 at `1319d89`. See `traces/sim-hours-graded.json`.
 - Review: 2026-12-25, snapshot of 21607eb plus uncommitted edits. Hold until v1.1 M-01 to M-06 are fixed and reviewed.
 
 ### - [ ] H-02 Submit the final

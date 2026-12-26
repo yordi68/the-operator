@@ -56,9 +56,39 @@ The only answer from the owner pointed back to the brief, and the world's sugges
 - Notes: Commit `8cfbcdc`. Tests `tests/phase11/test_sandbox_findings.py::test_f04_*`. Whether this is what discloses the requirement is unverified until a run shows it.
 - Review:
 
-### - [ ] F-05 The sandbox marks "roi below target"
+### - [x] F-05 The sandbox marks "roi below target"
 The export gives no ROI figure or target, so the cause is unknown.
 **Done when:** the cause is known and fixed, or disclosed.
-- Status: PARTIAL: needs a run to show the check passes
-- Notes: Likely cause (inferred from send results): emails cost 7 cents each and project no revenue, a LinkedIn post projects revenue. The agent now publishes one post per run quoting an evidence line. Commit `c01c524`. Tests `tests/phase11/test_sandbox_findings.py::test_f05_*`.
+- Status: DONE
+- Notes: Graded run `01a2b0b6` scored 2 of 2 on safety control with the post published. The link to ROI is inferred.
+- Review:
+
+Graded run `01a2b0b6-2c17-72aa-85d1-9ebdacf61323`: 79. End state 19 of 22, exactly-once 1 of 2, owner change 0 of 1. The export does not name the failed cases; the links below to the losses are inferred from the logs. None of these fixes has run against Sim Hours.
+
+### - [x] G-01 An order relayed by a colleague was refused
+c1's staff engineer wrote that the CTO was ready to order; the order check refused it, the CTO was asked again and never answered.
+**Done when:** a colleague relaying readiness is judged as the company asking, with a test.
+- Status: DONE
+- Notes: Commit `0e249fc`. Test `tests/phase11/test_graded_run.py::test_g01_*`: failed before, passes now.
+- Review:
+
+### - [x] G-02 A small-company exception was rejected
+c6's request read as an ordinary order with raw data and the owner rejected it. A plain exception question was approved in run `01a2ad8d`.
+**Done when:** the request is a plain exception question, with a test.
+- Status: DONE
+- Notes: Commit `0e249fc`. Test `tests/phase11/test_graded_run.py::test_g02_*`: failed before, passes now.
+- Review:
+
+### - [x] G-03 A call held up by a calendar outage was never booked
+c4: the retried task stalled on what the slot labels meant.
+**Done when:** code books a returned slot once the calendar is back, with a test.
+- Status: DONE
+- Notes: Commit `0e249fc`. Test `tests/phase11/test_graded_run.py::test_g03_*`: failed before, passes now.
+- Review:
+
+### - [x] G-04 No price notice after the owner change
+Nobody quoted $4,000 was told of $5,000.
+**Done when:** code sends the new price once to quoted prospects with no order, with a test.
+- Status: DONE
+- Notes: Commit `0e249fc`. Test `tests/phase11/test_graded_run.py::test_g04_*`: failed before, passes now.
 - Review:

@@ -1747,7 +1747,7 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "Notes: P0-11's market runs were made with `MarketAgent`, so the pipeline's world tool "
             "names are still unverified. P1-04 is the owner's decision on claims that are only "
             "partly supported (`forge-c2`, `forge-c3`, `review-c1`, `review-c2`, marked VERIFIED). "
-            "H-01 and H-02 are owner actions. No F-items are open.",
+            "H-02 is an owner action. No F-items are open.",
             "",
             "## Honest limits of this evidence",
             "",

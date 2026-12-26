@@ -77,11 +77,11 @@ After a pilot change to $5,000, a $600 product-b quote is refused.
 - Notes: A floor is stored with its product and checked only for that product. The world's own `crm_apply_owner_policy` still takes one global minimum; how the world applies it is unverified. Commit `0c90cfe`. Tests `tests/phase11/test_review_v13.py` `test_b09_*`: failed on `8e89b46`, pass now.
 - Review:
 
-### - [ ] B-10 Deploy and run once in practice
+### - [x] B-10 Deploy and run once in practice
 The only practice run ended before `c60444d`, so the current code has never run against Sim Hours. Commit, deploy, run practice, and record the result here.
 **Before the graded run:** use a clean database, and don't redeploy while it runs (three events got HTTP 502 with one attempt each in practice).
-- Status: PARTIAL: the practice run itself (NEEDS-HUMAN)
-- Notes: `8d05448` deployed on 2026-12-25 22:09 UTC, healthy, with an empty database (the previous one is archived at `/data/archive/rehearsal-1`). The owner starts the practice run. An earlier rehearsal at `ee1651f` hit a 502 at session start and ran the old pipeline, so it is not a result for the market agent.
+- Status: DONE
+- Notes: Deployed and run: three-lead sandbox runs scored 69, 77 and 93. The six-account runs were graded (H-01).
 - Review:
 
 ## Before submitting
