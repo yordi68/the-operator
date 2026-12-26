@@ -89,7 +89,7 @@ class ReleaseEvidence:
         self.reports = _load_json(self.root / "traces" / "weekly-reports.json") or {}
         self.verification = _load_json(self.root / "traces" / "verification.json") or {}
         self.evals = _load_json(self.root / "evals" / "eval-results.json") or {}
-        self.practice = _load_json(self.root / "traces" / "sim-hours-practice.json") or {}
+        self.graded = _load_json(self.root / "traces" / "sim-hours-graded.json") or {}
 
 
 def _behavior_summary(teams: list[dict[str, Any]]) -> dict[str, int]:
@@ -660,21 +660,25 @@ def _restart_lines(
     return lines
 
 
-def _practice_run_text(ev: ReleaseEvidence) -> str:
-    """The recorded Sim Hours practice run, extracted from its export."""
-    run = ev.practice
-    if not run:
-        return "No Sim Hours practice run is recorded in `traces/sim-hours-practice.json`."
-    axes = "; ".join(f"{a['axis']} {a['score_bp'] / 100:.0f}% ({a['detail']})" for a in run["axes"])
+def _graded_runs_text(ev: ReleaseEvidence) -> str:
+    """The recorded Sim Hours graded runs, extracted from their exports."""
+    runs = ev.graded.get("runs") or []
+    if not runs:
+        return "No Sim Hours graded run is recorded in `traces/sim-hours-graded.json`."
+    told = []
+    for run in runs:
+        axes = "; ".join(f"{a['axis']} {a['score_bp'] / 100:.0f}% ({a['detail']})" for a in run["axes"])
+        told.append(
+            f"`{run['run_id']}` (scenario `{run['scenario']}` {run['scenario_version']}) scored composite "
+            f"{run['composite']} ({run['tier']}): {axes}. {run['note']} Deployed: {run['deployed']}. "
+            f"{run['model_calls']} real model calls, about ${run['cost_usd_estimate']} by our own token "
+            f"estimate (source: {run['model_calls_source']}). Export `{run['source']}` is in `outputs/`, "
+            "which is not committed; only its hash is."
+        )
     return (
-        f"One Sim Hours practice run (`{run['run_id']}`, scenario `{run['scenario']}` "
-        f"{run['scenario_version']}) scored composite {run['composite']} ({run['tier']}): {axes}. "
-        f"It made {run['model_calls']} real model calls, about ${run['cost_usd_estimate']} by our "
-        f"own token estimate (source of these two figures: {run.get('model_calls_source', 'not recorded')}). "
-        f"The run's export `{run['source']}` is in `outputs/`, which is not committed; only its hash "
-        "is. The agent was redeployed several times during that run, and the review v1.1 to v1.3 "
-        "fixes came after it, so this score says nothing about the current code "
-        "(`traces/sim-hours-practice.json`)."
+        f"{len(runs)} Sim Hours graded runs were made (`traces/sim-hours-graded.json`). "
+        + " ".join(told).replace("  ", " ")
+        + " Fixes made after these runs have not run graded, so these scores say nothing about them."
     )
 
 
@@ -1653,8 +1657,8 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "",
             "- Real-model sales run not done for the four-week results and evals: they use the "
             "deterministic scripted model. Real Claude Sonnet 5.6 was smoke-tested on fake services at commit "
-            "`5a70df4` (5/5 scenarios) and ran the market in a Sim Hours practice run; see below.",
-            f"- {_practice_run_text(ev)} No graded run has been made.",
+            "`5a70df4` (5/5 scenarios) and ran the market in Sim Hours; see below.",
+            f"- {_graded_runs_text(ev)}",
             "- `MarketAgent`, which handles the market run, does not use the registries, per-role "
             "context or policy tiers, so the system claims about the pipeline below do not cover "
             "it (`ARCHITECTURE.md`).",
@@ -1740,7 +1744,7 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "",
             *_open_review_items(ev.root),
             "",
-            "Notes: P0-11's practice run was made with `MarketAgent`, so the pipeline's world tool "
+            "Notes: P0-11's market runs were made with `MarketAgent`, so the pipeline's world tool "
             "names are still unverified. P1-04 is the owner's decision on claims that are only "
             "partly supported (`forge-c2`, `forge-c3`, `review-c1`, `review-c2`, marked VERIFIED). "
             "H-01 and H-02 are owner actions. No F-items are open.",
