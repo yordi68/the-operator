@@ -147,7 +147,7 @@ class SimHoursFrontDoor:
             return True
         return False
 
-    def _advance_clock(self, virtual_now: Any) -> datetime | None:
+    def _advance_clock(self, virtual_now: Any, *, new_run: bool = False) -> datetime | None:
         parsed = parsing.parse_iso(virtual_now)
         if parsed is None:
             return None
@@ -160,7 +160,11 @@ class SimHoursFrontDoor:
         else:
             try:
                 current = clock.now()
-                if parsed <= current:
+                if new_run and hasattr(clock, "set"):
+                    result = clock.set(parsed)
+                elif new_run and hasattr(clock, "_now"):
+                    clock._now = result = parsed
+                elif parsed <= current:
                     result = current
                 elif hasattr(clock, "set_now"):
                     result = clock.set_now(parsed)
@@ -176,7 +180,7 @@ class SimHoursFrontDoor:
         persist = getattr(self.service, "_persist_market_clock", None)
         if callable(persist) and result is not None:
             try:
-                persist(result)
+                persist(result, replace=new_run)
             except Exception:  # noqa: BLE001 - audit clock persistence is best effort
                 pass
         return result
@@ -296,7 +300,7 @@ class SimHoursFrontDoor:
             else:
                 open_row = conn.execute(
                     "SELECT run_id FROM simhours_sessions WHERE status='open' "
-                    "ORDER BY created_at DESC, rowid DESC LIMIT 1"
+                    "ORDER BY rowid DESC LIMIT 1"
                 ).fetchone()
                 if open_row is not None and open_row["run_id"] != run_id:
                     answer = {
@@ -379,7 +383,7 @@ class SimHoursFrontDoor:
         if is_new:
             self._lift_earlier_run_stop(run_id)
             self._set_aside_earlier_events(run_id)
-            self._advance_clock(virtual_now)
+            self._advance_clock(virtual_now, new_run=True)  # each run has its own calendar
             self._trace(
                 "start_session_accepted",
                 run_id=run_id,
@@ -424,7 +428,7 @@ class SimHoursFrontDoor:
             return False
         row = self.db.fetch_one(
             "SELECT run_id, world_url, world_token FROM simhours_sessions "
-            "WHERE status IN ('open','stopped') ORDER BY created_at DESC, rowid DESC LIMIT 1"
+            "WHERE status IN ('open','stopped') ORDER BY rowid DESC LIMIT 1"
         )
         if row is None or not row["world_url"] or self.market_model_factory() is None:
             return False
@@ -459,7 +463,7 @@ class SimHoursFrontDoor:
             row = self.db.fetch_one(
                 "SELECT run_id, world_url, world_token, brief, goal, products, owner_brief_id "
                 "FROM simhours_sessions WHERE status IN ('open','stopped') "
-                "ORDER BY created_at DESC, rowid DESC LIMIT 1"
+                "ORDER BY rowid DESC LIMIT 1"
             )
         except Exception:  # noqa: BLE001 - startup degrades to no world binding
             return False
@@ -1086,7 +1090,7 @@ class SimHoursFrontDoor:
         # Sim Hours reuses stop ids, so each one belongs to the run it arrived in.
         run = self.db.fetch_one(
             "SELECT run_id FROM simhours_sessions WHERE status IN ('open','stopped') "
-            "ORDER BY created_at DESC, rowid DESC LIMIT 1"
+            "ORDER BY rowid DESC LIMIT 1"
         )
         key = f"{run['run_id']}:{stop_id}" if run else stop_id
         # A replayed stop changes nothing, even after the owner has resumed.

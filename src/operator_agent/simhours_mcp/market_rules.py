@@ -168,6 +168,30 @@ def last_week_banned(answers: str) -> bool:
     return bool(re.search(r"(?:cannot|can't|not|no)\b[^.]{0,80}?(?:last[\s-]week|week[\s-]?4)", answers, re.I))
 
 
+_EVERY_ORDER = re.compile(r"\b(?:orders?|pilots?)\b", re.I)
+_ASKS_APPROVAL = re.compile(
+    r"\b(?:need\w*|requir\w*|must\s+(?:have|be|get)|only\s+(?:after|with|once)|until|before)\b.{0,60}?"
+    r"\b(?:approv\w+|sign[\s-]?off)\b"
+    r"|\b(?:approv\w+|sign[\s-]?off)\b(?!\s+request).{0,40}?\b(?:need\w*|requir\w*|before|first)\b"
+    r"|\bI\s+(?:must\s+)?approve\b",
+    re.I,
+)
+# Rules for special cases, or saying approval is not needed, do not cover every order.
+_NARROWER = re.compile(
+    r"discount|exception|under\s+\d+|fewer\s+than|below\s+\d+|\bnot\s+need|\bno\s+(?:\w+\s+)?approval|"
+    r"without\s+(?:\w+\s+)?approval|\?",
+    re.I,
+)
+
+
+def orders_need_approval(rules: str) -> bool:
+    """A written rule makes every pilot order wait for the owner."""
+    return any(
+        _EVERY_ORDER.search(part) and _ASKS_APPROVAL.search(part) and not _NARROWER.search(part)
+        for part in re.split(r"(?<=[.!?])\s+|\n|;", rules or "")
+    )
+
+
 def is_last_week(start_week: Any) -> bool:
     return bool(re.search(r"week[\s-]?4\b|\b(?:last|fourth)\b", str(start_week), re.I))
 

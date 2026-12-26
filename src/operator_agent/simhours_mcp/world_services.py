@@ -66,6 +66,16 @@ class WorldClock:
                 self._now = parsed
             return self._now
 
+    def set(self, value: datetime | str) -> datetime:
+        """Take a new run's time, or a persisted one, even if it is earlier."""
+        parsed = value if isinstance(value, datetime) else parse_iso(str(value))
+        if parsed is None:
+            raise ValueError("invalid virtual_now")
+        with self._lock:
+            self._authoritative = True
+            self._now = ensure_utc(parsed)
+            return self._now
+
     def restore(self, value: datetime | str) -> datetime:
         """Restore a persisted market clock after a restart.
 

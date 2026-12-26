@@ -166,6 +166,8 @@ def test_m01_events_hit_by_the_spend_limit_stay_retryable(db):
 
 # ------------------------------------------------------------------ M-02
 def test_m02_an_order_needs_an_approved_single_use_approval_for_exactly_that_order(agent):
+    agent._log("owner_answer", "owner", question="approvals?",
+               reply="Every pilot order needs my written approval.")  # F-03: only then
     agent._log("inbound", "p1_cto", lead_id="p1", body="Pilot please")
     assert "approval" in agent._write("crm_submit_delivery_order", order(), "e1")["error"]
     agent._dispatch("delivery", "request_approval",

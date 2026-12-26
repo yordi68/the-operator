@@ -1660,6 +1660,12 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "it (`ARCHITECTURE.md`).",
             "- `MarketAgent` messages are free text: there are no approved templates and new "
             "wording is not approved by the owner (review v1.1 M-02, part open).",
+            "- `MarketAgent` pilot orders at the price in force are submitted without owner approval "
+            "unless a written rule asks for it or the company is under the owner's size floor. They "
+            "pass code checks (price, opt-out, decline, start week, one per lead) and a tool-less "
+            "model reading of whether the prospect asked to order, which is not measured. This "
+            "replaces review v1.1 M-02's approval for every order, on the owner's decision "
+            "(review v1.3 F-03). An order at an approved discount is still refused.",
             "- What gates a `MarketAgent` message: code checks on recipient, opt-out, cadence, "
             "prices, discounts and start dates, then a second, tool-less model call reviews claims "
             "and promises and fails closed (`_verify` in `simhours_mcp/market_agent.py`). The "

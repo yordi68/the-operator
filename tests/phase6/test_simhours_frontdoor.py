@@ -1646,3 +1646,39 @@ def test_a_reused_stop_id_stops_a_later_run(tmp_path, constants, fake_world, mcp
         assert frontdoor.stop(**stop)["stopped"]
         assert app.state.service.is_stopped()
         assert frontdoor._world_writes_stopped()
+
+
+# ------------------------------------------------------------------ F-01
+def test_f01_a_new_run_takes_the_worlds_time_even_when_it_is_earlier(
+    tmp_path, constants, fake_world, mcp_helpers
+):
+    world = fake_world(prospects=[])
+    earlier = constants.start
+    server_start = earlier + timedelta(days=4)
+    settings = _settings(tmp_path, constants)
+    clock = DeterministicClock(server_start)
+    app, _ = _world_app(settings, clock, world)
+    with TestClient(app) as client:
+        assert _start_session(client, mcp_helpers, constants, world, run_id="run-1")["accepted"]
+        assert clock.now() == earlier
+        later = earlier + timedelta(days=2)
+        app.state.frontdoor.deliver(event_id="t1", kind="tick", virtual_now=later.isoformat(), payload={})
+        assert clock.now() == later
+
+    restarted = DeterministicClock(server_start)
+    _world_app(settings, restarted, world)
+    assert restarted.now() == later
+
+
+def test_f01_the_newest_run_is_the_current_one_even_with_an_earlier_date(
+    tmp_path, constants, fake_world, mcp_helpers
+):
+    world = fake_world(prospects=[])
+    app, _ = _world_app(_settings(tmp_path, constants), DeterministicClock(constants.start + timedelta(days=30)), world)
+    with TestClient(app) as client:
+        front = app.state.frontdoor
+        stop = {"stop_id": "s", "reason": "halt", "virtual_now": constants.start.isoformat()}
+        for run in ("run-1", "run-2", "run-3"):
+            assert _start_session(client, mcp_helpers, constants, world, run_id=run)["accepted"]
+            assert front.stop(**stop)["stopped"]
+            assert front._world_writes_stopped()

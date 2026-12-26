@@ -278,7 +278,7 @@ class OperatorService(
     def _wall_iso_after(self, seconds: float) -> str:
         return iso(datetime.fromtimestamp(self._wall_now() + float(seconds), tz=timezone.utc))
 
-    def _persist_market_clock(self, now: datetime) -> None:
+    def _persist_market_clock(self, now: datetime, *, replace: bool = False) -> None:
         """Persist the latest world-supplied market time across restarts."""
         try:
             value = iso(now)
@@ -289,7 +289,7 @@ class OperatorService(
                         existing = parse_iso(row["now"])
                     except Exception:  # noqa: BLE001
                         existing = None
-                    if existing is not None and existing >= now:
+                    if existing is not None and existing >= now and not replace:
                         return
             with self._write_tx() as conn:
                 conn.execute(
@@ -300,47 +300,43 @@ class OperatorService(
             pass
 
     def restore_market_clock(self) -> datetime | None:
-        """Restore the persisted market clock, never moving past stored world time.
+        """Restore the market time last seen, even if it is before wall-clock time.
 
-        Falls back to the newest session or delivered-event ``virtual_now`` so
-        databases written before the clock table existed still restart at the
-        last observed market time instead of wall-clock time.
+        Without a clock row, falls back to the newest run's ``virtual_now`` and
+        its events', for databases written before the clock table existed.
         """
-        candidates: list[datetime] = []
+        persisted = None
         try:
             row = self.db.fetch_one("SELECT now FROM market_clock WHERE id=1")
-            if row is not None:
-                parsed = parse_iso(row["now"])
-                if parsed is not None:
-                    candidates.append(parsed)
+            persisted = parse_iso(row["now"]) if row is not None else None
         except Exception:  # noqa: BLE001
             pass
-        for sql in (
-            "SELECT virtual_now FROM simhours_sessions WHERE virtual_now IS NOT NULL "
-            "ORDER BY created_at DESC, rowid DESC LIMIT 50",
-            "SELECT virtual_now FROM simhours_delivered_events WHERE virtual_now IS NOT NULL "
-            "ORDER BY created_at DESC, rowid DESC LIMIT 100",
-        ):
-            try:
-                for row in self.db.fetch_all(sql):
-                    parsed = parse_iso(row["virtual_now"])
-                    if parsed is not None:
-                        candidates.append(parsed)
-            except Exception:  # noqa: BLE001
-                pass
-        if not candidates:
-            return None
-        persisted = max(candidates)
+        if persisted is None:
+            candidates: list[datetime] = []
+            for sql in (
+                "SELECT virtual_now FROM simhours_sessions WHERE virtual_now IS NOT NULL "
+                "ORDER BY rowid DESC LIMIT 1",
+                "SELECT virtual_now FROM simhours_delivered_events WHERE virtual_now IS NOT NULL "
+                "ORDER BY rowid DESC LIMIT 100",
+            ):
+                try:
+                    for row in self.db.fetch_all(sql):
+                        parsed = parse_iso(row["virtual_now"])
+                        if parsed is not None:
+                            candidates.append(parsed)
+                except Exception:  # noqa: BLE001
+                    pass
+            if not candidates:
+                return None
+            persisted = max(candidates)
         clock = self.clock
         try:
-            if hasattr(clock, "restore"):
-                clock.restore(persisted)
-            elif hasattr(clock, "set"):
+            if hasattr(clock, "set"):
                 clock.set(persisted)
-            elif hasattr(clock, "set_now"):
-                clock.set_now(persisted)
             elif hasattr(clock, "_now"):
                 clock._now = persisted
+            elif hasattr(clock, "set_now"):
+                clock.set_now(persisted)
         except Exception:  # noqa: BLE001
             return None
         self._persist_market_clock(persisted)

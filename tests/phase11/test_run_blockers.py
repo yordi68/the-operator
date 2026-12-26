@@ -56,6 +56,8 @@ def test_talking_about_start_dates_is_still_allowed(agent, body):
 
 
 def test_an_approved_order_allows_the_start_date(agent):
+    agent._log("owner_answer", "owner", question="approvals?",
+               reply="Every pilot order needs my written approval.")  # F-03: only then
     market.approve_order(agent, market.order())
     assert not agent._write("world_channel_send", market.send("We can start your pilot in week 2."), "e1").get("error")
 
