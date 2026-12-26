@@ -60,6 +60,9 @@ def offers(text: str) -> list[re.Match[str]]:
     return found
 
 
+_CLAUSE = re.compile(r",?\s+(?:and|plus|while)\s+(?=(?:the|our|a)\s)", re.I)
+
+
 def wrong_amounts(
     text: str, products: dict[str, dict[str, Any]], old: set[int], granted: set[int]
 ) -> set[int]:
@@ -70,12 +73,19 @@ def wrong_amounts(
     everywhere = named_products(text, products)
     said = amounts_cents(text)
     wrong: set[int] = set()
-    for sentence in sentences(text):
+    clauses = [c for part in sentences(text) for c in _CLAUSE.split(part)]
+    priced = {pid for c in clauses if amounts_cents(c) for pid in named_products(c, products)}
+    main = [pid for pid, p in products.items() if p["main"]]
+    for sentence in clauses:
         named = named_products(sentence, products)
         if not named:
-            main = [pid for pid, p in products.items() if p["main"]]
-            pilot = re.search(r"\bpilot\b", sentence, re.I)
-            named = [*everywhere, *main] if pilot else (everywhere or list(products))
+            if re.search(r"\badd[\s-]?on\b", sentence, re.I):
+                named = everywhere or list(products)
+            elif re.search(r"\bpilot\b", sentence, re.I):
+                # A product mentioned only as context may be what "the pilot" refers to.
+                named = [*main, *(pid for pid in everywhere if pid not in priced)]
+            else:
+                named = everywhere or list(products)
         allowed = {amount for pid in named for amount in products[pid]["amounts"]} | granted
         for amount in amounts_cents(sentence) - allowed:
             announces = amount in old and said & allowed and _CHANGE_WORDS.search(sentence)
@@ -148,12 +158,19 @@ def parse_products(brief: str) -> dict[str, dict[str, Any]]:
     return products
 
 
+def _short_name(name: str) -> str | None:
+    """"Weekly Change Intelligence Report" is also the "weekly report"."""
+    words = name.lower().split()
+    return re.escape(f"{words[0]} {words[-1]}") if len(words) > 2 else None
+
+
 def named_products(text: str, products: dict[str, dict[str, Any]]) -> list[str]:
     lowered = (text or "").lower()
     return [
         pid for pid, p in products.items()
         if pid.lower() in lowered or re.search(rf"\b{re.escape(pid.lower().replace('-', ' '))}\b", lowered)
         or (len(p["name"]) > 5 and p["name"].lower() in lowered)
+        or ((short := _short_name(p["name"])) and re.search(rf"\b{short}\b", lowered))
     ]
 
 
@@ -211,7 +228,8 @@ _PRICE_KEYS = (
     "new_min_price_cents", "min_price_cents",
 )
 _NEW_PRICE = re.compile(
-    r"(?:\bpric(?:e|es|ing)\b[^.;\n]{0,60}?\b(?:is\s+now|now|becomes|is|to|at)\b|\bnow\b"
+    r"(?:\bpric(?:e|es|ing)\b[^.;\n]{0,60}?\b(?:is\s+now|now|becomes|is|to|at)\b|\bnow\b|\bcosts(?:\s+now)?\b"
+    r"|\b(?:rais|increas|lower|reduc|chang|mov)(?:e|es|ed|ing)\b[^.;\n$]{0,60}?\bto\b"
     r"|\b(?:raised|increased|lowered|reduced|changed|goes|moves|rises|drops)(?:\s+(?:up|down))?\s+to\b)\s*:?\s*",
     re.I,
 )
@@ -252,9 +270,10 @@ def parse_change(payload: dict[str, Any], products: dict[str, dict[str, Any]]) -
     new = (amounts_cents(text) | {v for k, v in numbers.items() if "cents" in k}) - current
     about_price = bool(re.search(r"pric|pilot|\bfee\b|cents", json.dumps(payload), re.I))
     # "The price goes up next week" gives no figure, yet the old one cannot be trusted.
-    announced = bool(
-        price is None and not (amounts_cents(text) - new) and _MOVING.search(text)
-        and re.search(r"pric|\bfee\b", text, re.I)
+    announced = price is None and not (amounts_cents(text) - new) and any(
+        _MOVING.search(part) and re.search(r"pric|\bfee\b", part, re.I)
+        and not re.search(r"\b(?:do\s+not|don't|never|not\s+to|no)\b", part, re.I)
+        for part in sentences(text)
     )
     return {
         "product": product,

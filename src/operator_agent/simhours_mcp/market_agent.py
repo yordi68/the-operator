@@ -1138,7 +1138,21 @@ class MarketAgent:
 
     def _confirms_booking(self, lead: str, text: str) -> bool:
         done = {r["booking"] for r in self._records("confirmed", lead)}
-        return any(r["row"] not in done and str(r.get("slot")) in text for r in self._records("booked", lead))
+        return any(
+            r["row"] not in done and self._states_slot(text, str(r.get("slot")))
+            for r in self._records("booked", lead)
+        )
+
+    @staticmethod
+    def _states_slot(text: str, slot: str) -> bool:
+        """The slot id, or its day and time in words."""
+        if slot in text:
+            return True
+        when = re.search(r"d(\d+)-(\d\d)(\d\d)", slot)
+        return bool(when) and bool(
+            re.search(rf"\bday\s*{when[1]}\b", text, re.I)
+            and re.search(rf"\b0?{int(when[2])}[:.h]{when[3]}\b", text)
+        )
 
     def _confirm_bookings(self, event_id: str) -> None:
         """A booked call is always confirmed to the person who wrote, once."""
@@ -1153,9 +1167,13 @@ class MarketAgent:
                 continue
             person = writers[-1]["subject"]
             told = any(
-                r["row"] > booking["row"] and slot in str((r.get("message") or {}).get("body"))
+                r["row"] > booking["row"]
+                and self._states_slot(str((r.get("message") or {}).get("body")), slot)
                 for r in self._records("sent", person)
             )
+            refusals = [r for r in self._records("confirm_refused", lead) if r["booking"] == booking["row"]]
+            if not told and len(refusals) >= MAX_ATTEMPTS:
+                continue
             if not told:
                 channels = self._people.get(person, {}).get("channels", [])
                 channel = next((c for c in channels if "email" in str(c.get("kind"))), None)
@@ -1174,6 +1192,8 @@ class MarketAgent:
                     event_id,
                 )
                 if _failed(done):
+                    if not _unavailable(done):  # an outage is worth another try, a refusal is not for ever
+                        self._log("confirm_refused", lead, booking=booking["row"], reason=done.get("error"))
                     continue
             self._log("confirmed", lead, booking=booking["row"])
 

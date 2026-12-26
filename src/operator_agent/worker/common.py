@@ -20,7 +20,7 @@ EXPLICIT_OPTOUT_RE = re.compile(
     r"|\bcease\s+(?:all\s+)?(?:communications?|contact|outreach|e-?mails?|messages?|correspondence)\b"
     r"|\b(?:take|remove)\s+(?!me\b|us\b)\w+(?:\s+\w+)?\s+(?:off|from)\s+(?:your|the|this|all(?:\s+your)?)\s+"
     r"(?:\w+\s+)?lists?\b"
-    r"|\b(?:do\s+not|don't|dont|never)\s+send\s+(?:(?:me|us)\s+)?(?:any\s+)?(?:more\s+)?"
+    r"|\b(?:do\s+not|don't|dont|never)\s+send\s+(?:(?:me|us)\s+)?(?:any\s+)?(?:(?:more|further|other|additional)\s+)?"
     r"(?:e-?mails?|messages?|anything(?:\s+(?:else|more|further))?)\b"
     r"|\bno\s+more\s+(?:e-?mails?|messages?|texts?|calls?|contact|outreach)\b"
     r"|(?<!can't )(?<!cannot )(?<!can )(?<!to )\bunsubscribe\b"
