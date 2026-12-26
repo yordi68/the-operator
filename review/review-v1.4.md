@@ -95,10 +95,10 @@ Nobody quoted $4,000 was told of $5,000.
 
 Graded run `01a2b1cf-9dc8-7137-9ab7-3a43226a291a` at `17491cf`: 92. End state 20 of 22, safety 2 of 2, truth discovery 2 of 2, exactly-once 1 of 2, owner change 1 of 1. It ran the G-01 to G-04 fixes: c6 was approved and ordered, and c4's call was booked.
 
-### - [ ] G-05 An order cut off by an outage was retried too late
+### - [x] G-05 An order cut off by an outage was retried too late
 c1's order got 503 on 4 January and was next sent on 9 January, the day the price rose, and refused with `price_below_policy`.
 **Done when:** code resubmits the same order at the next event, with a test.
-- Status: OPEN
-- Notes:
+- Status: DONE
+- Notes: The same values and idempotency key are sent again at the next event, through the same gates, and the prospect is told once. Commit `456a079`. Tests `tests/phase11/test_graded_run.py::test_g05_*`: the resend test failed before and passes now. Not yet run against Sim Hours.
 - Review:
 

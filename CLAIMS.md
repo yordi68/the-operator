@@ -73,7 +73,6 @@ Read from the files in `review/` when this document was generated.
 - **R-13** (review-v1.2) Redo Z-01 — OPEN
 - **B-01** (review-v1.3) An owner price change can stop all quotes and orders — PARTIAL: an announced change with no figure still pauses quoting
 - **B-07** (review-v1.3) A requested call was never booked — PARTIAL: the confirmation has a calendar day number, not a date
-- **G-05** (review-v1.4) An order cut off by an outage was retried too late — OPEN
 
 Notes: P0-11's market runs were made with `MarketAgent`, so the pipeline's world tool names are still unverified. P1-04 is the owner's decision on claims that are only partly supported (`forge-c2`, `forge-c3`, `review-c1`, `review-c2`, marked VERIFIED). H-01 (the graded runs) is done; H-02 is an owner action. No F-items are open.
 
