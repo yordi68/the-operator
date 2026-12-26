@@ -109,3 +109,10 @@ The model was asked to finish an interrupted task, only at the next tick, and co
 - Notes: Commit `972bab7`. Tests `tests/phase11/test_failure_drill.py`: 8 of 11 failed before, all pass now. Not yet run against Sim Hours. An outage that outlasts a price or rule change still loses the action.
 - Review:
 
+### - [x] G-07 AUTONOMY.md overstated the market agent's approval gates
+It said every pilot order waits for the owner and that the agent never posts publicly. Neither is true. Reported by the user.
+**Done when:** the generated list matches the code, with a test.
+- Status: DONE
+- Notes: Commit `a7762fc`. Test `tests/phase11/test_review_v13.py::test_g07_*` failed before and passes now. Orders wait for the owner only under a written rule or below the size floor; booking a call is not gated by the floor.
+- Review:
+
