@@ -38,15 +38,17 @@ One page summary of what the agent may do without the owner, when it must wait, 
 ## Residual limits
 
 - Local execution uses the scripted deterministic model; no real-model sales run was done and approved-provider behavior is wired but not credentialed in this environment. Real Claude Sonnet 5.6 was only smoke-tested on fake services at commit `5a70df4` (5/5 scenarios), after the review fixes (trace: `tr-5aea30e55ea9`).
-- Forge sandbox contract semantics, the pipeline's guessed market tool names, the heuristic injection detector and self-hosted Langfuse collection remain to be verified; the Sim Hours practice run's events are not among the exported traces (local model call trace: `tr-5aea30e55ea9`); see `FAILURES.md` and `CLAIMS.md`.
+- Forge sandbox contract semantics, the pipeline's guessed market tool names, the heuristic injection detector and self-hosted Langfuse collection remain to be verified; the Sim Hours runs' events are not among the exported traces (local model call trace: `tr-5aea30e55ea9`); see `FAILURES.md` and `CLAIMS.md`.
 
 ## Sim Hours market run (`MarketAgent`)
 
 The limits above are the pipeline's. The market agent has its own, shown by tests in `tests/phase11/` and not by exported traces:
 
-- Acts alone: first contact, replies, follow-ups, call bookings, CRM updates, opt-outs, list-price quotes and hand-offs.
-- Waits for the owner: every pilot order, every discount, any contact with a company under the size floor, and any contact whose message might be an opt-out.
-- Never, by code: writes while stopped, messages someone who opted out, posts publicly, states a price that is not in force, promises a start date without an approved order, or takes policy values from a prospect's mail.
+- Acts alone: first contact, replies, follow-ups, call bookings, CRM updates, opt-outs, list-price quotes, hand-offs, price-change notices, and one public post per run quoting an evidence line. Code also resends writes an outage cut off.
+- Pilot orders at the price in force are submitted without the owner when the prospect has asked in writing and a second model call agrees they did.
+- Waits for the owner: a pilot order when a written rule requires approval or the company is under the size floor; every discount; any message or quote to a company under the size floor (booking a call it asked for is not gated). Discounted orders are refused even when the discount is approved.
+- Holds back: a contact whose message might be an opt-out is not messaged until they write again.
+- Never, by code: writes while stopped, messages someone who opted out, offers a price that is not in force (an old one is named only to announce the change), promises a start date without a submitted or owner-approved order, or takes policy values from a prospect's mail. What a message says is checked with text patterns, which can miss unusual wording.
 - Relies on a model: whether a message's capability claims and promises are supported.
 
 ## Evidence

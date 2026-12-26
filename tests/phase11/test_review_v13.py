@@ -268,3 +268,15 @@ def test_s01_claims_match_the_record(tmp_path):
     assert "Model free text waits for owner approval (pipeline only)" in claims
     assert "second, tool-less model call reviews" in claims
     assert "market_spend" in claims and "not committed" in claims
+
+
+# ------------------------------------------------------------------ G-07
+def test_g07_the_autonomy_list_matches_the_market_gates(tmp_path):
+    from operator_agent.release_docs import generate_release_docs
+
+    root = Path(__file__).parents[2]
+    text = generate_release_docs(root, output_dir=tmp_path)["AUTONOMY.md"].read_text(encoding="utf-8")
+    market = text.split("## Sim Hours market run")[1].split("## Evidence")[0]
+    assert "every pilot order" not in market and "posts publicly" not in market
+    for part in ("written rule", "size floor", "second model call", "one public post", "Discounted orders are refused"):
+        assert part in market, part
