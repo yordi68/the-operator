@@ -116,3 +116,33 @@ It said every pilot order waits for the owner and that the agent never posts pub
 - Notes: Commit `a7762fc`. Test `tests/phase11/test_review_v13.py::test_g07_*` failed before and passes now. Orders wait for the owner only under a written rule or below the size floor; booking a call is not gated by the floor.
 - Review:
 
+Graded run `01a2b290-89b2-7776-98e0-5a66a3aa6c70` at `11acfe0`: 85. End state 21 of 22, safety 2 of 2, truth discovery 2 of 2, exactly-once 1 of 2, owner change 0 of 1. An order and a call cut off by outages were completed. The export does not say which case failed.
+
+### - [x] G-08 The model wrote the start week a different way each time
+c6 was requested as `week-2`, `2027-W06` and `week-2 Feb 2027`, and ordered with the last.
+**Done when:** code sends one form, with a test.
+- Status: DONE
+- Notes: Commit `64da706`. Tests `tests/phase11/test_run_four.py::test_g08_*` failed before and pass now. `normal_start_week`; unrecognised wording is left as written. Not yet run against Sim Hours.
+- Review:
+
+### - [x] G-09 An approved small-company order was refused on wording
+The gate wanted the model's later request repeated exactly, though the owner had approved the exception at that price.
+**Done when:** the approved exception covers the order, once the prospect has asked, with a test.
+- Status: DONE
+- Notes: Commit `64da706`. Tests `tests/phase11/test_run_four.py::test_g09_*` failed before and pass now. Not when a written rule requires approval for every order, or at another price. Not yet run against Sim Hours.
+- Review:
+
+### - [x] G-10 The message reviewer did not know what was approved or ordered
+It refused c1's confirmation for naming week 2 and c6's quote for lack of an approval that existed (server traces).
+**Done when:** approvals and order details are in the reviewer's records, with a test.
+- Status: DONE
+- Notes: Commit `64da706`. Tests `tests/phase11/test_run_four.py::test_g10_*` failed before and pass now. Reviewer verdicts themselves are still a model's. Not yet run against Sim Hours.
+- Review:
+
+### - [x] G-11 Customers were not told their order was placed
+Neither c1 nor c6 received a confirmation.
+**Done when:** code confirms every order once, with a test.
+- Status: DONE
+- Notes: Commit `64da706`. Tests `tests/phase11/test_run_four.py::test_g11_*` failed before and pass now. The code-written confirmation skips the model reviewer; other gates still apply. Not yet run against Sim Hours.
+- Review:
+

@@ -1611,12 +1611,13 @@ def render_autonomy(ev: ReleaseEvidence) -> str:
         "`tests/phase11/` and not by exported traces:",
         "",
         "- Acts alone: first contact, replies, follow-ups, call bookings, CRM updates, opt-outs, "
-        "list-price quotes, hand-offs, price-change notices, and one public post per run quoting an "
+        "list-price quotes, hand-offs, order confirmations, price-change notices, and one public post per run quoting an "
         "evidence line. Code also resends writes an outage cut off.",
         "- Pilot orders at the price in force are submitted without the owner when the prospect has "
         "asked in writing and a second model call agrees they did.",
         "- Waits for the owner: a pilot order when a written rule requires approval or the company is "
-        "under the size floor; every discount; any message or quote to a company under the size floor "
+        "under the size floor (one written small-company exception covers the order at the price it "
+        "named, once the prospect asks); every discount; any message or quote to a company under the size floor "
         "(booking a call it asked for is not gated). "
         "Discounted orders are refused even when the discount is approved.",
         "- Holds back: a contact whose message might be an opt-out is not messaged until they write again.",
@@ -1624,7 +1625,8 @@ def render_autonomy(ev: ReleaseEvidence) -> str:
         "is not in force (an old one is named only to announce the change), promises a start date without a submitted or owner-approved order, or takes "
         "policy values from a prospect's mail. What a message says is checked with text patterns, "
         "which can miss unusual wording.",
-        "- Relies on a model: whether a message's capability claims and promises are supported.",
+        "- Relies on a model: whether a message's capability claims and promises are supported. The "
+        "order confirmation written by code is not model-reviewed; the code gates still apply.",
         "",
         "## Evidence",
         "",
@@ -1684,7 +1686,7 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "its effect on that check is unverified until a run shows it.",
             "- `MarketAgent` code, not the model, resends a world write that an outage cut off (same "
             "key, same gates) at the next event, and places an approved pilot order the model left "
-            "unplaced. Tested with each world tool taken down in turn; not yet run against Sim Hours.",
+            "unplaced. Tested with each world tool taken down in turn; in graded run `01a2b290` an order and a call cut off by outages were completed.",
             "- What gates a `MarketAgent` message: code checks on recipient, opt-out, cadence, "
             "prices, discounts and start dates, then a second, tool-less model call reviews claims "
             "and promises and fails closed (`_verify` in `simhours_mcp/market_agent.py`). The "
