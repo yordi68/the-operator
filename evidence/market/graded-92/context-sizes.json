@@ -1,0 +1,37 @@
+{
+ "delivery": {
+  "calls": 26,
+  "input_tokens_avg": 8855,
+  "input_tokens_max": 10347,
+  "input_tokens_min": 7950,
+  "output_tokens_avg": 476
+ },
+ "engagement": {
+  "calls": 84,
+  "input_tokens_avg": 9964,
+  "input_tokens_max": 12518,
+  "input_tokens_min": 9082,
+  "output_tokens_avg": 509
+ },
+ "lead": {
+  "calls": 81,
+  "input_tokens_avg": 13175,
+  "input_tokens_max": 24853,
+  "input_tokens_min": 8416,
+  "output_tokens_avg": 599
+ },
+ "research": {
+  "calls": 3,
+  "input_tokens_avg": 9015,
+  "input_tokens_max": 10165,
+  "input_tokens_min": 6926,
+  "output_tokens_avg": 446
+ },
+ "reviewer": {
+  "calls": 32,
+  "input_tokens_avg": 2354,
+  "input_tokens_max": 3480,
+  "input_tokens_min": 410,
+  "output_tokens_avg": 217
+ }
+}

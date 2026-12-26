@@ -90,7 +90,48 @@ Measured tokens come from `context_assembled` rows in `traces/traces.jsonl`; bud
 
 ## Market run context (`MarketAgent`)
 
-The assembler and recipes above are not used for the Sim Hours market. Each role gets the same system prompt: its goal, the hard rules, the run brief, every policy page, the owner changes, the owner team's answers and every person with their channels and opt-out state. The task message carries the event and that person's message history. So a role is limited by its tools, not by what it can read, and one prospect's company and contact details are visible while another is handled. No market context sizes have been measured.
+The assembler and recipes above are not used for the Sim Hours market. `MarketAgent._system` builds each prompt from the role's goal, the hard rules, the run brief, the policy pages, owner changes and the owner team's answers, plus:
+
+| Role | People and channels in the prompt | Left out |
+|---|---|---|
+| lead, event about no single company | everyone | nothing |
+| lead, task about one company | that company and the owner's team | other companies |
+| engagement, delivery, research | the company in hand and the owner's team | other companies |
+
+Delivery is also not given the evidence catalogue. The reviewer gets the brief, rules, evidence, owner changes and answers, and one person's history. A role working on one company is refused reads and writes about another. The task message carries the event and that person's history. **The graded runs ran before this scoping:** every role then saw every company.
+
+Measured in the graded runs (provider-reported input tokens per call, **before** per-company scoping):
+
+| Run | Role | Calls | Min | Average | Max |
+|---|---|---|---|---|---|
+| graded-74 | delivery | 15 | 7110 | 7839 | 9436 |
+| graded-74 | engagement | 110 | 8250 | 9366 | 11973 |
+| graded-74 | lead | 88 | 7699 | 12950 | 21380 |
+| graded-74 | reviewer | 27 | 1726 | 2160 | 2974 |
+| graded-79 | delivery | 8 | 7965 | 8332 | 8775 |
+| graded-79 | engagement | 84 | 9065 | 10118 | 12671 |
+| graded-79 | lead | 72 | 8399 | 12436 | 16563 |
+| graded-79 | reviewer | 33 | 353 | 2416 | 3232 |
+| graded-85 | delivery | 32 | 7784 | 8835 | 10497 |
+| graded-85 | engagement | 96 | 9082 | 10181 | 13040 |
+| graded-85 | lead | 86 | 8416 | 13348 | 22339 |
+| graded-85 | reviewer | 35 | 410 | 2514 | 3406 |
+| graded-92 | delivery | 26 | 7950 | 8855 | 10347 |
+| graded-92 | engagement | 84 | 9082 | 9964 | 12518 |
+| graded-92 | lead | 81 | 8416 | 13175 | 24853 |
+| graded-92 | research | 3 | 6926 | 9015 | 10165 |
+| graded-92 | reviewer | 32 | 410 | 2354 | 3480 |
+
+The same three mails on the captured three-company world, real model, before and after scoping (`evidence/market/compare/model-*.json`):
+
+| Role | Calls before | Average input tokens before | Calls after | Average input tokens after |
+|---|---|---|---|---|
+| delivery | 12 | 4810 | 14 | 4151 |
+| engagement | 20 | 6254 | 21 | 5957 |
+| lead | 33 | 6561 | 32 | 6435 |
+| reviewer | 11 | 1570 | 11 | 1571 |
+
+Prompts naming a contact at another company: 65 of 76 before, 0 of 78 after.
 
 A lead delegates to specialists through a tool loop of at most 16 model turns each:
 

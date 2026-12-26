@@ -76,6 +76,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--database", type=Path, default=Path("artifacts/phase5/operator.sqlite")
     )
 
+    forget = subcommands.add_parser(
+        "forget-market", help="Delete one person's records from the market agent and suppress them"
+    )
+    forget.add_argument("--database", type=Path, required=True)
+    forget.add_argument("--run-id", required=True)
+    forget.add_argument("--person", required=True)
+
     release_docs = subcommands.add_parser(
         "release-docs",
         help="Generate final release documents from raw evidence",
@@ -194,6 +201,27 @@ def _run_verify_evidence(args) -> None:
         raise SystemExit(1)
 
 
+def _run_forget_market(args) -> None:
+    from datetime import datetime, timezone
+
+    from operator_agent.core.clock import DeterministicClock
+    from operator_agent.persistence.db import Database
+    from operator_agent.simhours_mcp.market_agent import MarketAgent
+
+    if not args.database.is_file():
+        raise SystemExit(f"no database at {args.database}")
+    db = Database(args.database)
+    try:
+        agent = MarketAgent(
+            db=db, clock=DeterministicClock(datetime.now(timezone.utc)), transport=None, tools=[], model=None, is_stopped=lambda: False,
+            trace=lambda kind, data: None, limits=(0.0, 0.0, 0.0), prices_per_1k=(0.0, 0.0),
+            run_id=args.run_id, client_name="", brief="", goal="",
+        )
+        print(json.dumps({"removed": agent.forget(args.person)}))
+    finally:
+        db.close()
+
+
 def _run_release_docs(args) -> None:
     from operator_agent.release_docs import generate_release_docs
 
@@ -302,6 +330,9 @@ def main(argv: list[str] | None = None) -> None:
         return
     if args.command == "verify-evidence":
         _run_verify_evidence(args)
+        return
+    if args.command == "forget-market":
+        _run_forget_market(args)
         return
     if args.command == "release-docs":
         _run_release_docs(args)

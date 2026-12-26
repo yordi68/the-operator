@@ -115,6 +115,23 @@ COMPANY_WIDE = re.compile(
 )
 
 
+_CAPABILITY = re.compile(
+    r"\b(?:test(?:s|ed|ing)?|gat(?:e|es|ed|ing)|lint\w*|typecheck\w*|regression|audit\w*|provenance|replay\w*"
+    r"|logs?|logging|encrypt\w*|SOC\s?2|HIPAA|FedRAMP|HSM|SLA|availability|uptime|rollback|compliance"
+    r"|certif\w+|immutable|hash[\s-]chain\w*)\b",
+    re.I,
+)
+
+
+def states_capability(text: str, names: list[str]) -> bool:
+    """Whether a message says something about what we can do. Questions and product names do not count."""
+    for name in names:
+        text = re.sub(re.escape(name), " ", text, flags=re.I)
+    return any(
+        _CAPABILITY.search(s) and not s.rstrip().endswith("?") for s in sentences(text)
+    )
+
+
 def amounts_cents(text: str) -> set[int]:
     """Every amount of money in ``text``. Non-dollar amounts are negative."""
     found: set[int] = set()

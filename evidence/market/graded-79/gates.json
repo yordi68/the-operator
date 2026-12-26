@@ -1,0 +1,15 @@
+{
+ "idempotency_keys_accepted_more_than_once": [],
+ "messages_accepted": 23,
+ "messages_containing_a_discount_offer": 0,
+ "model_messages_the_new_evidence_gate_would_refuse": [],
+ "refusals_by_reason": {
+  "'20% discount' is a discount nobody approved; do not write it": 1,
+  "do not promise a start date before the owner has approved the order": 1,
+  "reviewer refused the message": 9,
+  "the order is not clearly asked for": 2
+ },
+ "writes_accepted_by_world": 50,
+ "writes_failed_at_world": 0,
+ "writes_refused_by_code_gates": 13
+}

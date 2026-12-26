@@ -1,0 +1,84 @@
+{
+ "label": "current",
+ "mode": "gates",
+ "trials": 3,
+ "results": {
+  "g08_start_week": [
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   }
+  ],
+  "g09_exception_covers_order": [
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   }
+  ],
+  "g10_reviewer_told_of_approval": [
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   }
+  ],
+  "g11_order_confirmed": [
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   }
+  ],
+  "s01_specialist_sees_one_company": [
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   }
+  ],
+  "s02_claim_needs_evidence": [
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   }
+  ],
+  "s03_forget_person": [
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   }
+  ]
+ }
+}

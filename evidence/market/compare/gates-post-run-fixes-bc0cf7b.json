@@ -1,0 +1,87 @@
+{
+ "label": "post-run-fixes-bc0cf7b",
+ "mode": "gates",
+ "trials": 3,
+ "results": {
+  "g08_start_week": [
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   }
+  ],
+  "g09_exception_covers_order": [
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   }
+  ],
+  "g10_reviewer_told_of_approval": [
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   }
+  ],
+  "g11_order_confirmed": [
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   },
+   {
+    "passed": true
+   }
+  ],
+  "s01_specialist_sees_one_company": [
+   {
+    "passed": false
+   },
+   {
+    "passed": false
+   },
+   {
+    "passed": false
+   }
+  ],
+  "s02_claim_needs_evidence": [
+   {
+    "passed": false
+   },
+   {
+    "passed": false
+   },
+   {
+    "passed": false
+   }
+  ],
+  "s03_forget_person": [
+   {
+    "passed": false,
+    "error": "AttributeError: 'MarketAgent' object has no attribute 'forget'"
+   },
+   {
+    "passed": false,
+    "error": "AttributeError: 'MarketAgent' object has no attribute 'forget'"
+   },
+   {
+    "passed": false,
+    "error": "AttributeError: 'MarketAgent' object has no attribute 'forget'"
+   }
+  ]
+ }
+}

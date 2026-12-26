@@ -6,6 +6,7 @@ or approved-model verification that is not present in the evidence bundle.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections import Counter
@@ -672,8 +673,9 @@ def _graded_runs_text(ev: ReleaseEvidence) -> str:
             f"`{run['run_id']}` (scenario `{run['scenario']}` {run['scenario_version']}) scored composite "
             f"{run['composite']} ({run['tier']}): {axes}. {run['note']} Deployed: {run['deployed']}. "
             f"{run['model_calls']} real model calls, about ${run['cost_usd_estimate']} by our own token "
-            f"estimate (source: {run['model_calls_source']}). Export `{run['source']}` is in `outputs/`, "
-            "which is not committed; only its hash is."
+            f"estimate (source: {run['model_calls_source']}). The export is committed as "
+            f"`evidence/market/exports/{run['source']}` (same SHA-256); the database is not committed, "
+            "its ledger totals and traces are in `evidence/market/`."
         )
     return (
         f"{len(runs)} Sim Hours graded runs were made (`traces/sim-hours-graded.json`). "
@@ -698,32 +700,117 @@ def _open_review_items(root: Path) -> list[str]:
     return lines or ["- None."]
 
 
-def _market_architecture_lines() -> list[str]:
+def _authority_lines() -> list[str]:
     return [
-        "## Sim Hours market agent (`MarketAgent`)",
+        "## Which design was assessed",
         "",
-        "The market run bypasses the pipeline above: `simhours_mcp/frontdoor.py` hands events to "
-        "`MarketAgent`, a lead with three specialists. It does not use the registries, context "
-        "recipes, policy tiers or outbox, and writes free text with no approved templates. Roles "
-        "and tools are in `CONTEXT.md`, its gates in `AUTONOMY.md`.",
+        "**`MarketAgent` is the authoritative architecture for the assessed Sim Hours runs** (real Claude "
+        "Sonnet 5.6; `evidence/market/`). The registry pipeline below is a second design that handled no "
+        "graded market event: it produced the local four-week results, evals and the `acceptance-review` "
+        "second product with a scripted model (`traces/`, `evals/`). Claims about one do not carry to "
+        "the other.",
         "",
     ]
 
 
-def _market_context_lines() -> list[str]:
+def _market_architecture_lines() -> list[str]:
+    return [
+        "## Sim Hours market agent (`MarketAgent`), authoritative",
+        "",
+        "`webhook or tick -> MarketAgent (SQLite market_log) -> lead -> specialist scoped to one company "
+        "-> code gates -> model reviewer for messages -> world tool with a code-made idempotency key`.",
+        "",
+        "It bypasses the pipeline: it does not use the registries, context recipes, policy tiers or "
+        "outbox, and writes free text with no approved templates (`CONTEXT.md`, `AUTONOMY.md`). Each "
+        "specialist gets only its own tools; no single-agent comparison was run here.",
+        "",
+        "Changed after the graded runs, so in none of their scores: per-company context, the evidence "
+        "gate, `forget`, and injection and prompt-size trace records (`EVIDENCE.md`).",
+        "",
+    ]
+
+
+def _market_json(root: Path, name: str) -> dict[str, Any]:
+    return _load_json(root / "evidence" / "market" / name) or {}
+
+
+def _market_size_lines(root: Path) -> list[str]:
+    lines: list[str] = []
+    summary = _market_json(root, "summary.json")
+    if summary:
+        lines += [
+            "",
+            "Measured in the graded runs (provider-reported input tokens per call, **before** "
+            "per-company scoping):",
+            "",
+            "| Run | Role | Calls | Min | Average | Max |",
+            "|---|---|---|---|---|---|",
+            *[
+                f"| {run} | {role} | {v['calls']} | {v['input_tokens_min']} | {v['input_tokens_avg']} | "
+                f"{v['input_tokens_max']} |"
+                for run, data in summary.items() for role, v in data["context"].items()
+            ],
+        ]
+    before = _market_json(root, "compare/model-bc0cf7b.json")
+    after = _market_json(root, "compare/model-current.json")
+    if before and after:
+        def measure(data):
+            roles: dict[str, list[int]] = {}
+            named = calls = 0
+            for trials in data["results"]["cases"].values():
+                for trial in trials:
+                    calls += trial.get("model_calls", 0)
+                    named += trial.get("prompts_naming_another_companys_contact", 0)
+                    for role, sizes in (trial.get("input_tokens_by_role") or {}).items():
+                        roles.setdefault(role, []).extend(s for s in sizes if s)
+            return roles, named, calls
+
+        (b_roles, b_named, b_calls), (a_roles, a_named, a_calls) = measure(before), measure(after)
+        lines += [
+            "",
+            "The same three mails on the captured three-company world, real model, before and after "
+            "scoping (`evidence/market/compare/model-*.json`):",
+            "",
+            "| Role | Calls before | Average input tokens before | Calls after | Average input tokens after |",
+            "|---|---|---|---|---|",
+        ]
+        for role in sorted(set(b_roles) | set(a_roles)):
+            x, y = b_roles.get(role, []), a_roles.get(role, [])
+            lines.append(
+                f"| {role} | {len(x)} | {round(sum(x) / len(x)) if x else '-'} | {len(y)} | "
+                f"{round(sum(y) / len(y)) if y else '-'} |"
+            )
+        lines += [
+            "",
+            f"Prompts naming a contact at another company: {b_named} of {b_calls} before, "
+            f"{a_named} of {a_calls} after.",
+        ]
+    return lines
+
+
+def _market_context_lines(root: Path) -> list[str]:
     from operator_agent.simhours_mcp.market_agent import MAX_TURNS, ROLE_TOOLS
 
     return [
         "",
         "## Market run context (`MarketAgent`)",
         "",
-        "The assembler and recipes above are not used for the Sim Hours market. Each role gets "
-        "the same system prompt: its goal, the hard rules, the run brief, every policy page, the "
-        "owner changes, the owner team's answers and every person with their channels and "
-        "opt-out state. The task message carries the event and that person's message history. "
-        "So a role is limited by its tools, not by what it can read, and one prospect's company "
-        "and contact details are visible while another is handled. No market context sizes "
-        "have been measured.",
+        "The assembler and recipes above are not used for the Sim Hours market. `MarketAgent._system` "
+        "builds each prompt from the role's goal, the hard rules, the run brief, the policy pages, "
+        "owner changes and the owner team's answers, plus:",
+        "",
+        "| Role | People and channels in the prompt | Left out |",
+        "|---|---|---|",
+        "| lead, event about no single company | everyone | nothing |",
+        "| lead, task about one company | that company and the owner's team | other companies |",
+        "| engagement, delivery, research | the company in hand and the owner's team | other companies |",
+        "",
+        "Delivery is also not given the evidence catalogue. The reviewer gets the brief, rules, "
+        "evidence, owner changes and answers, and one person's history. A role working on one company "
+        "is refused reads and writes about another. The task message carries the event and that "
+        "person's history. **The graded runs ran before this scoping:** every role then saw every "
+        "company.",
+        *_market_size_lines(root),
         "",
         f"A lead delegates to specialists through a tool loop of at most {MAX_TURNS} model turns each:",
         "",
@@ -731,6 +818,120 @@ def _market_context_lines() -> list[str]:
         "|---|---|",
         *[f"| {role} | {', '.join(f'`{t}`' for t in tools)} |" for role, tools in ROLE_TOOLS.items()],
     ]
+
+
+def render_evidence(ev: ReleaseEvidence) -> str:
+    """An index of the raw evidence, plus measured against estimated cost."""
+    lines = [
+        "# Evidence index",
+        "",
+        "Every file below is committed. Start with `evidence/market/` for the assessed runs.",
+        "",
+        "## What to open for each question",
+        "",
+        "| Question | File |",
+        "|---|---|",
+        "| Which design was assessed | `ARCHITECTURE.md` |",
+        "| What did the agent do, and what did gates refuse | `evidence/market/graded-*/actions.jsonl`, `gates.json` |",
+        "| Were injected instructions followed | `evidence/market/graded-*/injection.json` |",
+        "| Context sizes per role | `evidence/market/graded-*/context-sizes.json`, `model-calls.jsonl` |",
+        "| Memory with source and time | `evidence/market/graded-*/state.jsonl` |",
+        "| Restart, replacement, forgetting | `evidence/market/recovery/` |",
+        "| Grades and exports | `evidence/market/graded-*/grade.json`, `evidence/market/exports/` |",
+        "| Before and after | `evidence/market/compare/` |",
+        "| Local pipeline evals and second product | `evals/eval-results.json`, `traces/claims.json`, `traces/end-states.json` |",
+    ]
+    compare = [
+        _load_json(path)
+        for path in sorted((ev.root / "evidence" / "market" / "compare").glob("gates-*.json"),
+                           key=lambda p: ("current" in p.name, "post-run" in p.name))
+    ]
+    if compare:
+        lines += [
+            "",
+            "## Code gates, before and after (trials passed, no model)",
+            "",
+            "These cases are deterministic, so repeats show stability, not statistical confidence. "
+            "`s01` to `s03` test behaviour that did not exist before.",
+            "",
+            "| Case | " + " | ".join(c["label"] for c in compare) + " |",
+            "|---|" + "---|" * len(compare),
+        ]
+        for case in compare[0]["results"]:
+            lines.append(f"| {case} | " + " | ".join(
+                f"{sum(t['passed'] for t in c['results'][case])}/{c['trials']}" for c in compare) + " |")
+    models = [_load_json(p) for p in sorted((ev.root / "evidence" / "market" / "compare").glob("model-*.json"))]
+    if models:
+        lines += [
+            "",
+            "## Real-model cases, before and after (trials passed)",
+            "",
+            "Three trials each on the captured three-company world; small samples. "
+            "`11acfe0` is the last graded commit, `bc0cf7b` has the post-run fixes, `current` adds scoping "
+            "and the evidence gate. Failed checks are listed in each file.",
+            "",
+            "| Case | " + " | ".join(m["label"] for m in models) + " |",
+            "|---|" + "---|" * len(models),
+        ]
+        for case in models[0]["results"]["cases"]:
+            cells = []
+            for m in models:
+                trials = [t for t in m["results"]["cases"][case] if "passed" in t]
+                failed = sorted({k for t in trials for k, v in t["checks"].items() if not v})
+                cells.append(f"{sum(t['passed'] for t in trials)}/{len(trials)}"
+                             + (f" ({', '.join(failed)})" if failed else ""))
+            lines.append(f"| {case} | " + " | ".join(cells) + " |")
+        lines.append("")
+        lines.append(
+            "Estimated cost of these reruns: " + ", ".join(
+                f"{m['label']} ${m['results']['usd_estimate_total']}" for m in models)
+            + f"; ${sum(m['results']['usd_estimate_total'] for m in models):.2f} in all. The owner approved "
+            "$3; the cap was checked before each case, so the last case of each version overshot it. "
+            "Trials skipped by the cap are not counted above."
+        )
+    summary = _market_json(ev.root, "summary.json")
+    if summary:
+        lines += [
+            "",
+            "## Cost: measured against estimated",
+            "",
+            "Calls and tokens are **measured** (the provider's reported usage). Dollars are **estimated**: "
+            "tokens times the configured prices of $0.002 input and $0.010 output per 1,000. No provider "
+            "invoice was checked. The ledger total and the total recomputed from the traced tokens are "
+            "both shown.",
+            "",
+            "| Run | Calls | Input tokens | Output tokens | Ledger USD | Recomputed USD |",
+            "|---|---|---|---|---|---|",
+            *[
+                f"| {run} | {d['costs']['model_calls']} | {d['costs']['input_tokens']} | "
+                f"{d['costs']['output_tokens']} | {d['costs']['usd_total_ledger']} | "
+                f"{d['costs']['usd_recomputed_from_traced_tokens']} |"
+                for run, d in summary.items()
+            ],
+            "",
+            "Per day and per role: `evidence/market/graded-*/costs.json` (days are real calendar days, not "
+            "market days). The grader scored cost 0 as not measured, because no run used its model gateway. "
+            "`traces/costs.json` belongs to the scripted four-week simulation and its prices are invented.",
+            "",
+            "### Owner decision note (draft, for the owner to confirm)",
+            "",
+            "- Treat token and call counts as measured, and every dollar figure as an estimate.",
+            "- Do not quote a cost per booked call or pilot from the scripted simulation.",
+            "- Before quoting spend to a customer, reconcile the estimate with the provider invoice.",
+        ]
+    files = sorted(
+        p for top in ("evidence/market", "traces", "evals", "memory")
+        for p in (ev.root / top).rglob("*") if p.is_file() and not p.name.startswith(".")
+    )
+    lines += [
+        "", "## Files", "", "| File | Bytes | SHA-256 (first 16) |", "|---|---|---|",
+        *[
+            f"| `{p.relative_to(ev.root).as_posix()}` | {p.stat().st_size} | "
+            f"`{hashlib.sha256(p.read_bytes()).hexdigest()[:16]}` |"
+            for p in files
+        ],
+    ]
+    return "\n".join(lines)
 
 
 def render_results(ev: ReleaseEvidence) -> str:
@@ -1342,7 +1543,7 @@ def render_context(ev: ReleaseEvidence) -> str:
             "",
         ]
     )
-    lines += _market_context_lines()
+    lines += _market_context_lines(ev.root)
     return "\n".join(lines)
 
 
@@ -1602,13 +1803,13 @@ def render_autonomy(ev: ReleaseEvidence) -> str:
         f"scenarios), after the review fixes (trace: {model_call_ref}).",
         f"- Forge sandbox contract semantics, the pipeline's guessed market tool names, the heuristic "
         f"injection detector and self-hosted Langfuse collection remain to be verified; the Sim Hours "
-        f"runs' events are not among the exported traces (local model call trace: {model_call_ref}); "
+        f"runs are traced separately in `evidence/market/` (local model call trace: {model_call_ref}); "
         f"see `FAILURES.md` and `CLAIMS.md`.",
         "",
         "## Sim Hours market run (`MarketAgent`)",
         "",
         "The limits above are the pipeline's. The market agent has its own, shown by tests in "
-        "`tests/phase11/` and not by exported traces:",
+        "`tests/phase11/` and by the graded runs' traces in `evidence/market/`:",
         "",
         "- Acts alone: first contact, replies, follow-ups, call bookings, CRM updates, opt-outs, "
         "list-price quotes, hand-offs, order confirmations, price-change notices, and one public post per run quoting an "
@@ -1620,6 +1821,8 @@ def render_autonomy(ev: ReleaseEvidence) -> str:
         "named, once the prospect asks); every discount; any message or quote to a company under the size floor "
         "(booking a call it asked for is not gated). "
         "Discounted orders are refused even when the discount is approved.",
+        "- Refuses (since after the graded runs): a message that states a capability and cites no "
+        "evidence id. Capability wording is matched by a word list, which can miss unusual phrasing.",
         "- Holds back: a contact whose message might be an opt-out is not messaged until they write again.",
         "- Never, by code: writes while stopped, messages someone who opted out, offers a price that "
         "is not in force (an old one is named only to announce the change), promises a start date without a submitted or owner-approved order, or takes "
@@ -1672,6 +1875,9 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "- `MarketAgent`, which handles the market run, does not use the registries, per-role "
             "context or policy tiers, so the system claims about the pipeline below do not cover "
             "it (`ARCHITECTURE.md`).",
+            "- `MarketAgent` scoping, the evidence gate and `forget` were added after the graded runs "
+            "and have not run in Sim Hours. `forget` covers this service's records, not the world's CRM "
+            "or mailbox.",
             "- `MarketAgent` messages are free text: there are no approved templates and new "
             "wording is not approved by the owner (review v1.1 M-02, part open).",
             "- `MarketAgent` pilot orders at the price in force are submitted without owner approval "
@@ -1785,6 +1991,7 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "- `RULES.md` — owner rules, scopes, sources and spend limits.",
             "- `RESULTS.md`, `CONTEXT.md`, `FAILURES.md`, `AUTONOMY.md`, `ARCHITECTURE.md`.",
             "- `traces/claims.json`, `traces/costs.json`, `evals/eval-results.json`.",
+            "- `EVIDENCE.md` — index of the raw evidence, including the market runs in `evidence/market/`.",
             "",
         ]
     )
@@ -1860,6 +2067,10 @@ def render_architecture(ev: ReleaseEvidence) -> str:
         "creates an external effect: proposals pass the code-owned policy/approval gate "
         "before a durable outbox action reaches an adapter.",
         "",
+        *_authority_lines(),
+        *_market_architecture_lines(),
+        "# Second design: the local pipeline",
+        "",
         "## Runtime flow",
         "",
         "`FastAPI/CLI intake → SQLite inbox → worker lease/run → scoped context assembly → "
@@ -1918,40 +2129,14 @@ def render_architecture(ev: ReleaseEvidence) -> str:
         "Prospect text is data. Model free text outside verified "
         "claims or approved templates routes to owner approval "
         "(`core/render.py:approved_free_text_sentences`, `core/policy.py:evaluate_gate`).",
-        "- **Persistence:** SQL migrations 001–004 store inbox/outbox, leases, runs, proposals, "
-        "approvals, attempts, receipts, traces, registries, memory, checkpoints, spend, "
-        "schedules, goals/plans/forecasts, evals, candidates and Sim Hours tables; LangGraph "
-        "`SqliteSaver` stores threads in `<database>.langgraph.sqlite`.",
-        "- **Controls:** Exact approval binding (approval id, payload hash, recipient, revision, "
-        "registry version), lease/control-version fencing, wall-clock stop/resume, consent "
-        "rechecks, spend reserve/settle, eval-gated candidate activation, and forgetting "
-        "across memory, audit, exports and checkpoints. `/local/*` routes require a "
-        "source/owner/stakeholder token and return 404 outside `local`; non-local profiles "
-        "refuse default tokens (`api.py:_guard_local_routes`, `config.py:Settings.__post_init__`).",
-        "- **Dispatch and recovery:** Each dispatch attempt has an owner id and a 120 s lease "
-        "(`worker/dispatch.py:DISPATCH_ATTEMPT_LEASE_SECONDS`, `_dispatch_owner_id`); temporary "
-        "dispatch/lookup failures retry with exponential backoff from 5 s to 3600 s "
-        "(`DISPATCH_RETRY_BASE_SECONDS`, `DISPATCH_RETRY_MAX_SECONDS`, `_dispatch_retry_delay`), "
-        "and held retryable actions re-drive when backoff elapses. Attempts are recorded before "
-        "adapter calls; ambiguous responses reconcile by lookup or Forge `order_status` on "
-        "stable `order_id`; duplicate deliveries are deduped by "
-        "`(verified source, external_event_id)`.",
-        "- **Integrations:** Local/offline uses the scripted model and synthetic "
-        "fault-injectable adapters. External profiles use `httpx` JSON contract adapters for "
-        "Sim Hours and Forge Factory v1 plus an OpenAI-compatible approved-model adapter; live "
-        "sandbox verification remains disclosed in `FAILURES.md` and `CLAIMS.md`.",
-        "- **Observability and evaluation:** Local SQLite traces/receipts share `flow_trace_id`; "
-        "optional Langfuse spans are outage-safe and deleted for forgotten subjects. In `serve` "
-        "the internal scheduler (`worker/scheduler.py`) runs startup recovery and the heartbeat "
-        "timer; a Sim Hours `tick` also runs the heartbeat, which does model-free due work, "
-        "delivery checks, stale spend recovery and weekly reports. Simulation exports weekly "
-        "memory, traces, receipts, costs, forecasts, evals and evidence.",
-        "- **Safety limits (Phase 9):** injection is flagged and held for owner approval, and "
-        "follow-ups are capped (`core/injection.py`, `FAILURES.md`).",
-        "- **Model failures (Phase 8):** retry, one optional backup, then defer or dead-letter "
-        "without duplicate actions (`model/approved.py`, `FAILURES.md`).",
+        "- **Persistence and controls:** SQLite inbox/outbox, leases, receipts and LangGraph threads; "
+        "exact approval binding, stop/resume, consent rechecks, spend limits and forgetting; dispatch "
+        "retries with backoff and reconciles by stable ids (`worker/dispatch.py`, `core/policy.py`). "
+        "`/local/*` routes need a token and return 404 outside `local`.",
+        "- **Operations:** external profiles use `httpx` adapters (live verification disclosed in "
+        "`CLAIMS.md`); traces share `flow_trace_id`; model failures retry, fall back, then defer "
+        "(`model/approved.py`); injection is flagged and follow-ups capped (`core/injection.py`).",
         "",
-        *_market_architecture_lines(),
         "## How a product, rule or agent is added",
         "",
         "- **Product:** add an entry to `registry/products.json` (`PRODUCTS_DEFAULT`; validated "
@@ -2010,4 +2195,6 @@ def generate_release_docs(
         path = output / name
         path.write_text(content.rstrip() + "\n", encoding="utf-8")
         written[name] = path
+    # The evidence index is written beside the six release documents, not one of them.
+    (output / "EVIDENCE.md").write_text(render_evidence(ev).rstrip() + "\n", encoding="utf-8")
     return written

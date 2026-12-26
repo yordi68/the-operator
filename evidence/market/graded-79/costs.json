@@ -1,0 +1,42 @@
+{
+ "estimated": {
+  "assumed_usd_per_1k_input_output": [
+   0.002,
+   0.01
+  ],
+  "usd_recomputed_from_traced_tokens": 4.6847,
+  "usd_total_ledger": 4.6847
+ },
+ "measured": {
+  "input_tokens": 1891690,
+  "model_calls": 197,
+  "output_tokens": 90136,
+  "traced_calls": 197
+ },
+ "per_wall_clock_day_and_role": [
+  {
+   "calls": 8,
+   "day": "2026-12-26",
+   "role": "delivery",
+   "usd_estimate": 0.1657
+  },
+  {
+   "calls": 84,
+   "day": "2026-12-26",
+   "role": "engagement",
+   "usd_estimate": 2.0781
+  },
+  {
+   "calls": 72,
+   "day": "2026-12-26",
+   "role": "lead",
+   "usd_estimate": 2.2014
+  },
+  {
+   "calls": 33,
+   "day": "2026-12-26",
+   "role": "reviewer",
+   "usd_estimate": 0.2396
+  }
+ ]
+}

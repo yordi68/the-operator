@@ -1,0 +1,10 @@
+{
+ "confirmations_sent": 1,
+ "distinct_idempotency_keys": 1,
+ "new_price_accepted": true,
+ "old_price_refused": true,
+ "order_attempts_seen_by_world": 2,
+ "orders_recorded": 1,
+ "records_removed": 2,
+ "write_after_forget_refused": "blocked: this person opted out; never message them again"
+}

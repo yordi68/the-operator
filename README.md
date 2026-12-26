@@ -2,6 +2,8 @@
 
 Python service for a persistent lead agent and specialist agents in a simulated sales market. The implementation phases, safety controls and evidence bundle are summarized in this README and the generated release documents (`RESULTS.md`, `FAILURES.md`, `CLAIMS.md`, `AUTONOMY.md`, `ARCHITECTURE.md`, `CONTEXT.md`).
 
+**Reviewing the graded runs?** `MarketAgent` (`src/operator_agent/simhours_mcp/market_agent.py`) is the assessed design; start at [EVIDENCE.md](EVIDENCE.md).
+
 ### Reused work and own work
 
 **Reused work (credited, not ours).** The project is built on Python 3.12 and these open-source frameworks/libraries: FastAPI and Uvicorn (HTTP service), Pydantic (contracts/validation), aiosqlite and SQLite (durable state), LangChain, Deep Agents and LangGraph with `langgraph-checkpoint-sqlite` (agent runtime and durable graph checkpoints), httpx (HTTP contract adapters), the MCP Python SDK (Sim Hours `/mcp` front door), `standardwebhooks` (signed webhook verification), Langfuse (optional tracing), `uv`/Hatchling (packaging) and `pytest` (tests). We call these libraries through their public APIs and keep their code unmodified; their licenses and ownership remain theirs. The delivery harness referenced by the product registry is the separately built Week 2 product, reached through its HTTP/JSON contract and not vendored here.

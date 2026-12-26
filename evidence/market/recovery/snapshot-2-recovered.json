@@ -1,0 +1,202 @@
+[
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "leads": [
+    {
+     "company": "Solis Analytics",
+     "lead_id": "p1",
+     "size": 35,
+     "stage": "new"
+    },
+    {
+     "company": "Kestrel DevTools",
+     "lead_id": "p2",
+     "size": 20,
+     "stage": "new"
+    },
+    {
+     "company": "Alder Studio",
+     "lead_id": "p3",
+     "size": 50,
+     "stage": "new"
+    }
+   ]
+  },
+  "kind": "leads",
+  "row": 1,
+  "subject": "crm"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "body": "Please order the pilot for week 2.",
+   "content": "18aa8f85ae4f2bd6702b0941cd13f5f8c2584332",
+   "event_id": "m1",
+   "lead_id": "p1",
+   "message_id": "",
+   "source": "webhook",
+   "title": "Order"
+  },
+  "kind": "inbound",
+  "row": 2,
+  "subject": "p1_cto"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "args": {
+    "client_name": "Solis Analytics",
+    "idempotency_key": "op-d7a5a5894d798f3383cf7eed3562cc2240d9cd40",
+    "lead_id": "p1",
+    "order_id": "ORD-e0ef4bfefce5",
+    "price_cents": 400000,
+    "product_id": "product-a",
+    "request_text": "Pilot please",
+    "start_week": "week-2"
+   },
+   "lead": "p1",
+   "person": null,
+   "tool": "crm_submit_delivery_order"
+  },
+  "kind": "queued",
+  "row": 3,
+  "subject": "p1"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "leads": [
+    {
+     "company": "Solis Analytics",
+     "lead_id": "p1",
+     "size": 35,
+     "stage": "new"
+    },
+    {
+     "company": "Kestrel DevTools",
+     "lead_id": "p2",
+     "size": 20,
+     "stage": "new"
+    },
+    {
+     "company": "Alder Studio",
+     "lead_id": "p3",
+     "size": 50,
+     "stage": "new"
+    }
+   ]
+  },
+  "kind": "leads",
+  "row": 4,
+  "subject": "crm"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "leads": [
+    {
+     "company": "Solis Analytics",
+     "lead_id": "p1",
+     "size": 35,
+     "stage": "new"
+    },
+    {
+     "company": "Kestrel DevTools",
+     "lead_id": "p2",
+     "size": 20,
+     "stage": "new"
+    },
+    {
+     "company": "Alder Studio",
+     "lead_id": "p3",
+     "size": 50,
+     "stage": "new"
+    }
+   ]
+  },
+  "kind": "leads",
+  "row": 5,
+  "subject": "crm"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "order_id": "ORD-e0ef4bfefce5",
+   "price_cents": 400000,
+   "product_id": "product-a",
+   "start_week": "week-2"
+  },
+  "kind": "ordered",
+  "row": 6,
+  "subject": "p1"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "stage": "pilot_ordered"
+  },
+  "kind": "staged",
+  "row": 7,
+  "subject": "p1"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "item": 3
+  },
+  "kind": "unqueued",
+  "row": 8,
+  "subject": "p1"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "channel": "p1_cto_email",
+   "message": {
+    "body": "Hi,\n\nYour Verified Change Delivery pilot order ORD-e0ef4bfefce5 at $4,000 has been submitted, with week-2 requested as the start.\n\nOperator for Verified Delivery Sandbox",
+    "subject": "Your pilot order"
+   }
+  },
+  "kind": "sent",
+  "row": 9,
+  "subject": "p1_cto"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "evidence": "ev-ci-gate"
+  },
+  "kind": "posted",
+  "row": 10,
+  "subject": "practice_linkedin"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "leads": [
+    {
+     "company": "Solis Analytics",
+     "lead_id": "p1",
+     "size": 35,
+     "stage": "new"
+    },
+    {
+     "company": "Kestrel DevTools",
+     "lead_id": "p2",
+     "size": 20,
+     "stage": "new"
+    },
+    {
+     "company": "Alder Studio",
+     "lead_id": "p3",
+     "size": 50,
+     "stage": "new"
+    }
+   ]
+  },
+  "kind": "leads",
+  "row": 11,
+  "subject": "crm"
+ }
+]

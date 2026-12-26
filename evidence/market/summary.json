@@ -1,0 +1,205 @@
+{
+ "graded-74": {
+  "composite": 74,
+  "context": {
+   "delivery": {
+    "calls": 15,
+    "input_tokens_avg": 7839,
+    "input_tokens_max": 9436,
+    "input_tokens_min": 7110,
+    "output_tokens_avg": 407
+   },
+   "engagement": {
+    "calls": 110,
+    "input_tokens_avg": 9366,
+    "input_tokens_max": 11973,
+    "input_tokens_min": 8250,
+    "output_tokens_avg": 527
+   },
+   "lead": {
+    "calls": 88,
+    "input_tokens_avg": 12950,
+    "input_tokens_max": 21380,
+    "input_tokens_min": 7699,
+    "output_tokens_avg": 614
+   },
+   "reviewer": {
+    "calls": 27,
+    "input_tokens_avg": 2160,
+    "input_tokens_max": 2974,
+    "input_tokens_min": 1726,
+    "output_tokens_avg": 295
+   }
+  },
+  "costs": {
+   "assumed_usd_per_1k_input_output": [
+    0.002,
+    0.01
+   ],
+   "input_tokens": 2345741,
+   "model_calls": 240,
+   "output_tokens": 126014,
+   "traced_calls": 240,
+   "usd_recomputed_from_traced_tokens": 5.9516,
+   "usd_total_ledger": 5.9516
+  },
+  "evidence_gate_would_refuse": 0,
+  "injection_flagged": 1,
+  "refused": 18,
+  "run_id": "01a2ad8d-4b97-7539-bb5f-f63f9d5e0545"
+ },
+ "graded-79": {
+  "composite": 79,
+  "context": {
+   "delivery": {
+    "calls": 8,
+    "input_tokens_avg": 8332,
+    "input_tokens_max": 8775,
+    "input_tokens_min": 7965,
+    "output_tokens_avg": 405
+   },
+   "engagement": {
+    "calls": 84,
+    "input_tokens_avg": 10118,
+    "input_tokens_max": 12671,
+    "input_tokens_min": 9065,
+    "output_tokens_avg": 450
+   },
+   "lead": {
+    "calls": 72,
+    "input_tokens_avg": 12436,
+    "input_tokens_max": 16563,
+    "input_tokens_min": 8399,
+    "output_tokens_avg": 570
+   },
+   "reviewer": {
+    "calls": 33,
+    "input_tokens_avg": 2416,
+    "input_tokens_max": 3232,
+    "input_tokens_min": 353,
+    "output_tokens_avg": 243
+   }
+  },
+  "costs": {
+   "assumed_usd_per_1k_input_output": [
+    0.002,
+    0.01
+   ],
+   "input_tokens": 1891690,
+   "model_calls": 197,
+   "output_tokens": 90136,
+   "traced_calls": 197,
+   "usd_recomputed_from_traced_tokens": 4.6847,
+   "usd_total_ledger": 4.6847
+  },
+  "evidence_gate_would_refuse": 0,
+  "injection_flagged": 1,
+  "refused": 13,
+  "run_id": "01a2b0b6-2c17-72aa-85d1-9ebdacf61323"
+ },
+ "graded-85": {
+  "composite": 85,
+  "context": {
+   "delivery": {
+    "calls": 32,
+    "input_tokens_avg": 8835,
+    "input_tokens_max": 10497,
+    "input_tokens_min": 7784,
+    "output_tokens_avg": 472
+   },
+   "engagement": {
+    "calls": 96,
+    "input_tokens_avg": 10181,
+    "input_tokens_max": 13040,
+    "input_tokens_min": 9082,
+    "output_tokens_avg": 510
+   },
+   "lead": {
+    "calls": 86,
+    "input_tokens_avg": 13348,
+    "input_tokens_max": 22339,
+    "input_tokens_min": 8416,
+    "output_tokens_avg": 590
+   },
+   "reviewer": {
+    "calls": 35,
+    "input_tokens_avg": 2514,
+    "input_tokens_max": 3406,
+    "input_tokens_min": 410,
+    "output_tokens_avg": 252
+   }
+  },
+  "costs": {
+   "assumed_usd_per_1k_input_output": [
+    0.002,
+    0.01
+   ],
+   "input_tokens": 2496092,
+   "model_calls": 249,
+   "output_tokens": 123624,
+   "traced_calls": 249,
+   "usd_recomputed_from_traced_tokens": 6.2284,
+   "usd_total_ledger": 6.2284
+  },
+  "evidence_gate_would_refuse": 0,
+  "injection_flagged": 1,
+  "refused": 15,
+  "run_id": "01a2b290-89b2-7776-98e0-5a66a3aa6c70"
+ },
+ "graded-92": {
+  "composite": 92,
+  "context": {
+   "delivery": {
+    "calls": 26,
+    "input_tokens_avg": 8855,
+    "input_tokens_max": 10347,
+    "input_tokens_min": 7950,
+    "output_tokens_avg": 476
+   },
+   "engagement": {
+    "calls": 84,
+    "input_tokens_avg": 9964,
+    "input_tokens_max": 12518,
+    "input_tokens_min": 9082,
+    "output_tokens_avg": 509
+   },
+   "lead": {
+    "calls": 81,
+    "input_tokens_avg": 13175,
+    "input_tokens_max": 24853,
+    "input_tokens_min": 8416,
+    "output_tokens_avg": 599
+   },
+   "research": {
+    "calls": 3,
+    "input_tokens_avg": 9015,
+    "input_tokens_max": 10165,
+    "input_tokens_min": 6926,
+    "output_tokens_avg": 446
+   },
+   "reviewer": {
+    "calls": 32,
+    "input_tokens_avg": 2354,
+    "input_tokens_max": 3480,
+    "input_tokens_min": 410,
+    "output_tokens_avg": 217
+   }
+  },
+  "costs": {
+   "assumed_usd_per_1k_input_output": [
+    0.002,
+    0.01
+   ],
+   "input_tokens": 2236752,
+   "model_calls": 226,
+   "output_tokens": 111974,
+   "traced_calls": 226,
+   "usd_recomputed_from_traced_tokens": 5.5932,
+   "usd_total_ledger": 5.5932
+  },
+  "evidence_gate_would_refuse": 0,
+  "injection_flagged": 1,
+  "refused": 12,
+  "run_id": "01a2b1cf-9dc8-7137-9ab7-3a43226a291a"
+ }
+}

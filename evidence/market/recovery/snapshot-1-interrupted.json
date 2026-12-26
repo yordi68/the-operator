@@ -1,0 +1,66 @@
+[
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "leads": [
+    {
+     "company": "Solis Analytics",
+     "lead_id": "p1",
+     "size": 35,
+     "stage": "new"
+    },
+    {
+     "company": "Kestrel DevTools",
+     "lead_id": "p2",
+     "size": 20,
+     "stage": "new"
+    },
+    {
+     "company": "Alder Studio",
+     "lead_id": "p3",
+     "size": 50,
+     "stage": "new"
+    }
+   ]
+  },
+  "kind": "leads",
+  "row": 1,
+  "subject": "crm"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "body": "Please order the pilot for week 2.",
+   "content": "18aa8f85ae4f2bd6702b0941cd13f5f8c2584332",
+   "event_id": "m1",
+   "lead_id": "p1",
+   "message_id": "",
+   "source": "webhook",
+   "title": "Order"
+  },
+  "kind": "inbound",
+  "row": 2,
+  "subject": "p1_cto"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "args": {
+    "client_name": "Solis Analytics",
+    "idempotency_key": "op-d7a5a5894d798f3383cf7eed3562cc2240d9cd40",
+    "lead_id": "p1",
+    "order_id": "ORD-e0ef4bfefce5",
+    "price_cents": 400000,
+    "product_id": "product-a",
+    "request_text": "Pilot please",
+    "start_week": "week-2"
+   },
+   "lead": "p1",
+   "person": null,
+   "tool": "crm_submit_delivery_order"
+  },
+  "kind": "queued",
+  "row": 3,
+  "subject": "p1"
+ }
+]

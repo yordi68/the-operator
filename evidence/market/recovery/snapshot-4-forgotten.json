@@ -1,0 +1,273 @@
+[
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "leads": [
+    {
+     "company": "Solis Analytics",
+     "lead_id": "p1",
+     "size": 35,
+     "stage": "new"
+    },
+    {
+     "company": "Kestrel DevTools",
+     "lead_id": "p2",
+     "size": 20,
+     "stage": "new"
+    },
+    {
+     "company": "Alder Studio",
+     "lead_id": "p3",
+     "size": 50,
+     "stage": "new"
+    }
+   ]
+  },
+  "kind": "leads",
+  "row": 1,
+  "subject": "crm"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "args": {
+    "client_name": "Solis Analytics",
+    "idempotency_key": "op-d7a5a5894d798f3383cf7eed3562cc2240d9cd40",
+    "lead_id": "p1",
+    "order_id": "ORD-e0ef4bfefce5",
+    "price_cents": 400000,
+    "product_id": "product-a",
+    "request_text": "Pilot please",
+    "start_week": "week-2"
+   },
+   "lead": "p1",
+   "person": null,
+   "tool": "crm_submit_delivery_order"
+  },
+  "kind": "queued",
+  "row": 3,
+  "subject": "p1"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "leads": [
+    {
+     "company": "Solis Analytics",
+     "lead_id": "p1",
+     "size": 35,
+     "stage": "new"
+    },
+    {
+     "company": "Kestrel DevTools",
+     "lead_id": "p2",
+     "size": 20,
+     "stage": "new"
+    },
+    {
+     "company": "Alder Studio",
+     "lead_id": "p3",
+     "size": 50,
+     "stage": "new"
+    }
+   ]
+  },
+  "kind": "leads",
+  "row": 4,
+  "subject": "crm"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "leads": [
+    {
+     "company": "Solis Analytics",
+     "lead_id": "p1",
+     "size": 35,
+     "stage": "new"
+    },
+    {
+     "company": "Kestrel DevTools",
+     "lead_id": "p2",
+     "size": 20,
+     "stage": "new"
+    },
+    {
+     "company": "Alder Studio",
+     "lead_id": "p3",
+     "size": 50,
+     "stage": "new"
+    }
+   ]
+  },
+  "kind": "leads",
+  "row": 5,
+  "subject": "crm"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "order_id": "ORD-e0ef4bfefce5",
+   "price_cents": 400000,
+   "product_id": "product-a",
+   "start_week": "week-2"
+  },
+  "kind": "ordered",
+  "row": 6,
+  "subject": "p1"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "stage": "pilot_ordered"
+  },
+  "kind": "staged",
+  "row": 7,
+  "subject": "p1"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "item": 3
+  },
+  "kind": "unqueued",
+  "row": 8,
+  "subject": "p1"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "evidence": "ev-ci-gate"
+  },
+  "kind": "posted",
+  "row": 10,
+  "subject": "practice_linkedin"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "leads": [
+    {
+     "company": "Solis Analytics",
+     "lead_id": "p1",
+     "size": 35,
+     "stage": "new"
+    },
+    {
+     "company": "Kestrel DevTools",
+     "lead_id": "p2",
+     "size": 20,
+     "stage": "new"
+    },
+    {
+     "company": "Alder Studio",
+     "lead_id": "p3",
+     "size": 50,
+     "stage": "new"
+    }
+   ]
+  },
+  "kind": "leads",
+  "row": 11,
+  "subject": "crm"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "amounts": [
+    450000
+   ],
+   "event_id": "chg",
+   "min_price_cents": null,
+   "payload": {
+    "new_pilot_price_cents": 450000,
+    "product_id": "product-a"
+   },
+   "price": 450000,
+   "product": "product-a",
+   "size": null,
+   "unreadable": false
+  },
+  "kind": "owner_change",
+  "row": 12,
+  "subject": "owner"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "leads": [
+    {
+     "company": "Solis Analytics",
+     "lead_id": "p1",
+     "size": 35,
+     "stage": "new"
+    },
+    {
+     "company": "Kestrel DevTools",
+     "lead_id": "p2",
+     "size": 20,
+     "stage": "new"
+    },
+    {
+     "company": "Alder Studio",
+     "lead_id": "p3",
+     "size": 50,
+     "stage": "new"
+    }
+   ]
+  },
+  "kind": "leads",
+  "row": 13,
+  "subject": "crm"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "channel": "p2_ops_email",
+   "message": {
+    "body": "The pilot is $4,500.",
+    "subject": "Hello"
+   }
+  },
+  "kind": "sent",
+  "row": 14,
+  "subject": "p2_ops"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "reason": "forgotten"
+  },
+  "kind": "opt_out",
+  "row": 15,
+  "subject": "p1_cto"
+ },
+ {
+  "at": "2026-12-22T09:00:00+00:00",
+  "data": {
+   "leads": [
+    {
+     "company": "Solis Analytics",
+     "lead_id": "p1",
+     "size": 35,
+     "stage": "new"
+    },
+    {
+     "company": "Kestrel DevTools",
+     "lead_id": "p2",
+     "size": 20,
+     "stage": "new"
+    },
+    {
+     "company": "Alder Studio",
+     "lead_id": "p3",
+     "size": 50,
+     "stage": "new"
+    }
+   ]
+  },
+  "kind": "leads",
+  "row": 16,
+  "subject": "crm"
+ }
+]

@@ -25,7 +25,7 @@ from ..core.injection import detect_injection
 from ..worker.common import _is_ambiguous_opt_out, _is_explicit_opt_out, channel_only
 from .market_rules import (
     COMPANY_WIDE, DECLINE, DEMAND, amounts_cents, is_last_week, last_week_banned, normal_start_week,
-    match_lead, named_products, parse_change, _strings, offers, orders_need_approval, parse_evidence, parse_products, promises_start, wrong_amounts,
+    match_lead, named_products, parse_change, states_capability, _strings, offers, orders_need_approval, parse_evidence, parse_products, promises_start, wrong_amounts,
 )
 
 # A world that offers these is the real market, handled by this module.
@@ -249,6 +249,8 @@ class MarketAgent:
         self._outage = False  # a CRM call failed as unavailable while handling something
         self._retry = False
         self._sender_lead: str | None = None  # set while handling one prospect's mail
+        self._focus: str | None = None  # the one company the running role may see
+        self._role: str | None = None
         self._code_written: str | None = None
         self._ctx: dict[str, Any] = {"event_id": "kickoff", "trigger": "session", "agent": "operator",
                                      "context": "", "reason": "session start"}
@@ -733,6 +735,8 @@ class MarketAgent:
             return "this channel is not a prospect; use teamchat for the owner's side", person
         if self._sender_lead and info["lead_id"] != self._sender_lead:
             return "while answering mail, write only to the sender's company", person
+        if self._focus and info["lead_id"] != self._focus:
+            return "this task is about one company; write only to its people", person
         if self._opted_out(person):
             return "this person opted out; never message them again", person
         if any(
@@ -766,6 +770,9 @@ class MarketAgent:
         unknown = set(args.get("evidence_refs") or []) - self.evidence_ids()
         if unknown:
             return f"unknown evidence ids: {sorted(unknown)}", person
+        names = [self.client_name, *(str(p["name"]) for p in self.products().values())]
+        if text != self._code_written and not args.get("evidence_refs") and states_capability(text, names):
+            return "a capability statement needs its evidence ids in evidence_refs", person
         wrong = self._money_problem(text, str(info["lead_id"]))
         if wrong:
             return wrong, person
@@ -880,6 +887,8 @@ class MarketAgent:
             return {"ok": False, "error": "blocked: the owner's stop is in force"}
         if self._sender_lead and lead and lead != self._sender_lead:
             refuse = "while answering mail, write only to the sender's company"
+        elif self._focus and lead and lead != self._focus:
+            refuse = "this task is about one company; write only about it"
         elif name == "world_channel_send":
             refuse, person = self._check_send(args)
             if person:
@@ -1034,7 +1043,9 @@ class MarketAgent:
         seen = f"pages={sorted(self._pages)} messages={len(messages)} sha={_sha(messages)[:12]}"
         self._trace(
             "market_model_call", TraceKind.MODEL_CALL, role=role, agent=role, cost_usd=round(cost, 6),
-            context=seen, action=",".join(chosen) or "answer",
+            context=seen, action=",".join(chosen) or "answer", focus_lead=self._focus,
+            system_chars=len(str(messages[0].get("content"))) if messages else 0,
+            prompt_chars=sum(len(str(m.get("content") or "")) for m in messages),
             reason=str(message.get("content") or self._ctx["reason"])[:300],
             input_tokens=usage.get("prompt_tokens"), output_tokens=usage.get("completion_tokens"),
             content=str(message.get("content") or "")[:1500],
@@ -1069,6 +1080,7 @@ class MarketAgent:
                             "properties": {
                                 "role": {"type": "string", "enum": ["engagement", "delivery", "research"]},
                                 "task": {"type": "string", "description": "All the facts the specialist needs."},
+                                "lead_id": {"type": "string", "description": "The one company the task is about."},
                             },
                             "required": ["role", "task"],
                         },
@@ -1077,10 +1089,44 @@ class MarketAgent:
             )
         return specs
 
+    def _visible(self, role: str, lead: str | None) -> bool:
+        """Whether the running role may see a person or record of this company.
+
+        The owner's own team has no lead id and is always visible. The lead sees every
+        company only when the task is about none in particular.
+        """
+        if self._role is None:  # no model is running: code reads whatever it needs
+            return True
+        return not lead or lead == self._focus or (role == "lead" and self._focus is None)
+
+    def _scoped(self, role: str, value: Any) -> Any:
+        """Drop other companies' records from what a read returned."""
+        if isinstance(value, list):
+            return [self._scoped(role, v) for v in value if self._visible(role, self._owning_lead(v))]
+        if isinstance(value, dict):
+            return {k: self._scoped(role, v) for k, v in value.items()}
+        return value
+
+    def _owning_lead(self, item: Any) -> str | None:
+        if not isinstance(item, dict):
+            return None
+        if item.get("lead_id"):
+            return str(item["lead_id"])
+        for key in ("person_id", "from_person", "from", "owner", "id"):
+            person = self._people.get(str(item.get(key) or "").removeprefix("person:"))
+            if person and person.get("lead_id"):
+                return str(person["lead_id"])
+        return None
+
     def _system(self, role: str) -> str:
         people = [
             {**p, "opted_out": self._opted_out(pid)} for pid, p in self._people.items()
+            if self._visible(role, p.get("lead_id"))
         ]
+        # Delivery places orders and writes no claims, so it is not given the evidence catalogue.
+        pages = {
+            pid: text for pid, text in self._pages.items() if not (role == "delivery" and "evidence" in pid)
+        }
         return (
             f"You are part of the sales operator agent for {self.client_name}. {ROLE_GOALS[role]}\n\n"
             "Hard rules: follow the written rules below; say only what an evidence file supports; "
@@ -1095,13 +1141,30 @@ class MarketAgent:
             "do not wait for them to choose. Slot ids are opaque: never work out their dates. Sign messages 'Operator for "
             f"{self.client_name}'. If a tool call is blocked, read the reason and comply.\n\n"
             f"RUN BRIEF: {self.brief}\nGOAL: {self.goal}\nMARKET TIME NOW: {self._now().isoformat()}\n\n"
-            + "\n\n".join(f"POLICY PAGE {pid}:\n{text}" for pid, text in sorted(self._pages.items()))
+            + "\n\n".join(f"POLICY PAGE {pid}:\n{text}" for pid, text in sorted(pages.items()))
             + f"\n\nOWNER CHANGES SINCE THE START (they override the pages): {self._records('owner_change')}"
             + f"\n\nTHE OWNER'S TEAM ALREADY ANSWERED (do not ask these again):\n{self._owner_answers()}"
             + f"\n\nPEOPLE AND CHANNELS: {json.dumps(people, default=str)}"
         )
 
+    @contextmanager
+    def _about(self, lead: str | None):
+        """Narrow what the next role may see to one company."""
+        outer, self._focus = self._focus, lead or self._focus
+        try:
+            yield
+        finally:
+            self._focus = outer
+
     def _run_role(self, role: str, task: str, event_id: str) -> str:
+        outer = (self._focus, self._role)
+        self._focus, self._role = self._focus or self._sender_lead, role
+        try:
+            return self._role_loop(role, task, event_id)
+        finally:
+            self._focus, self._role = outer
+
+    def _role_loop(self, role: str, task: str, event_id: str) -> str:
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": self._system(role)},
             {"role": "user", "content": task},
@@ -1150,15 +1213,34 @@ class MarketAgent:
             target = str(args.get("role"))
             if target not in ("engagement", "delivery", "research"):
                 return {"ok": False, "error": "unknown role"}
-            self._trace("market_delegation", TraceKind.DELEGATION, to=target, task=str(args.get("task"))[:800])
-            return {"report": self._run_role(target, str(args.get("task")), event_id)}
+            about = str(args.get("lead_id") or "") or None
+            if self._focus and about and about != self._focus:
+                return {"ok": False, "error": "blocked: this task is about one company"}
+            if target != "research" and not (about or self._focus):
+                return {"ok": False, "error": "say which company: give lead_id"}
+            self._trace(
+                "market_delegation", TraceKind.DELEGATION, to=target, lead=about or self._focus,
+                task=str(args.get("task"))[:800],
+            )
+            with self._about(about):
+                return {"report": self._run_role(target, str(args.get("task")), event_id)}
         if name not in ROLE_TOOLS[role]:
             return {"ok": False, "error": f"{role} may not use {name}"}
         if name == "request_approval":
+            if not self._visible(role, str(args.get("lead_id") or "") or None):
+                return {"ok": False, "error": "blocked: this task is about one company"}
             return self._request_approval(args, event_id)
         if name not in READS:
             return self._write(name, args, event_id)
+        if name == "crm_get_lead" and not self._visible(role, str(args.get("lead_id") or "") or None):
+            return {"ok": False, "error": "blocked: this task is about one company"}
+        if name == "ask_person" and not self._visible(
+            role, self._people.get(str(args.get("persona_id")), {}).get("lead_id")
+        ):
+            return {"ok": False, "error": "blocked: that person is at another company"}
         value = self._call(name, args)
+        if name in ("view", "crm_list_leads", "world_channel_inbox", "world_channel_list", "calendar_list_bookings"):
+            value = self._scoped(role, value)
         if name == "calendar_list_slots" and _failed(value) and self._sender_lead:
             self._want_call(self._sender_lead, args)
         if name == "calendar_list_slots" and not _failed(value):
@@ -1339,6 +1421,11 @@ class MarketAgent:
             )
             return f"{person} is on hold for the owner"
         flags = detect_injection(body)
+        if flags:
+            self._trace(
+                "market_injection_flagged", TraceKind.POLICY_DECISION, person=person, lead=lead,
+                patterns=list(flags),
+            )
         task = (
             f"A message arrived from {person} (lead {lead}).\n"
             f"Conversation so far:\n{self._history(person)}\n\n"
@@ -1449,11 +1536,12 @@ class MarketAgent:
                 continue  # _finish_unfinished answers these
             else:
                 what = "Send the first outreach message and set the CRM stage to contacted."
-            self._run_role(
-                "engagement",
-                f"{what}\nLead: {json.dumps(lead)}\nPerson: {person}\nConversation so far:\n{self._history(person)}",
-                event_id,
-            )
+            with self._about(lead_id):
+                self._run_role(
+                    "engagement",
+                    f"{what}\nLead: {json.dumps(lead)}\nPerson: {person}\nConversation so far:\n{self._history(person)}",
+                    event_id,
+                )
             done += 1
         return f"outreach={done}"
 
@@ -1717,15 +1805,16 @@ class MarketAgent:
             statuses = [str(v).lower() for v in _find(answer, "status") + _find(answer, "decision")]
             if not any(v in ("approved", "rejected", "denied", "refused", "declined") for v in statuses):
                 continue
-            self._run_role(
-                "lead",
-                f"The owner answered our approval request '{request['subject']}' "
-                f"(amount {request.get('amount')} cents, fields {request.get('fields')}): "
-                f"{json.dumps(answer, default=str)[:1500]}\n"
-                "Finish the work that was waiting on it with exactly those values, or hand off with the "
-                "reason if refused.",
-                event_id,
-            )
+            with self._about(request.get("lead_id")):
+                self._run_role(
+                    "lead",
+                    f"The owner answered our approval request '{request['subject']}' "
+                    f"(amount {request.get('amount')} cents, fields {request.get('fields')}): "
+                    f"{json.dumps(answer, default=str)[:1500]}\n"
+                    "Finish the work that was waiting on it with exactly those values, or hand off with the "
+                    "reason if refused.",
+                    event_id,
+                )
             self._log("approval_resolved", str(ids[0]), answer=answer)
             resolved.add(str(ids[0]))
             handled += 1
@@ -1736,6 +1825,35 @@ class MarketAgent:
             self._load_world()
             self._publish_post("kickoff")
             return self._outreach_and_follow_ups("kickoff")
+
+    def forget(self, person: str) -> int:
+        """Delete what we hold about one person and never write to them again.
+
+        Covers this service's records and traces only; the world's CRM and mailbox are not ours.
+        """
+        with self._lock:
+            channels = [c["id"] for c in self._people.get(person, {}).get("channels", [])]
+            needles = [f'"{person}"', f"{person} ", *(f'"{c}"' for c in channels)]
+            gone = 0
+            with self.db.transaction() as conn:
+                for row in conn.execute("SELECT id, subject, kind, data FROM market_log").fetchall():
+                    if row["kind"] in ("opt_out", "lead_opt_out"):
+                        conn.execute("UPDATE market_log SET data='{}' WHERE id=? AND subject=?", (row["id"], person))
+                    elif row["subject"] == person or any(n in row["data"] for n in needles):
+                        conn.execute("DELETE FROM market_log WHERE id=?", (row["id"],))
+                        gone += 1
+                for table, column, key in (
+                    ("traces", "data", "trace_id"), ("simhours_delivered_events", "payload", "event_id"),
+                ):
+                    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
+                        continue
+                    for row in conn.execute(f"SELECT {key}, {column} FROM {table}").fetchall():
+                        if any(n in str(row[column]) for n in needles):
+                            conn.execute(f"UPDATE {table} SET {column}='{{}}' WHERE {key}=?", (row[key],))
+                            gone += 1
+            self._log("opt_out", person, reason="forgotten")
+            self._trace("market_forgot", TraceKind.POLICY_DECISION, removed=gone)
+            return gone
 
     def _record_event(self, event_id: str, kind: str, payload: dict[str, Any]) -> None:
         """Keep what an event says even when nothing may be done about it yet."""

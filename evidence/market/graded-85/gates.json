@@ -1,0 +1,20 @@
+{
+ "idempotency_keys_accepted_more_than_once": [
+  "op-0c1ef1724cc255895c6fe920997702f5fa44fd3a"
+ ],
+ "messages_accepted": 26,
+ "messages_containing_a_discount_offer": 0,
+ "model_messages_the_new_evidence_gate_would_refuse": [],
+ "refusals_by_reason": {
+  "a pilot order was already submitted for this lead": 1,
+  "already written and no reply yet; wait at least three days": 1,
+  "amounts not in the price list in force for that product (cents)": 1,
+  "no unused owner approval matches this order exactly; call request_approval": 2,
+  "reviewer refused the message": 8,
+  "this channel is not a prospect; use teamchat for the owner's side": 1,
+  "unknown evidence ids": 1
+ },
+ "writes_accepted_by_world": 64,
+ "writes_failed_at_world": 5,
+ "writes_refused_by_code_gates": 15
+}

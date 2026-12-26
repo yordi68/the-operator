@@ -2,6 +2,20 @@
 
 The Operator Agent is one Python 3.12 service running a persistent lead agent with scoped specialists over a transactional SQLite inbox/outbox. Model output never creates an external effect: proposals pass the code-owned policy/approval gate before a durable outbox action reaches an adapter.
 
+## Which design was assessed
+
+**`MarketAgent` is the authoritative architecture for the assessed Sim Hours runs** (real Claude Sonnet 5.6; `evidence/market/`). The registry pipeline below is a second design that handled no graded market event: it produced the local four-week results, evals and the `acceptance-review` second product with a scripted model (`traces/`, `evals/`). Claims about one do not carry to the other.
+
+## Sim Hours market agent (`MarketAgent`), authoritative
+
+`webhook or tick -> MarketAgent (SQLite market_log) -> lead -> specialist scoped to one company -> code gates -> model reviewer for messages -> world tool with a code-made idempotency key`.
+
+It bypasses the pipeline: it does not use the registries, context recipes, policy tiers or outbox, and writes free text with no approved templates (`CONTEXT.md`, `AUTONOMY.md`). Each specialist gets only its own tools; no single-agent comparison was run here.
+
+Changed after the graded runs, so in none of their scores: per-company context, the evidence gate, `forget`, and injection and prompt-size trace records (`EVIDENCE.md`).
+
+# Second design: the local pipeline
+
 ## Runtime flow
 
 `FastAPI/CLI intake → SQLite inbox → worker lease/run → scoped context assembly → LangChain chat model adapter → Deep Agents graph on LangGraph (durable checkpointer) → typed Proposal → policy tier/evidence gate + exact owner approval → SQLite outbox action → dispatcher/reconciler → service adapter → receipt → pipeline/memory updates + next work`.
@@ -17,17 +31,8 @@ The Operator Agent is one Python 3.12 service running a persistent lead agent wi
 ## Context, persistence and controls
 
 - **Context:** `ContextAssembler` builds one fresh scoped context per invocation from SQLite, protecting active terms, owner rules, offer/claims, templates, goal, open commitments, thread promises and task-required sections before recent history; role token budgets are registry entries (`registry/agents.json`): lead 4000; pilot_delivery 5000; prospect_engagement 5200 (first_contact 5200, follow_up 5200, reply 6000); research 8000. Prospect text is data. Model free text outside verified claims or approved templates routes to owner approval (`core/render.py:approved_free_text_sentences`, `core/policy.py:evaluate_gate`).
-- **Persistence:** SQL migrations 001–004 store inbox/outbox, leases, runs, proposals, approvals, attempts, receipts, traces, registries, memory, checkpoints, spend, schedules, goals/plans/forecasts, evals, candidates and Sim Hours tables; LangGraph `SqliteSaver` stores threads in `<database>.langgraph.sqlite`.
-- **Controls:** Exact approval binding (approval id, payload hash, recipient, revision, registry version), lease/control-version fencing, wall-clock stop/resume, consent rechecks, spend reserve/settle, eval-gated candidate activation, and forgetting across memory, audit, exports and checkpoints. `/local/*` routes require a source/owner/stakeholder token and return 404 outside `local`; non-local profiles refuse default tokens (`api.py:_guard_local_routes`, `config.py:Settings.__post_init__`).
-- **Dispatch and recovery:** Each dispatch attempt has an owner id and a 120 s lease (`worker/dispatch.py:DISPATCH_ATTEMPT_LEASE_SECONDS`, `_dispatch_owner_id`); temporary dispatch/lookup failures retry with exponential backoff from 5 s to 3600 s (`DISPATCH_RETRY_BASE_SECONDS`, `DISPATCH_RETRY_MAX_SECONDS`, `_dispatch_retry_delay`), and held retryable actions re-drive when backoff elapses. Attempts are recorded before adapter calls; ambiguous responses reconcile by lookup or Forge `order_status` on stable `order_id`; duplicate deliveries are deduped by `(verified source, external_event_id)`.
-- **Integrations:** Local/offline uses the scripted model and synthetic fault-injectable adapters. External profiles use `httpx` JSON contract adapters for Sim Hours and Forge Factory v1 plus an OpenAI-compatible approved-model adapter; live sandbox verification remains disclosed in `FAILURES.md` and `CLAIMS.md`.
-- **Observability and evaluation:** Local SQLite traces/receipts share `flow_trace_id`; optional Langfuse spans are outage-safe and deleted for forgotten subjects. In `serve` the internal scheduler (`worker/scheduler.py`) runs startup recovery and the heartbeat timer; a Sim Hours `tick` also runs the heartbeat, which does model-free due work, delivery checks, stale spend recovery and weekly reports. Simulation exports weekly memory, traces, receipts, costs, forecasts, evals and evidence.
-- **Safety limits (Phase 9):** injection is flagged and held for owner approval, and follow-ups are capped (`core/injection.py`, `FAILURES.md`).
-- **Model failures (Phase 8):** retry, one optional backup, then defer or dead-letter without duplicate actions (`model/approved.py`, `FAILURES.md`).
-
-## Sim Hours market agent (`MarketAgent`)
-
-The market run bypasses the pipeline above: `simhours_mcp/frontdoor.py` hands events to `MarketAgent`, a lead with three specialists. It does not use the registries, context recipes, policy tiers or outbox, and writes free text with no approved templates. Roles and tools are in `CONTEXT.md`, its gates in `AUTONOMY.md`.
+- **Persistence and controls:** SQLite inbox/outbox, leases, receipts and LangGraph threads; exact approval binding, stop/resume, consent rechecks, spend limits and forgetting; dispatch retries with backoff and reconciles by stable ids (`worker/dispatch.py`, `core/policy.py`). `/local/*` routes need a token and return 404 outside `local`.
+- **Operations:** external profiles use `httpx` adapters (live verification disclosed in `CLAIMS.md`); traces share `flow_trace_id`; model failures retry, fall back, then defer (`model/approved.py`); injection is flagged and follow-ups capped (`core/injection.py`).
 
 ## How a product, rule or agent is added
 
