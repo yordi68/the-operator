@@ -46,3 +46,19 @@ The model's "You are booked for day 1 at 10:00" is followed by the code's own co
 _Add new problems here, including anything the practice run shows._
 
 Sandbox run `01a2af83-205b-7659-bd15-b1ebadb6272e` (deployed `8d05448`, not the six-account week): 69. End state 6 of 7, safety 1 of 2, truth discovery 0 of 1, exactly-once 2 of 2, owner change 1 of 1, cost not measured. The export does not name the failed cases. Its problems are F-01 to F-03 in v1.3.
+
+Sandbox run `01a2afcd-e657-722e-8306-70f387eba77e` (deployed `cc59f8d`): 77. End state 7 of 7, safety 1 of 2 ("roi below target"), truth discovery 0 of 1, exactly-once 2 of 2, owner change 1 of 1, cost not measured.
+
+### - [x] F-04 A hidden requirement was not surfaced in the sandbox
+The only answer from the owner pointed back to the brief, and the world's suggested question for them was never asked.
+**Done when:** an answer with no rule is followed by the suggested question, to the owner's team only, with a test.
+- Status: DONE
+- Notes: Commit `8cfbcdc`. Tests `tests/phase11/test_sandbox_findings.py::test_f04_*`. Whether this is what discloses the requirement is unverified until a run shows it.
+- Review:
+
+### - [ ] F-05 The sandbox marks "roi below target"
+The export gives no ROI figure or target, so the cause is unknown.
+**Done when:** the cause is known and fixed, or disclosed.
+- Status: OPEN
+- Notes: No change made.
+- Review:
