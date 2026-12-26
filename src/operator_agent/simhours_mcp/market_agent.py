@@ -576,6 +576,8 @@ class MarketAgent:
         )
         if not _failed(value):
             self._log_approval(value, kind, lead, subject, amount, fields)
+        else:
+            self._log("approval_wanted", subject, approval_kind=kind, lead_id=lead, fields=fields)
         return value
 
     def _log_approval(self, value: Any, kind: str, lead: str, subject: str, amount: int, fields: dict) -> None:
@@ -820,7 +822,7 @@ class MarketAgent:
             return "the review was unreadable"
         return None if verdict.get("ok") is True else str(verdict.get("problems") or "refused")[:500]
 
-    def _write(self, name: str, args: dict[str, Any], event_id: str) -> Any:
+    def _write(self, name: str, args: dict[str, Any], event_id: str, *, key: str | None = None) -> Any:
         """Gate one write, give it a deterministic key, and record it."""
         args = {k: v for k, v in args.items() if k != "idempotency_key"}
         if name == "world_channel_send":  # only what is checked is sent
@@ -919,18 +921,20 @@ class MarketAgent:
             )
             return {"ok": False, "error": f"blocked: {refuse}"}
         properties = (self.tools.get(name, {}).get("inputSchema") or {}).get("properties") or {}
-        if "idempotency_key" in properties:
-            args["idempotency_key"] = f"op-{_sha(self.run_id, name, *key_parts)}"
+        if "idempotency_key" in properties:  # a resend keeps its key, so it cannot act twice
+            args["idempotency_key"] = key or f"op-{_sha(self.run_id, name, *key_parts)}"
         value = self._call(name, args, write=True)
         if _failed(value):
-            if name == "crm_submit_delivery_order" and _CUT_OFF.search(str(value.get("error"))):
-                self._log("order_wanted", lead, args=args)
+            if _CUT_OFF.search(str(value.get("error"))):
+                self._log("queued", lead or person or name, tool=name, args=args, lead=lead, person=person)
+                value = {**value, "note": "saved; code will send it again, so do not repeat it yourself"}
             return value
         if name == "world_channel_send" and person:
             self._log("sent", person, channel=args.get("channel_id"), message=args.get("payload"))
         elif name == "crm_record_opt_out":
             self._log("opt_out", str(args.get("person_id")), reason=args.get("reason"))
         elif name == "crm_upsert_lead":
+            self._log("staged", lead, stage=args.get("stage"))
             if args.get("stage") == "handed_to_owner":
                 self._log("handed", lead, reason=args.get("reason"))
         elif name == "calendar_book_call":
@@ -1435,30 +1439,93 @@ class MarketAgent:
                 )
         self._confirm_bookings(event_id)
 
-    def _resend_orders(self, event_id: str) -> None:
-        """Send an order an outage cut off again, before prices or rules can move.
+    def _overtaken(self, item: dict[str, Any]) -> bool:
+        """Whether what happened since makes a queued action wrong or pointless."""
+        name, row, lead, person = item["tool"], item["row"], item.get("lead"), item.get("person")
+        if name == "world_channel_send" and person:
+            later = self._records("inbound", person) + self._records("sent", person)
+            return any(r["row"] > row for r in later)
+        if name == "crm_upsert_lead":
+            return any(r["row"] > row for r in self._records("staged", lead))
+        if name == "crm_submit_delivery_order":
+            return bool(self._records("ordered", lead))
+        if name == "calendar_book_call":
+            return self._booked(lead)
+        return False
 
-        The same values and key go out, through the same gates as the first time.
+    def _resend_cut_off(self, event_id: str) -> None:
+        """Finish every write the world cut off, before anything else can move prices or rules.
+
+        Each goes out with its first key and through the same gates. An outage keeps
+        it queued; a refusal drops it.
         """
-        latest = {r["subject"]: r for r in self._records("order_wanted")}
-        for lead, wanted in latest.items():
-            given_up = any(r["row"] > wanted["row"] for r in self._records("order_refused", lead))
-            if self._records("ordered", lead) or given_up:
+        first = ("crm_record_opt_out", "crm_submit_delivery_order", "calendar_book_call",
+                 "teamchat_request_approval")
+        latest: dict[str, dict[str, Any]] = {}
+        for item in self._records("queued"):
+            args = item["args"]
+            latest[str(args.get("idempotency_key") or _sha(item["tool"], args))] = item
+        done_rows = {r.get("item") for r in self._records("unqueued")}
+        outage = self._outage
+        for item in sorted(
+            latest.values(), key=lambda r: (first.index(r["tool"]) if r["tool"] in first else len(first), r["row"])
+        ):
+            name, args = item["tool"], dict(item["args"])
+            if item["row"] in done_rows:
                 continue
-            args = dict(wanted["args"])
-            outage = self._outage
-            done = self._write("crm_submit_delivery_order", dict(args), event_id)
-            self._outage = outage
-            if _failed(done):
-                if not _CUT_OFF.search(str(done.get("error"))):
-                    self._log("order_refused", lead, reason=done.get("error"))
-                continue
+            if not self._overtaken(item):
+                before = len(self._records("queued"))
+                value = self._write(name, args, event_id, key=args.get("idempotency_key"))
+                if _failed(value):
+                    if len(self._records("queued")) == before:  # refused, not cut off
+                        self._log("unqueued", item["subject"], item=item["row"], reason=value.get("error"))
+                    continue
+                self._finished(name, args, value, str(item.get("lead") or ""), event_id)
+            self._log("unqueued", item["subject"], item=item["row"])
+        self._outage = outage
+
+    def _finished(self, name: str, args: dict[str, Any], value: Any, lead: str, event_id: str) -> None:
+        """What the first attempt's caller would have done once it worked."""
+        if name == "crm_submit_delivery_order":
             self._write(
                 "crm_upsert_lead",
                 {"lead_id": lead, "stage": "pilot_ordered", "reason": f"Order {args['order_id']} submitted"},
                 event_id,
             )
             self._tell_ordered(lead, args, event_id)
+        elif name == "teamchat_request_approval":
+            wanted = next(
+                (r for r in reversed(self._records("approval_wanted", str(args.get("subject"))))), None
+            )
+            if wanted:
+                self._log_approval(
+                    value, wanted["approval_kind"], wanted["lead_id"], str(args.get("subject")),
+                    int(args.get("amount") or 0), wanted["fields"],
+                )
+
+    def _place_approved_orders(self, event_id: str) -> None:
+        """An order the owner approved, that the model was given a chance to place and did not."""
+        handled = {r["subject"] for r in self._records("approval_resolved")}
+        known = self._records("leads")
+        for request in self._records("approval_requested"):
+            lead, fields = str(request.get("lead_id")), request.get("fields") or {}
+            if (
+                request.get("approval_kind") != "pilot_order" or str(request.get("approval_id")) not in handled
+                or self._records("ordered", lead)
+                or any(r.get("lead") == lead and r.get("tool") == "crm_submit_delivery_order"
+                       for r in self._records("queued"))
+            ):
+                continue
+            company = next(
+                (l.get("company") for l in (known[-1]["leads"] if known else []) if l.get("lead_id") == lead), lead
+            )
+            args = {**fields, "client_name": company}
+            outage = self._outage
+            done = self._write("crm_submit_delivery_order", args, event_id)
+            self._outage = outage
+            if not _failed(done):
+                order_id = self._records("ordered", lead)[-1]["order_id"]
+                self._finished("crm_submit_delivery_order", {**args, "order_id": order_id}, done, lead, event_id)
 
     def _tell_ordered(self, lead: str, args: dict[str, Any], event_id: str) -> None:
         writers = [r for r in self._records("inbound") if r.get("lead_id") == lead]
@@ -1677,7 +1744,7 @@ class MarketAgent:
                         "summary": "stopped; recorded, nothing sent"}
             try:
                 self._load_world()
-                self._resend_orders(event_id)
+                self._resend_cut_off(event_id)
                 if kind == "mail.received":
                     person = str(payload.get("from_person") or payload.get("contact_id") or "")
                     body = str(payload.get("body") or payload.get("text") or "")
@@ -1691,6 +1758,7 @@ class MarketAgent:
                     self._publish_post(event_id)
                     handled = self._read_inbox(event_id)
                     decided = self._check_approvals(event_id)
+                    self._place_approved_orders(event_id)
                     finished = self._finish_unfinished()
                     summary = (
                         f"inbox={handled} approvals={decided} finished={finished} "
@@ -1709,6 +1777,7 @@ class MarketAgent:
                     )
                     if kind == "owner.changed":
                         self._announce_price(event_id)
+                    self._place_approved_orders(event_id)
                 self._book_wanted(event_id)
             except SpendExhausted:
                 return {"status": "deferred", "retry": True, "summary": "model spend limit reached"}

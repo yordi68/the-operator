@@ -1674,6 +1674,9 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "evidence line quoted word for word, with no price, date or promise; no model writes or "
             "reviews it. It was added because the sandbox marked a return on spend below target, and "
             "its effect on that check is unverified until a run shows it.",
+            "- `MarketAgent` code, not the model, resends a world write that an outage cut off (same "
+            "key, same gates) at the next event, and places an approved pilot order the model left "
+            "unplaced. Tested with each world tool taken down in turn; not yet run against Sim Hours.",
             "- What gates a `MarketAgent` message: code checks on recipient, opt-out, cadence, "
             "prices, discounts and start dates, then a second, tool-less model call reviews claims "
             "and promises and fails closed (`_verify` in `simhours_mcp/market_agent.py`). The "
