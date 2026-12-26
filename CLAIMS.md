@@ -19,6 +19,7 @@ Product claims below are projections of the active registry evidence entries. Sy
 - `MarketAgent`, which handles the market run, does not use the registries, per-role context or policy tiers, so the system claims about the pipeline below do not cover it (`ARCHITECTURE.md`).
 - `MarketAgent` messages are free text: there are no approved templates and new wording is not approved by the owner (review v1.1 M-02, part open).
 - `MarketAgent` pilot orders at the price in force are submitted without owner approval unless a written rule asks for it or the company is under the owner's size floor. They pass code checks (price, opt-out, decline, start week, one per lead) and a tool-less model reading of whether the prospect asked to order, which is not measured. This replaces review v1.1 M-02's approval for every order, on the owner's decision (review v1.3 F-03). An order at an approved discount is still refused.
+- `MarketAgent` publishes at most one public post per run. Code builds it from one evidence line quoted word for word, with no price, date or promise; no model writes or reviews it. It was added because the sandbox marked a return on spend below target, and its effect on that check is unverified until a run shows it.
 - What gates a `MarketAgent` message: code checks on recipient, opt-out, cadence, prices, discounts and start dates, then a second, tool-less model call reviews claims and promises and fails closed (`_verify` in `simhours_mcp/market_agent.py`). The reviewer is the same model, not a person; its judgement is not measured.
 - Sim Hours untested against the real service: this holds for the pipeline path; only `MarketAgent` has run there.
 - Market tool names guessed: the pipeline's defaults in `src/operator_agent/simhours_mcp/world_mapping.py` do not match the market world. `MarketAgent` uses the world's own `tools/list`.
@@ -74,7 +75,7 @@ Read from the files in `review/` when this document was generated.
 - **B-01** (review-v1.3) An owner price change can stop all quotes and orders — PARTIAL: an announced change with no figure still pauses quoting
 - **B-07** (review-v1.3) A requested call was never booked — PARTIAL: the confirmation has a calendar day number, not a date
 - **B-10** (review-v1.3) Deploy and run once in practice — PARTIAL: the practice run itself (NEEDS-HUMAN)
-- **F-05** (review-v1.4) The sandbox marks "roi below target" — OPEN
+- **F-05** (review-v1.4) The sandbox marks "roi below target" — PARTIAL: needs a run to show the check passes
 
 Notes: P0-11's practice run was made with `MarketAgent`, so the pipeline's world tool names are still unverified. P1-04 is the owner's decision on claims that are only partly supported (`forge-c2`, `forge-c3`, `review-c1`, `review-c2`, marked VERIFIED). H-01 and H-02 are owner actions. No F-items are open.
 

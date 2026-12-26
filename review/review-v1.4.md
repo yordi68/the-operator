@@ -59,6 +59,6 @@ The only answer from the owner pointed back to the brief, and the world's sugges
 ### - [ ] F-05 The sandbox marks "roi below target"
 The export gives no ROI figure or target, so the cause is unknown.
 **Done when:** the cause is known and fixed, or disclosed.
-- Status: OPEN
-- Notes: No change made.
+- Status: PARTIAL: needs a run to show the check passes
+- Notes: Likely cause (inferred from send results): emails cost 7 cents each and project no revenue, a LinkedIn post projects revenue. The agent now publishes one post per run quoting an evidence line. Commit `c01c524`. Tests `tests/phase11/test_sandbox_findings.py::test_f05_*`.
 - Review:
