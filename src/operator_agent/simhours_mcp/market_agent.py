@@ -93,6 +93,8 @@ _NO_POSTS = re.compile(
     r"|\b(?:do\s+not|don't|never)\s+(?:post|publish)\b",
     re.I,
 )
+# The request may not have reached the world, or its answer may not have reached us.
+_CUT_OFF = re.compile(r"unavailable|^\w*(?:Error|Timeout|Exception):", re.I)
 APPROVAL_TOOL = {
     "name": "request_approval",
     "description": (
@@ -716,7 +718,11 @@ class MarketAgent:
         payload = args.get("payload") or {}
         text = f"{payload.get('subject', '')}\n{payload.get('body', '')}"
         sent = self._unanswered(person)
-        due = self._price_correction_due(person, text) or self._confirms_booking(str(info["lead_id"]), text)
+        due = (
+            self._price_correction_due(person, text)
+            or self._confirms_booking(str(info["lead_id"]), text)
+            or self._confirms_order(str(info["lead_id"]), text)
+        )
         if sent and not due:
             if len(sent) >= MAX_UNANSWERED:
                 return "three follow-ups already sent without a reply", person
@@ -917,6 +923,8 @@ class MarketAgent:
             args["idempotency_key"] = f"op-{_sha(self.run_id, name, *key_parts)}"
         value = self._call(name, args, write=True)
         if _failed(value):
+            if name == "crm_submit_delivery_order" and _CUT_OFF.search(str(value.get("error"))):
+                self._log("order_wanted", lead, args=args)
             return value
         if name == "world_channel_send" and person:
             self._log("sent", person, channel=args.get("channel_id"), message=args.get("payload"))
@@ -1188,6 +1196,15 @@ class MarketAgent:
         finally:
             self._sender_lead = outer
 
+    def _confirms_order(self, lead: str, text: str) -> bool:
+        """The first message naming an order we placed."""
+        ids = [str(r.get("order_id")) for r in self._records("ordered", lead)]
+        told = [
+            str((r.get("message") or {}).get("body"))
+            for person in self._colleagues(lead) for r in self._records("sent", person)
+        ]
+        return any(i in text and not any(i in body for body in told) for i in ids)
+
     def _confirms_booking(self, lead: str, text: str) -> bool:
         done = {r["booking"] for r in self._records("confirmed", lead)}
         return any(
@@ -1418,6 +1435,57 @@ class MarketAgent:
                 )
         self._confirm_bookings(event_id)
 
+    def _resend_orders(self, event_id: str) -> None:
+        """Send an order an outage cut off again, before prices or rules can move.
+
+        The same values and key go out, through the same gates as the first time.
+        """
+        latest = {r["subject"]: r for r in self._records("order_wanted")}
+        for lead, wanted in latest.items():
+            given_up = any(r["row"] > wanted["row"] for r in self._records("order_refused", lead))
+            if self._records("ordered", lead) or given_up:
+                continue
+            args = dict(wanted["args"])
+            outage = self._outage
+            done = self._write("crm_submit_delivery_order", dict(args), event_id)
+            self._outage = outage
+            if _failed(done):
+                if not _CUT_OFF.search(str(done.get("error"))):
+                    self._log("order_refused", lead, reason=done.get("error"))
+                continue
+            self._write(
+                "crm_upsert_lead",
+                {"lead_id": lead, "stage": "pilot_ordered", "reason": f"Order {args['order_id']} submitted"},
+                event_id,
+            )
+            self._tell_ordered(lead, args, event_id)
+
+    def _tell_ordered(self, lead: str, args: dict[str, Any], event_id: str) -> None:
+        writers = [r for r in self._records("inbound") if r.get("lead_id") == lead]
+        if not writers:
+            return
+        # The person who decides, if they wrote; otherwise whoever wrote last.
+        person = next(
+            (r["subject"] for r in writers
+             if re.search(r"cto|founder|head|vp", str(self._people.get(r["subject"], {}).get("role")), re.I)),
+            writers[-1]["subject"],
+        )
+        channels = self._people.get(person, {}).get("channels", [])
+        channel = next((c for c in channels if "email" in str(c.get("kind"))), next(iter(channels), None))
+        if channel is None:
+            return
+        product = (self.products().get(str(args.get("product_id"))) or {}).get("name") or args.get("product_id")
+        self._write(
+            "world_channel_send",
+            {"channel_id": channel["id"], "payload": {
+                "subject": "Your pilot order",
+                "body": f"Hi,\n\nYour {product} pilot order {args['order_id']} at "
+                f"${int(args['price_cents']) // 100:,} has been submitted, with {args['start_week']} "
+                f"requested as the start.\n\nOperator for {self.client_name}",
+            }},
+            event_id,
+        )
+
     def _announce_price(self, event_id: str) -> None:
         """Tell everyone we quoted the old price, who has not ordered, the new one."""
         changes = [c for c in self._records("owner_change") if c.get("price")]
@@ -1609,6 +1677,7 @@ class MarketAgent:
                         "summary": "stopped; recorded, nothing sent"}
             try:
                 self._load_world()
+                self._resend_orders(event_id)
                 if kind == "mail.received":
                     person = str(payload.get("from_person") or payload.get("contact_id") or "")
                     body = str(payload.get("body") or payload.get("text") or "")

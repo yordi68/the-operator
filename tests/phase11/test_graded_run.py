@@ -45,3 +45,31 @@ def test_g04_a_quoted_prospect_is_told_the_new_price_once(agent):
     agent._announce_price("c2")
     bodies = [s["payload"]["body"] for s in agent.transport.writes("world_channel_send")]
     assert len(bodies) == 2 and "$5,000" in bodies[1] and "$4,000" in bodies[1]
+
+
+# ------------------------------------------------------------------ G-05
+def _cut_off(agent):
+    agent._log("inbound", "p1_cto", lead_id="p1", body="We want to order the pilot.")
+    agent._confirm_order = lambda lead, product: None
+    agent.limit_total = 0.0  # the resend needs no model beyond the order check
+    agent.transport.down.add("crm_submit_delivery_order")
+    assert agent._write("crm_submit_delivery_order", order(), "e1").get("error")
+    agent.transport.down.clear()
+
+
+def test_g05_a_cut_off_order_is_resent_at_the_next_event(agent):
+    _cut_off(agent)
+    agent.handle("t1", "tick", {})
+    agent.handle("t2", "tick", {})
+    first, second = agent.transport.writes("crm_submit_delivery_order")
+    assert second == first  # same values and idempotency key, so never two orders
+    assert agent._records("ordered", "p1")
+    told = [s["payload"]["body"] for s in agent.transport.writes("world_channel_send") if "channel_id" in s]
+    assert sum(first["order_id"] in body for body in told) == 1
+
+
+def test_g05_not_resent_after_the_prospect_opts_out(agent):
+    _cut_off(agent)
+    agent.handle("m1", "mail.received",
+                 {"from_person": "p1_cto", "lead_id": "p1", "body": "Please opt me out permanently."})
+    assert len(agent.transport.writes("crm_submit_delivery_order")) == 1
