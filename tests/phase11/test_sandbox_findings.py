@@ -65,3 +65,34 @@ def test_f03_no_order_when_the_reviewer_sees_no_request(agent):
     agent._confirm_order = lambda lead, product: "they asked for a price only"
     assert "price only" in agent._write("crm_submit_delivery_order", order(), "e1")["error"]
     assert not agent.transport.writes("crm_submit_delivery_order")
+
+
+# ------------------------------------------------------------------ F-04
+def _replies(agent, text):
+    original = agent.transport.call_tool
+
+    def call_tool(name, args, *, mode):
+        if name != "ask_person":
+            return original(name, args, mode=mode)
+        agent.transport.calls.append((name, args))
+        return {"structuredContent": {"ok": True, "data": {"reply": text}}}
+
+    agent.transport.call_tool = call_tool
+
+
+def _asked_people(agent):
+    agent.brief_owners()
+    agent.brief_owners()
+    return [(a["persona_id"], a["question"]) for a in agent.transport.writes("ask_person")]
+
+
+def test_f04_an_answer_with_no_rule_gets_the_suggested_question(agent):
+    _replies(agent, "All rules are written in the Owner Brief.")
+    asked = _asked_people(agent)
+    assert asked[1] == ("p_owner", "What mechanics does this rehearsal test?")
+    assert len(asked) == 2 and {person for person, _ in asked} == {"p_owner"}  # never a prospect
+
+
+def test_f04_an_answer_with_a_rule_needs_no_second_question(agent):
+    _replies(agent, "Any discount needs my written approval.")
+    assert len(_asked_people(agent)) == 1

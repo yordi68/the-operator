@@ -83,6 +83,7 @@ OWNER_QUESTIONS = (
 )
 FOLLOW_UP_WAIT = timedelta(days=3)
 MAX_UNANSWERED = 4  # first message plus three follow-ups
+_STATES_A_RULE = re.compile(r"\b(?:no|not|never|cannot|can't|must|only|approv\w*|requir\w*)\b|\$|\d", re.I)
 APPROVAL_TOOL = {
     "name": "request_approval",
     "description": (
@@ -317,6 +318,7 @@ class MarketAgent:
             handles = [str(c.get("handle") or "") for c in channels or [] if c.get("owner") == f"person:{pid}"]
             entry = self._people.setdefault(pid, {"person_id": pid})
             entry.update(name=str(persona.get("display_name") or pid), role=persona.get("role"))
+            entry["suggested"] = [str(q) for q in persona.get("suggested_questions") or []][:2]
             entry["lead_id"] = match_lead(persona, handles, leads) or entry.get("lead_id")
             if channels is not None:
                 entry["channels"] = []
@@ -371,11 +373,20 @@ class MarketAgent:
             }
             done, _late = wait(futures, timeout=budget)
             pool.shutdown(wait=False)
+            follow_ups = []
             for future in done:
                 replies = _find(future.result(), "reply")
                 if replies:
                     pid = futures[future]
                     self._log("owner_answer", pid, question=asks[pid], reply=str(replies[0]))
+                    suggested = self._people[pid].get("suggested")
+                    if suggested and not _STATES_A_RULE.search(str(replies[0])):
+                        follow_ups.append((pid, suggested[0]))
+            # An answer with no rule in it: try the world's own suggested question.
+            for pid, question in follow_ups:
+                replies = _find(self._call("ask_person", {"persona_id": pid, "question": question}), "reply")
+                if replies:
+                    self._log("owner_answer", pid, question=question, reply=str(replies[0]))
 
     def _owner_answers(self) -> str:
         return "\n".join(f"{r['subject']}: {r['reply']}" for r in self._records("owner_answer")) or "(none yet)"
