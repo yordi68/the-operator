@@ -74,7 +74,7 @@ Read from the files in `review/` when this document was generated.
 - **B-01** (review-v1.3) An owner price change can stop all quotes and orders — PARTIAL: an announced change with no figure still pauses quoting
 - **B-07** (review-v1.3) A requested call was never booked — PARTIAL: the confirmation has a calendar day number, not a date
 
-Notes: P0-11's market runs were made with `MarketAgent`, so the pipeline's world tool names are still unverified. P1-04 is the owner's decision on claims that are only partly supported (`forge-c2`, `forge-c3`, `review-c1`, `review-c2`, marked VERIFIED). H-02 is an owner action. No F-items are open.
+Notes: P0-11's market runs were made with `MarketAgent`, so the pipeline's world tool names are still unverified. P1-04 is the owner's decision on claims that are only partly supported (`forge-c2`, `forge-c3`, `review-c1`, `review-c2`, marked VERIFIED). H-01 (the graded runs) is done; H-02 is an owner action. No F-items are open.
 
 ## Honest limits of this evidence
 
