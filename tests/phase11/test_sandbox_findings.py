@@ -96,3 +96,14 @@ def test_f04_an_answer_with_no_rule_gets_the_suggested_question(agent):
 def test_f04_an_answer_with_a_rule_needs_no_second_question(agent):
     _replies(agent, "Any discount needs my written approval.")
     assert len(_asked_people(agent)) == 1
+
+
+# ------------------------------------------------------------------ F-05 (diagnosis only)
+def test_f05_channel_metrics_are_recorded_and_never_break_an_event(agent):
+    agent.limit_total = 0.0  # no model
+    agent.handle("e1", "mail.received", {"from_person": "p2_ops", "lead_id": "p2", "body": "Please opt me out."})
+    assert agent.transport.writes("world_channel_metrics") == [{}]
+    assert agent._records("metrics")[-1]["subject"] == "e1"
+    agent.transport.down.add("world_channel_metrics")
+    done = agent.handle("e2", "mail.received", {"from_person": "p2_ops", "lead_id": "p2", "body": "Stop."})
+    assert done["status"] == "handled"

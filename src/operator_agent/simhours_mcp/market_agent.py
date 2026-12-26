@@ -1442,6 +1442,19 @@ class MarketAgent:
             )
             self._retry = self._retry or _unavailable(done)
 
+    def _record_metrics(self, event_id: str) -> None:
+        """Keep the world's ROI figures; they cannot be read once the run ends.
+
+        Read-only and outside ``_call``, so a failure here never marks work unfinished.
+        """
+        if "world_channel_metrics" not in self.tools:
+            return
+        try:
+            value = _unwrap(self.transport.call_tool("world_channel_metrics", {}, mode="read"))
+            self._log("metrics", event_id, metrics=value)
+        except Exception:  # noqa: BLE001 - diagnosis only
+            pass
+
     def handle(self, event_id: str, kind: str, payload: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             self._ctx = {"event_id": event_id, "trigger": kind, "agent": "operator",
@@ -1486,6 +1499,7 @@ class MarketAgent:
                 return {"status": "deferred", "retry": True, "summary": "model spend limit reached"}
             except StopInForce:
                 return {"status": "deferred", "retry": True, "summary": "stopped mid-task; will finish after resume"}
+            self._record_metrics(event_id)
             status = "deferred" if self._retry else "handled"
             return {"status": status, "retry": self._retry, "summary": str(summary)[:1500]}
 
