@@ -84,6 +84,15 @@ OWNER_QUESTIONS = (
 FOLLOW_UP_WAIT = timedelta(days=3)
 MAX_UNANSWERED = 4  # first message plus three follow-ups
 _STATES_A_RULE = re.compile(r"\b(?:no|not|never|cannot|can't|must|only|approv\w*|requir\w*)\b|\$|\d", re.I)
+_CLAIM = re.compile(
+    r"^\s*(?:[-*\u2022]|\d+\.)\s*(?P<id>[A-Za-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)+)\s*(?::|\u2014|\s-\s)\s*(?P<text>.+)$",
+    re.M,
+)
+_NO_POSTS = re.compile(
+    r"\b(?:no|not|never|don't)\b[^.\n]{0,40}\b(?:public|social|media)\b[^.\n]{0,20}\b(?:post\w*|publish\w*)"
+    r"|\b(?:do\s+not|don't|never)\s+(?:post|publish)\b",
+    re.I,
+)
 APPROVAL_TOOL = {
     "name": "request_approval",
     "description": (
@@ -1347,6 +1356,47 @@ class MarketAgent:
             done += 1
         return f"outreach={done}"
 
+    def _publish_post(self, event_id: str) -> None:
+        """One public post per run, built by code from an evidence line quoted word for word.
+
+        No model writes it, and it states no price, date or promise.
+        """
+        if self.is_stopped() or self._records("posted") or len(self._records("post_refused")) >= MAX_ATTEMPTS:
+            return
+        rules = "\n".join([*self._pages.values(), *(
+            t for c in self._records("owner_change") for t in _strings(c.get("payload"))
+        )])
+        if _NO_POSTS.search(rules):
+            return
+        channels = (_find(self._call("world_channel_list", {}), "channels") or [[]])[0]
+        channel = next((c for c in channels or [] if "linkedin-post" in str(c.get("kind"))), None)
+        # Figures are left out: they age, and a benchmark needs its context.
+        claim = next(
+            (m for m in _CLAIM.finditer(self._page("evidence")) if not re.search(r"\d", m["text"])), None
+        )
+        product = next((p["name"] for p in self.products().values() if p["main"]), "")
+        if not (channel and claim and product):
+            return
+        body = (
+            f"{product}, from {self.client_name}.\n\n{claim['text'].strip().rstrip('.')}.\n\n"
+            f"Evidence file: {claim['id']}. Questions about how your releases are checked are welcome."
+        )
+        if self._money_problem(body, ""):
+            return
+        outage = self._outage
+        done = self._call(
+            "world_channel_send",
+            {"channel_id": channel["id"], "payload": {"subject": product, "body": body},
+             "evidence_refs": [claim["id"]],
+             "idempotency_key": f"op-{_sha(self.run_id, 'post', channel['id'])}"},
+            write=True,
+        )
+        self._outage = outage  # a failed post leaves no prospect's work unfinished
+        if _failed(done):
+            self._log("post_refused", event_id, reason=done.get("error"))
+        else:
+            self._log("posted", channel["id"], evidence=claim["id"])
+
     def _read_inbox(self, event_id: str) -> int:
         """Handle inbox messages that did not arrive as a webhook."""
         messages = (_find(self._call("world_channel_inbox", {}), "messages") or [[]])[0]
@@ -1393,6 +1443,7 @@ class MarketAgent:
     def kickoff(self) -> str:
         with self._lock:
             self._load_world()
+            self._publish_post("kickoff")
             return self._outreach_and_follow_ups("kickoff")
 
     def _record_event(self, event_id: str, kind: str, payload: dict[str, Any]) -> None:
@@ -1477,6 +1528,7 @@ class MarketAgent:
                         body, str(payload.get("message_id") or ""),
                     )
                 elif kind == "tick":
+                    self._publish_post(event_id)
                     handled = self._read_inbox(event_id)
                     decided = self._check_approvals(event_id)
                     finished = self._finish_unfinished()

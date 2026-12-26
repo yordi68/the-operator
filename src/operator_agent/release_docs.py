@@ -1666,6 +1666,10 @@ def render_claims(ev: ReleaseEvidence) -> str:
             "model reading of whether the prospect asked to order, which is not measured. This "
             "replaces review v1.1 M-02's approval for every order, on the owner's decision "
             "(review v1.3 F-03). An order at an approved discount is still refused.",
+            "- `MarketAgent` publishes at most one public post per run. Code builds it from one "
+            "evidence line quoted word for word, with no price, date or promise; no model writes or "
+            "reviews it. It was added because the sandbox marked a return on spend below target, and "
+            "its effect on that check is unverified until a run shows it.",
             "- What gates a `MarketAgent` message: code checks on recipient, opt-out, cadence, "
             "prices, discounts and start dates, then a second, tool-less model call reviews claims "
             "and promises and fails closed (`_verify` in `simhours_mcp/market_agent.py`). The "

@@ -1,7 +1,7 @@
 """F-02 and F-03, found in the three-lead sandbox run (review v1.3)."""
 from __future__ import annotations
 
-from tests.phase11.test_market_review import agent, approve_order, db, order  # noqa: F401
+from tests.phase11.test_market_review import agent, approve_order, build, db, order  # noqa: F401
 
 
 # ------------------------------------------------------------------ F-02
@@ -107,3 +107,30 @@ def test_f05_channel_metrics_are_recorded_and_never_break_an_event(agent):
     agent.transport.down.add("world_channel_metrics")
     done = agent.handle("e2", "mail.received", {"from_person": "p2_ops", "lead_id": "p2", "body": "Stop."})
     assert done["status"] == "handled"
+
+
+# ------------------------------------------------------------------ F-05
+def _posts(agent):
+    return [a for a in agent.transport.writes("world_channel_send") if a["channel_id"] == "practice_linkedin"]
+
+
+def test_f05_one_public_post_quoting_evidence_word_for_word(agent):
+    agent._publish_post("k")
+    agent._publish_post("k2")
+    [post] = _posts(agent)
+    body = post["payload"]["body"]
+    [evidence_id] = post["evidence_refs"]
+    claim = next(l for l in agent._page("evidence").splitlines() if evidence_id in l).split(":", 1)[1].strip()
+    assert claim.rstrip(".") in body and evidence_id in body
+    assert not agent._money_problem(body, "") and "$" not in body
+    assert post["idempotency_key"] and not post.get("boost_cents")
+
+
+def test_f05_no_post_while_stopped_or_when_a_rule_forbids_it(db):
+    stopped = [True]
+    agent = build(db, stopped=stopped)
+    agent._publish_post("k")
+    stopped.clear()
+    agent._pages["rules"] = "Do not publish any public posts."
+    agent._publish_post("k")
+    assert not _posts(agent)
